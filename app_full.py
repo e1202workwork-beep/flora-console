@@ -86,8 +86,8 @@ def search_orders_for_query(q):
     if m:
         order_no = re.sub(r"\s+", "", m.group(0)).upper()
         return filter_orders(df, order_no=order_no)
-    # 齋打數字都得, 例如 "1001" 當 ORD-1001
-    m2 = re.search(r"\b(\d{4,})\b", q)
+    # 齋打數字都得, 例如 "1001" 當 ORD-1001 (中文前後都認到, 唔用 \b)
+    m2 = re.search(r"(?<!\d)(\d{4,})(?!\d)", q)
     if m2:
         hits = filter_orders(df, order_no=f"ORD-{m2.group(1)}")
         if not hits.empty:
