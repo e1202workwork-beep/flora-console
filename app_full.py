@@ -7,6 +7,7 @@
 4. Confidential 驗證與存取紀錄 (Email + OTP, Audit Log)
 公開快速問答唔用呢個, 要另外用 FastAPI 輕量前台。
 """
+import io
 import os
 import re
 
@@ -72,12 +73,15 @@ def is_unlocked(folder="confidential/orders"):
 def search_orders_for_query(q):
     """第 1 頁同時搜訂單: 單號 (如 ORD-1001)、客戶名或 Email 有對上就回傳嗰幾行。
     訂單檔係 Shared 示範檔, 唔涉及 Confidential 解鎖。"""
-    if not os.path.exists(SAMPLE_EXCEL):
+    if "orders_df" in st.session_state and not st.session_state.orders_df.empty:
+        df = st.session_state.orders_df
+    elif not os.path.exists(SAMPLE_EXCEL):
         return pd.DataFrame()
-    try:
-        df = load_orders(SAMPLE_EXCEL)
-    except Exception:
-        return pd.DataFrame()
+    else:
+        try:
+            df = load_orders(SAMPLE_EXCEL)
+        except Exception:
+            return pd.DataFrame()
     m = re.search(r"ORD[-\s]?\d+", q, re.IGNORECASE)
     if m:
         order_no = re.sub(r"\s+", "", m.group(0)).upper()
@@ -156,7 +160,14 @@ with t3:
         st.warning("Confidential 訂單要先喺第 4 頁解鎖, 先可以用 Mail Merge。")
         st.stop()
     uploaded = st.file_uploader("上載訂單 Excel (.xlsx)", type=["xlsx"], key="orders")
-    df = load_orders(uploaded) if uploaded else load_orders(SAMPLE_EXCEL)
+    if uploaded:
+        df = load_orders(uploaded)
+        st.session_state.orders_df = df
+    elif "orders_df" in st.session_state and not st.session_state.orders_df.empty:
+        df = st.session_state.orders_df
+    else:
+        df = load_orders(SAMPLE_EXCEL)
+        st.session_state.orders_df = df
     if not uploaded:
         st.info("用緊示範檔 data/sample_orders.xlsx。")
     q_no = st.text_input("單號")
@@ -179,6 +190,40 @@ with t3:
             st.success(f"已產生 {len(files)} 份: {os.path.basename(zip_path)}")
             with open(zip_path, "rb") as f:
                 st.download_button("下載 .zip", f, file_name=os.path.basename(zip_path))
+    st.divider()
+    st.subheader("修改訂單資料")
+    st.caption("喺呢度改完會即時更新上面張表同第 1 頁搜尋，但只係今次開 app 嗰陣有效；要永久保存，請撳「下載已更新嘅 Excel」，再上載去 GitHub 取代舊檔。")
+    edit_no = st.selectbox("揀要改嘅單號", options=sorted(df["訂單編號"].astype(str).unique().tolist()), key="edit_order_no")
+    edit_rows = df[df["訂單編號"].astype(str) == edit_no]
+    edit_row = edit_rows.iloc[0]
+    if len(edit_rows) > 1:
+        st.warning(f"呢個單號有 {len(edit_rows)} 行重複，儲存會一次過改晒。")
+    new_customer = st.text_input("客戶名稱", value=str(edit_row["客戶名稱"]), key="edit_customer")
+    new_email = st.text_input("Email", value="" if pd.isna(edit_row["Email"]) else str(edit_row["Email"]), key="edit_email")
+    try:
+        new_amount_default = float(edit_row["金額"])
+    except (TypeError, ValueError):
+        new_amount_default = 0.0
+    new_amount = st.number_input("金額", value=new_amount_default, key="edit_amount")
+    status_options = ["待處理", "已確認", "已完成", "已取消"]
+    status_default = str(edit_row["狀態"])
+    new_status = st.selectbox("狀態", options=status_options,
+                              index=status_options.index(status_default) if status_default in status_options else 0,
+                              key="edit_status")
+    if st.button("儲存修改", key="save_edit"):
+        st.session_state.orders_df.loc[edit_rows.index, "客戶名稱"] = new_customer
+        st.session_state.orders_df.loc[edit_rows.index, "Email"] = new_email
+        st.session_state.orders_df.loc[edit_rows.index, "金額"] = new_amount
+        st.session_state.orders_df.loc[edit_rows.index, "狀態"] = new_status
+        st.success(f"已更新 {edit_no}：客戶 {new_customer}，金額 ${new_amount:,.2f}，狀態 {new_status}")
+        st.rerun()
+    if "orders_df" in st.session_state:
+        buf = io.BytesIO()
+        st.session_state.orders_df.to_excel(buf, index=False)
+        st.download_button("下載已更新嘅 Excel", data=buf.getvalue(),
+                           file_name="sample_orders_updated.xlsx",
+                           mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                           key="download_updated_excel")
 
 with t4:
     st.subheader("Confidential 驗證 - Email + 6 位數驗證碼")
