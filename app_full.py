@@ -141,6 +141,17 @@ def search_orders_for_query(q):
                     return filter_orders(df, **{"customer": val} if col == "客戶名稱" else {"email": val})
     return pd.DataFrame()
 
+
+# 出處顯示名: 索引用嘅係 .txt 抽取版, 但俾用戶睇要寫返原文件名
+DOC_DISPLAY_NAMES = {
+    "Raw_Space_Contractor_Training.txt": "[DONE] Raw Space Contractor Training - HK Fall 2026 (PDF)",
+    "2nd_Brain_Master_Index.txt": "2nd_Brain_Master (Google Doc 索引)",
+}
+
+
+def doc_display_name(doc):
+    return DOC_DISPLAY_NAMES.get(doc, doc[:-4] if doc.endswith(".txt") else doc)
+
 t1, t2, t3, t4 = st.tabs([
     "1. 知識搜尋與問答",
     "2. 快速入庫",
@@ -178,32 +189,38 @@ with t1:
             st.divider()
         if not results and order_matches.empty:
             st.info("搵唔到相關段落, 試下用關鍵字, 或者先去第 2 頁入庫。")
-        # AI 問答: 用意思答, 唔係逐隻字對。只將最相關嗰幾段 + 問題送去 Gemini。
+        # AI 問答: Enter 就直接用 AI 答, 唔使再撳掣。答案 cache 住,
+        # 同一條問題 rerun 唔會重問 (慳免費額度); 撳「再問一次」先重新問。
         st.markdown("**🤖 AI 回答**")
         if not get_api_key():
-            st.caption("未設定 Gemini API key。去 Streamlit Settings > Secrets 加 GEMINI_API_KEY，就可以撳下面個掣用 AI 答。")
-        elif st.button("用 AI 答呢條問題", key=f"ai_answer_{q}"):
-            contexts = [{"doc": r["doc"], "text": r["text"]} for r in results[:10]]
+            st.caption("未設定 API key。去 Streamlit Settings > Secrets 加 OPENROUTER_API_KEY, 就可以用 AI 答。")
+        else:
+            contexts = [{"doc": doc_display_name(r["doc"]), "text": r["text"]} for r in results[:10]]
             for hit in index_hits[:3]:
-                contexts.append({"doc": "2nd_Brain_Master 索引", "text": hit["entry"]})
+                contexts.append({"doc": "2nd_Brain_Master (Google Doc 索引)", "text": hit["entry"]})
             if not contexts and order_matches.empty:
                 st.info("冇相關段落俾 AI 參考, 試下用關鍵字先。")
             else:
-                with st.spinner("AI 諗緊…"):
-                    answer, err = ask_llm(q, contexts)
+                cache = st.session_state.setdefault("ai_answer_cache", {})
+                if st.button("再問一次 AI", key=f"ai_reask_{q}"):
+                    cache.pop(q, None)
+                if q not in cache:
+                    with st.spinner("AI 諗緊…"):
+                        cache[q] = ask_llm(q, contexts)
+                answer, err = cache[q]
                 if err:
                     st.warning(err)
                 else:
                     st.markdown(answer)
-        for i, r in enumerate(results[:5]):
-            # 排版: 只顯示標題 + 50 字摘要, 全文收喺 expander 入面, 唔再成版 800 字牆
-            st.markdown(f"**{r['doc']}** [{r['level']}] — {r['summary']}")
-            with st.expander("睇呢段全文", expanded=False, key=f"exp_{q}_{i}"):
-                st.write(r["text"][:800])
-            if i < len(results) - 1:
-                st.divider()
-            st.divider()
-    st.caption("AI 問答: 撳「用 AI 答呢條問題」, 只將最相關嗰幾段 + 問題送去 AI 模型, 唔會成份 PDF 塞入去。")
+        if results:
+            with st.expander(f"📄 相關段落 (關鍵字搜尋, {len(results[:5])} 段)", expanded=False, key=f"kw_{q}"):
+                for i, r in enumerate(results[:5]):
+                    st.markdown(f"**{doc_display_name(r['doc'])}** [{r['level']}] — {r['summary']}")
+                    with st.expander("睇呢段全文", expanded=False, key=f"exp_{q}_{i}"):
+                        st.write(r["text"][:800])
+                    if i < len(results[:5]) - 1:
+                        st.divider()
+    st.caption("打完問題撳 Enter 就會用 AI 答。只將最相關嗰幾段 + 問題送去 AI 模型, 唔會成份 PDF 塞入去。")
 
 with t2:
     st.subheader("快速入庫")
