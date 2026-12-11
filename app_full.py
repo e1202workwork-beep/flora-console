@@ -201,9 +201,13 @@ with t3:
         if is_unlocked():
             if cols[6].button("修改", key=f"row_edit_{ono}_{row.name}"):
                 st.session_state.edit_order_no = ono
+                st.session_state.edit_notice = f"已揀 {ono}（{row['客戶名稱']}），拉落下面「改緊」嗰度改。"
+                st.toast(f"已揀 {ono}，拉落下面改")
                 st.rerun()
         else:
             cols[6].write("🔒")
+    if st.session_state.get("edit_notice"):
+        st.success(st.session_state.edit_notice)
     issues = validate_orders(filtered)
     if issues:
         st.warning(f"發現 {len(issues)} 個問題, 出件前請先修正:")
