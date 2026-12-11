@@ -1,10 +1,10 @@
 """LLM 問答: 用意思答問題, 唔係逐隻字對。
 只將最相關嗰幾段 + 問題送去模型, 唔會成份 PDF 塞入去。
 API key 一定要放喺 Streamlit Secrets, 唔好放喺 repo。
-支援兩個 provider (按順序試):
-- OpenAI: OPENAI_API_KEY, 模型 gpt-4o-mini (香港用到)
-- Gemini: GEMINI_API_KEY, 模型 gemini-2.0-flash (Google AI Studio 唔支援香港,
-  所以香港用 OpenAI 先係正路; 想用 Google 就要經 Vertex AI)
+支援三個 provider (按順序試):
+- DeepSeek: DEEPSEEK_API_KEY, 模型 deepseek-chat (香港用到, 平, OpenAI 相容)
+- OpenAI: OPENAI_API_KEY, 模型 gpt-4o-mini
+- Gemini: GEMINI_API_KEY, 模型 gemini-2.0-flash (Google AI Studio 唔支援香港)
 冇 key 嗰陣, 呢個模組唔會被呼叫, app 照常做關鍵字搜尋。
 """
 import os
@@ -29,7 +29,8 @@ def _get_secret(name):
 
 
 def get_api_key():
-    return _get_secret("OPENAI_API_KEY") or _get_secret("GEMINI_API_KEY")
+    return (_get_secret("DEEPSEEK_API_KEY") or _get_secret("OPENAI_API_KEY")
+            or _get_secret("GEMINI_API_KEY"))
 
 
 def ask_llm(question, contexts, api_key=None):
@@ -39,24 +40,28 @@ def ask_llm(question, contexts, api_key=None):
     for c in contexts[:5]:
         parts.append(f"【來源: {c.get('doc', '')}】\n{c.get('text', '')[:1200]}")
     prompt = "資料段落:\n\n" + "\n\n".join(parts) + f"\n\n問題: {question}\n\n請根據上面資料回答。"
-    openai_key = api_key or _get_secret("OPENAI_API_KEY")
+    deepseek_key = api_key or _get_secret("DEEPSEEK_API_KEY")
+    if deepseek_key:
+        return _ask_openai_compatible(
+            prompt, deepseek_key, "https://api.deepseek.com", "deepseek-chat", "DeepSeek")
+    openai_key = _get_secret("OPENAI_API_KEY")
     if openai_key:
-        return _ask_openai(prompt, openai_key)
+        return _ask_openai_compatible(prompt, openai_key, None, "gpt-4o-mini", "OpenAI")
     gemini_key = _get_secret("GEMINI_API_KEY")
     if gemini_key:
         return _ask_gemini(prompt, gemini_key)
-    return None, "未設定 API key。香港用唔到 Google AI Studio, 請用 OpenAI: 去 Streamlit Settings > Secrets 加 OPENAI_API_KEY 先可以用 AI 回答。"
+    return None, "未設定 API key。請用 DeepSeek: 去 Streamlit Settings > Secrets 加 DEEPSEEK_API_KEY 先可以用 AI 回答。"
 
 
-def _ask_openai(prompt, key):
+def _ask_openai_compatible(prompt, key, base_url, model, label):
     try:
         from openai import OpenAI
     except ImportError:
         return None, "未安裝 openai, 請檢查 requirements.txt。"
     try:
-        client = OpenAI(api_key=key)
+        client = OpenAI(api_key=key, base_url=base_url) if base_url else OpenAI(api_key=key)
         resp = client.chat.completions.create(
-            model="gpt-4o-mini",
+            model=model,
             messages=[
                 {"role": "system", "content": SYSTEM_PROMPT},
                 {"role": "user", "content": prompt},
@@ -65,7 +70,7 @@ def _ask_openai(prompt, key):
         )
         return (resp.choices[0].message.content or "").strip(), None
     except Exception as e:
-        return None, f"OpenAI 呼叫失敗: {e}"
+        return None, f"{label} 呼叫失敗: {e}"
 
 
 def _ask_gemini(prompt, key):
