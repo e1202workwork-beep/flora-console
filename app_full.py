@@ -8,6 +8,7 @@
 公開快速問答唔用呢個, 要另外用 FastAPI 輕量前台。
 """
 import os
+import re
 
 import pandas as pd
 import streamlit as st
@@ -41,6 +42,27 @@ def is_unlocked(folder="confidential/orders"):
         return False
     return check_session(st.session_state.session_token, folder).get("ok", False)
 
+
+def search_orders_for_query(q):
+    """第 1 頁同時搜訂單: 單號 (如 ORD-1001)、客戶名或 Email 有對上就回傳嗰幾行。
+    訂單檔係 Shared 示範檔, 唔涉及 Confidential 解鎖。"""
+    if not os.path.exists(SAMPLE_EXCEL):
+        return pd.DataFrame()
+    try:
+        df = load_orders(SAMPLE_EXCEL)
+    except Exception:
+        return pd.DataFrame()
+    m = re.search(r"ORD[-\s]?\d+", q, re.IGNORECASE)
+    if m:
+        order_no = re.sub(r"\s+", "", m.group(0)).upper()
+        return filter_orders(df, order_no=order_no)
+    for col in ("客戶名稱", "Email"):
+        if col in df.columns:
+            for val in df[col].dropna().astype(str).unique():
+                if val and len(val) >= 2 and val in q:
+                    return filter_orders(df, **{"customer": val} if col == "客戶名稱" else {"email": val})
+    return pd.DataFrame()
+
 t1, t2, t3, t4 = st.tabs([
     "1. 知識搜尋與問答",
     "2. 快速入庫",
@@ -51,10 +73,19 @@ t1, t2, t3, t4 = st.tabs([
 with t1:
     st.subheader("知識搜尋與問答")
     st.caption(f"而家可搜尋範圍: {allowed_levels()}。未解鎖的 Confidential 完全唔會出現。")
-    q = st.text_input("輸入問題, 例如: 訂單流程、退貨指引、項目進度")
+    q = st.text_input("輸入問題, 例如: 訂單流程、退貨指引、項目進度", key="knowledge_query")
     if q:
         results = search(q, allowed_levels=tuple(allowed_levels()), top_n=5)
-        if not results:
+        order_matches = search_orders_for_query(q)
+        if not order_matches.empty:
+            st.markdown("**訂單資料** [data/sample_orders.xlsx]")
+            st.dataframe(order_matches, use_container_width=True)
+            for _, row in order_matches.iterrows():
+                ctx = row_to_context(row)
+                st.write(f"{ctx['訂單編號']} — {ctx['客戶名稱']}，金額 ${ctx['金額']}，日期 {ctx['日期']}，狀態 {ctx['狀態']}，Email {ctx['Email']}")
+            st.caption("詳細篩選、出件請去第 3 頁。")
+            st.divider()
+        if not results and order_matches.empty:
             st.info("搵唔到相關段落, 試下用關鍵字, 或者先去第 2 頁入庫。")
         for r in results:
             st.markdown(f"**{r['doc']}** [{r['level']}] - {r['summary']}")
