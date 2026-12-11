@@ -1,11 +1,13 @@
-"""LLM 問答 (Google Gemini): 用意思答問題, 唔係逐隻字對。
+"""LLM 問答: 用意思答問題, 唔係逐隻字對。
 只將最相關嗰幾段 + 問題送去模型, 唔會成份 PDF 塞入去。
-API key 一定要放喺 Streamlit Secrets (GEMINI_API_KEY), 唔好放喺 repo。
+API key 一定要放喺 Streamlit Secrets, 唔好放喺 repo。
+支援兩個 provider (按順序試):
+- OpenAI: OPENAI_API_KEY, 模型 gpt-4o-mini (香港用到)
+- Gemini: GEMINI_API_KEY, 模型 gemini-2.0-flash (Google AI Studio 唔支援香港,
+  所以香港用 OpenAI 先係正路; 想用 Google 就要經 Vertex AI)
 冇 key 嗰陣, 呢個模組唔會被呼叫, app 照常做關鍵字搜尋。
 """
 import os
-
-MODEL = "gemini-2.0-flash"
 
 SYSTEM_PROMPT = (
     "你係一個公司內部知識助手, 用繁體中文 (香港寫法) 回答。"
@@ -15,35 +17,69 @@ SYSTEM_PROMPT = (
 )
 
 
-def get_api_key():
+def _get_secret(name):
     try:
         import streamlit as st
-        key = st.secrets.get("GEMINI_API_KEY")
-        if key:
-            return key
+        v = st.secrets.get(name)
+        if v:
+            return v
     except Exception:
         pass
-    return os.environ.get("GEMINI_API_KEY")
+    return os.environ.get(name)
+
+
+def get_api_key():
+    return _get_secret("OPENAI_API_KEY") or _get_secret("GEMINI_API_KEY")
 
 
 def ask_llm(question, contexts, api_key=None):
     """question: 用戶問題; contexts: [{'doc': 名, 'text': 段落}, ...] (最多 5 段)。
     回傳 (answer, error): 成功就 answer, 失敗就 error 字串。"""
-    key = api_key or get_api_key()
-    if not key:
-        return None, "未設定 Gemini API key, 去 Streamlit Settings > Secrets 加 GEMINI_API_KEY 先可以用 AI 回答。"
+    parts = []
+    for c in contexts[:5]:
+        parts.append(f"【來源: {c.get('doc', '')}】\n{c.get('text', '')[:1200]}")
+    prompt = "資料段落:\n\n" + "\n\n".join(parts) + f"\n\n問題: {question}\n\n請根據上面資料回答。"
+    openai_key = api_key or _get_secret("OPENAI_API_KEY")
+    if openai_key:
+        return _ask_openai(prompt, openai_key)
+    gemini_key = _get_secret("GEMINI_API_KEY")
+    if gemini_key:
+        return _ask_gemini(prompt, gemini_key)
+    return None, "未設定 API key。香港用唔到 Google AI Studio, 請用 OpenAI: 去 Streamlit Settings > Secrets 加 OPENAI_API_KEY 先可以用 AI 回答。"
+
+
+def _ask_openai(prompt, key):
     try:
-        import google.generativeai as genai
+        from openai import OpenAI
     except ImportError:
-        return None, "未安裝 google-generativeai, 請檢查 requirements.txt。"
+        return None, "未安裝 openai, 請檢查 requirements.txt。"
     try:
-        genai.configure(api_key=key)
-        model = genai.GenerativeModel(MODEL, system_instruction=SYSTEM_PROMPT)
-        parts = []
-        for c in contexts[:5]:
-            parts.append(f"【來源: {c.get('doc', '')}】\n{c.get('text', '')[:1200]}")
-        prompt = "資料段落:\n\n" + "\n\n".join(parts) + f"\n\n問題: {question}\n\n請根據上面資料回答。"
-        resp = model.generate_content(prompt)
+        client = OpenAI(api_key=key)
+        resp = client.chat.completions.create(
+            model="gpt-4o-mini",
+            messages=[
+                {"role": "system", "content": SYSTEM_PROMPT},
+                {"role": "user", "content": prompt},
+            ],
+            temperature=0,
+        )
+        return (resp.choices[0].message.content or "").strip(), None
+    except Exception as e:
+        return None, f"OpenAI 呼叫失敗: {e}"
+
+
+def _ask_gemini(prompt, key):
+    try:
+        from google import genai
+    except ImportError:
+        return None, "未安裝 google-genai, 請檢查 requirements.txt。"
+    try:
+        client = genai.Client(api_key=key)
+        resp = client.models.generate_content(
+            model="gemini-2.0-flash",
+            contents=prompt,
+            config={"system_instruction": SYSTEM_PROMPT},
+        )
         return (resp.text or "").strip(), None
     except Exception as e:
         return None, f"Gemini 呼叫失敗: {e}"
