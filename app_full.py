@@ -18,6 +18,7 @@ import streamlit as st
 from auth import check_session, logout, request_otp, verify_otp
 from capture import extract_text_from_upload, save_note
 from knowledge import DB_PATH, index_text, search
+from llm_qa import ask_llm, get_api_key
 from mail_merge import batch_merge, filter_orders, load_orders, parse_bulk_orders, row_to_context, validate_orders
 
 BASE = os.path.dirname(os.path.abspath(__file__))
@@ -175,6 +176,23 @@ with t1:
             st.divider()
         if not results and order_matches.empty:
             st.info("搵唔到相關段落, 試下用關鍵字, 或者先去第 2 頁入庫。")
+        # AI 問答: 用意思答, 唔係逐隻字對。只將最相關嗰幾段 + 問題送去 Gemini。
+        st.markdown("**🤖 AI 回答**")
+        if not get_api_key():
+            st.caption("未設定 Gemini API key。去 Streamlit Settings > Secrets 加 GEMINI_API_KEY，就可以撳下面個掣用 AI 答。")
+        elif st.button("用 AI 答呢條問題", key=f"ai_answer_{q}"):
+            contexts = [{"doc": r["doc"], "text": r["text"]} for r in results[:5]]
+            for hit in index_hits[:3]:
+                contexts.append({"doc": "2nd_Brain_Master 索引", "text": hit["entry"]})
+            if not contexts and order_matches.empty:
+                st.info("冇相關段落俾 AI 參考, 試下用關鍵字先。")
+            else:
+                with st.spinner("AI 諗緊…"):
+                    answer, err = ask_llm(q, contexts)
+                if err:
+                    st.warning(err)
+                else:
+                    st.markdown(answer)
         for i, r in enumerate(results):
             # 排版: 只顯示標題 + 50 字摘要, 全文收喺 expander 入面, 唔再成版 800 字牆
             st.markdown(f"**{r['doc']}** [{r['level']}] — {r['summary']}")
@@ -183,7 +201,7 @@ with t1:
             if i < len(results) - 1:
                 st.divider()
             st.divider()
-    st.caption("AI 問答: 原型先用抽取式答案 (直接顯示最相關段落 + 出處)。接 LLM 時, 只將呢啲段落 + 問題送去模型做 streaming, 唔好成份 PDF 塞入去。")
+    st.caption("AI 問答: 撳「用 AI 答呢條問題」, 只將最相關嗰幾段 + 問題送去 Gemini, 唔會成份 PDF 塞入去。")
 
 with t2:
     st.subheader("快速入庫")
