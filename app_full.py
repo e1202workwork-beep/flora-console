@@ -176,7 +176,7 @@ with t1:
         if index_hits:
             st.markdown("**🔍 索引結果 (2nd_Brain_Master)** — 先查索引，問到先拎詳細內容")
             for i, hit in enumerate(index_hits):
-                st.write(hit["entry"][:300])
+                st.write(hit["entry"][:800])
                 if st.button("拎詳細內容", key=f"detail_{i}"):
                     st.session_state.detail_entry = hit["entry"]
             if st.session_state.get("detail_entry"):
@@ -203,9 +203,9 @@ with t1:
         if not get_api_key():
             st.caption("未設定 API key。去 Streamlit Settings > Secrets 加 OPENROUTER_API_KEY, 就可以用 AI 答。")
         else:
-            contexts = [{"doc": doc_display_name(r["doc"]), "text": r["text"]} for r in results[:10]]
-            for hit in index_hits[:3]:
-                contexts.append({"doc": "2nd_Brain_Master (Google Doc 索引)", "text": hit["entry"]})
+            contexts = [{"doc": "2nd_Brain_Master (Google Doc 索引)", "text": hit["entry"]}
+                        for hit in index_hits[:3]]
+            contexts += [{"doc": doc_display_name(r["doc"]), "text": r["text"]} for r in results[:10]]
             if not contexts and order_matches.empty:
                 st.info("冇相關段落俾 AI 參考, 試下用關鍵字先。")
             else:

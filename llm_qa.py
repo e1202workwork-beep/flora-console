@@ -41,7 +41,7 @@ def ask_llm(question, contexts, api_key=None):
     """question: 用戶問題; contexts: [{'doc': 名, 'text': 段落}, ...] (最多 10 段)。
     回傳 (answer, error): 成功就 answer, 失敗就 error 字串。"""
     parts = []
-    for c in contexts[:10]:
+    for c in contexts[:13]:
         parts.append(f"【來源: {c.get('doc', '')}】\n{c.get('text', '')[:1200]}")
     prompt = "資料段落:\n\n" + "\n\n".join(parts) + f"\n\n問題: {question}\n\n請根據上面資料回答。"
     openrouter_key = api_key or _get_secret("OPENROUTER_API_KEY")
