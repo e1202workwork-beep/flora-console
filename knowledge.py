@@ -13,6 +13,31 @@ DB_PATH = os.path.join(BASE, "knowledge.db")
 CHUNK_SIZE = 800
 CHUNK_OVERLAP = 100
 
+# 繁簡對照: PDF 原文係簡體中文, Flora 打繁體查詢 (例如「幾時交圖」) 會搵唔到
+# 「交圖」; 將查詢同段落都轉做簡體先計分, 繁簡查詢就通用。
+_TRAD_SIMP = {
+    "幾": "几", "時": "时", "圖": "图", "電": "电", "費": "费", "還": "还",
+    "進": "进", "價": "价", "會": "会", "場": "场", "設": "设", "計": "计",
+    "劃": "划", "審": "审", "報": "报", "單": "单", "據": "据", "備": "备",
+    "錄": "录", "邊": "边", "過": "过", "閱": "阅", "覽": "览", "學": "学",
+    "業": "业", "務": "务", "員": "员", "錢": "钱", "銀": "银", "門": "门",
+    "問": "问", "題": "题", "點": "点", "龍": "龙", "頭": "头", "髮": "发",
+    "機": "机", "構": "构", "關": "关", "開": "开", "訂": "订", "戶": "户",
+    "帳": "账", "號": "号", "辦": "办", "區": "区", "廣": "广", "東": "东",
+    "亞": "亚", "國": "国", "際": "际", "貿": "贸", "館": "馆", "書": "书",
+    "請": "请", "寫": "写", "額": "额", "處": "处", "內": "内", "郵": "邮",
+    "聯": "联", "繫": "系", "絡": "络", "話": "话", "傳": "传", "檔": "档",
+    "夾": "夹", "層": "层", "樓": "楼", "貨": "货", "運": "运", "車": "车",
+    "證": "证", "遞": "递", "築": "筑", "檢": "检", "對": "对", "應": "应",
+    "當": "当", "個": "个", "們": "们", "這": "这", "說": "说", "買": "买",
+    "賣": "卖", "實": "实", "習": "习",
+}
+_TRAD_TO_SIMP = str.maketrans(_TRAD_SIMP)
+
+
+def to_simp(text):
+    return (text or "").translate(_TRAD_TO_SIMP)
+
 
 def chunk_text(text, size=CHUNK_SIZE, overlap=CHUNK_OVERLAP):
     text = re.sub(r"\s+", " ", text or "").strip()
@@ -65,22 +90,33 @@ def search(query, allowed_levels=("Shared",), top_n=5, db_path=DB_PATH):
     if not os.path.exists(db_path):
         return []
     conn = sqlite3.connect(db_path)
-    # FTS5 query: 將 query 拆字, 用 OR 連接, 支援中文單字
     terms = [t for t in re.findall(r"[\w\u4e00-\u9fff]+", query or "") if t]
     if not terms:
         return []
-    # 簡單做法: 用 LIKE 做後備 + FTS5, 確保中文都搵到
+    # 繁簡通用 + 逐字計分: 查詢先轉簡體, 再拆做單字計分 (「幾時交圖」唔會要求
+    # 四個字連埋一齊出現, 只要段落有齊「交」「圖」等關鍵字就搵到; 整句命中再加分)
+    simp_query = to_simp(query)
+    simp_terms = [to_simp(t) for t in terms]
+    query_chars = []
+    for c in simp_query:
+        if "\u4e00" <= c <= "\u9fff" and c not in query_chars:
+            query_chars.append(c)
     placeholders = ",".join("?" for _ in allowed_levels)
     sql = f"SELECT doc_name, level, chunk_text, summary FROM chunks WHERE level IN ({placeholders})"
     rows = conn.execute(sql, list(allowed_levels)).fetchall()
     conn.close()
     scored = []
     for doc_name, level, chunk_text_val, summary in rows:
-        score = sum(chunk_text_val.count(t) for t in terms)
+        chunk_simp = to_simp(chunk_text_val)
+        matched = [c for c in query_chars if c in chunk_simp]
+        phrase = sum(chunk_simp.count(t) for t in simp_terms)
+        score = len(matched) * 10 + sum(chunk_simp.count(c) for c in matched) + phrase * 20
         # 亦計 doc_name 命中
-        score += sum(doc_name.count(t) * 2 for t in terms)
-        if score > 0:
-            scored.append({"doc": doc_name, "level": level, "text": chunk_text_val,
-                           "summary": summary, "score": score})
+        score += sum(to_simp(doc_name).count(t) * 5 for t in simp_terms)
+        if matched or phrase > 0:
+            # 至少要有 2 個不同查詢字, 或者整句命中, 先算相關 (避免一個「的」字就中晒)
+            if len(matched) >= 2 or phrase > 0 or len(query_chars) <= 1:
+                scored.append({"doc": doc_name, "level": level, "text": chunk_text_val,
+                               "summary": summary, "score": score})
     scored.sort(key=lambda x: x["score"], reverse=True)
     return scored[:top_n]

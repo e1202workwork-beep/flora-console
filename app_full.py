@@ -175,9 +175,13 @@ with t1:
             st.divider()
         if not results and order_matches.empty:
             st.info("搵唔到相關段落, 試下用關鍵字, 或者先去第 2 頁入庫。")
-        for r in results:
-            st.markdown(f"**{r['doc']}** [{r['level']}] - {r['summary']}")
-            st.write(r["text"][:800])
+        for i, r in enumerate(results):
+            # 排版: 只顯示標題 + 50 字摘要, 全文收喺 expander 入面, 唔再成版 800 字牆
+            st.markdown(f"**{r['doc']}** [{r['level']}] — {r['summary']}")
+            with st.expander("睇呢段全文"):
+                st.write(r["text"][:800])
+            if i < len(results) - 1:
+                st.divider()
             st.divider()
     st.caption("AI 問答: 原型先用抽取式答案 (直接顯示最相關段落 + 出處)。接 LLM 時, 只將呢啲段落 + 問題送去模型做 streaming, 唔好成份 PDF 塞入去。")
 
