@@ -10,6 +10,7 @@
 import io
 import os
 import re
+import sqlite3
 
 import pandas as pd
 import streamlit as st
@@ -33,19 +34,28 @@ if "session_token" not in st.session_state:
 
 
 def ensure_seed_knowledge():
-    """開 app 自動入庫: 知識庫係空嗰陣, 將 knowledge_docs/ 嘅示範文件入庫一次。
+    """開 app 自動入庫: 逐份檢查 knowledge_docs/ 嘅文件, 未入庫先入庫。
+    舊版只係睇「退貨」搵唔搵到, 庫入面有舊文件就以為入晒, 新加嘅文件永遠唔會入庫 —
+    呢個就係「搭建」喺 live app 搵唔到嘅原因。
     每個 session 只檢查一次, 避免 Streamlit 每次 rerun 都重寫索引。
     正式用時換成你 Drive Shared 嘅文件, Confidential 文件唔會喺呢度自動入庫。"""
     if st.session_state.get("seeded_knowledge"):
         return
     st.session_state.seeded_knowledge = True
     try:
-        if os.path.exists(DB_PATH) and search("退貨", allowed_levels=("Shared",), top_n=1):
-            return
         if not os.path.isdir(KNOWLEDGE_DOCS_DIR):
             return
+        existing = set()
+        if os.path.exists(DB_PATH):
+            conn = sqlite3.connect(DB_PATH)
+            try:
+                existing = {r[0] for r in conn.execute("SELECT doc_name FROM docs")}
+            except Exception:
+                existing = set()
+            finally:
+                conn.close()
         for fname in sorted(os.listdir(KNOWLEDGE_DOCS_DIR)):
-            if not fname.endswith(".txt"):
+            if not fname.endswith(".txt") or fname in existing:
                 continue
             fpath = os.path.join(KNOWLEDGE_DOCS_DIR, fname)
             with open(fpath, encoding="utf-8") as f:
