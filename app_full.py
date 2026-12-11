@@ -182,7 +182,28 @@ with t3:
     q_email = st.text_input("Email")
     q_status = st.selectbox("狀態", ["全部"] + sorted(df["狀態"].astype(str).unique().tolist()))
     filtered = filter_orders(df, order_no=q_no, customer=q_customer, email=q_email, status=q_status)
-    st.dataframe(filtered, use_container_width=True)
+    # 搜尋結果逐行顯示, 「修改」掣就喺狀態右面同一行 (st.dataframe 唔可以放掣, 所以唔用表)
+    hdr = st.columns([1.1, 1.1, 1.6, 0.8, 0.9, 0.8, 0.7])
+    for h, c in zip(["訂單編號", "客戶名稱", "Email", "金額", "日期", "狀態", ""], hdr):
+        c.markdown(f"**{h}**")
+    for _, row in filtered.iterrows():
+        ono = str(row["訂單編號"])
+        cols = st.columns([1.1, 1.1, 1.6, 0.8, 0.9, 0.8, 0.7])
+        cols[0].write(ono)
+        cols[1].write(str(row["客戶名稱"]))
+        cols[2].write("" if pd.isna(row["Email"]) else str(row["Email"]))
+        try:
+            cols[3].write(f"{float(row['金額']):,.0f}")
+        except (TypeError, ValueError):
+            cols[3].write(str(row["金額"]))
+        cols[4].write(str(row["日期"])[:10])
+        cols[5].write(str(row["狀態"]))
+        if is_unlocked():
+            if cols[6].button("修改", key=f"row_edit_{ono}_{row.name}"):
+                st.session_state.edit_order_no = ono
+                st.rerun()
+        else:
+            cols[6].write("🔒")
     issues = validate_orders(filtered)
     if issues:
         st.warning(f"發現 {len(issues)} 個問題, 出件前請先修正:")
@@ -206,46 +227,34 @@ with t3:
         if "edit_order_no" not in st.session_state or st.session_state.edit_order_no not in df["訂單編號"].astype(str).tolist():
             st.session_state.edit_order_no = str(df["訂單編號"].iloc[0]) if not df.empty else ""
         status_options = ["待處理", "已確認", "已完成", "已取消"]
-        col_list, col_edit = st.columns([1.15, 1])
-        with col_list:
-            st.markdown("**搜尋結果 — 每行右面直接撳「修改」**")
-            for _, row in filtered.iterrows():
-                ono = str(row["訂單編號"])
-                c1, c2, c3 = st.columns([2, 2, 1])
-                c1.write(f"{ono}")
-                c2.write(f"{row['客戶名稱']} · ${float(row['金額']):,.0f} · {row['狀態']}")
-                if c3.button("修改", key=f"edit_btn_{ono}_{row.name}"):
-                    st.session_state.edit_order_no = ono
-                    st.rerun()
-        with col_edit:
-            edit_no = st.session_state.edit_order_no
-            st.markdown(f"**改緊：{edit_no}**")
-            edit_rows = df[df["訂單編號"].astype(str) == edit_no]
-            if edit_rows.empty:
-                st.info("揀返左面嗰行撳「修改」。")
-            else:
-                edit_row = edit_rows.iloc[0]
-                if len(edit_rows) > 1:
-                    st.warning(f"呢個單號有 {len(edit_rows)} 行重複，儲存會一次過改晒。")
-                # key 入面加埋單號, 轉單嗰陣表單會出返嗰張單嘅正確資料, 唔會留住上一張單嘅值
-                new_customer = st.text_input("客戶名稱", value=str(edit_row["客戶名稱"]), key=f"edit_customer_{edit_no}")
-                new_email = st.text_input("Email", value="" if pd.isna(edit_row["Email"]) else str(edit_row["Email"]), key=f"edit_email_{edit_no}")
-                try:
-                    new_amount_default = float(edit_row["金額"])
-                except (TypeError, ValueError):
-                    new_amount_default = 0.0
-                new_amount = st.number_input("金額", value=new_amount_default, key=f"edit_amount_{edit_no}")
-                status_default = str(edit_row["狀態"])
-                new_status = st.selectbox("狀態", options=status_options,
-                                          index=status_options.index(status_default) if status_default in status_options else 0,
-                                          key=f"edit_status_{edit_no}")
-                if st.button("儲存修改", key="save_edit"):
-                    st.session_state.orders_df.loc[edit_rows.index, "客戶名稱"] = new_customer
-                    st.session_state.orders_df.loc[edit_rows.index, "Email"] = new_email
-                    st.session_state.orders_df.loc[edit_rows.index, "金額"] = new_amount
-                    st.session_state.orders_df.loc[edit_rows.index, "狀態"] = new_status
-                    st.success(f"已更新 {edit_no}：客戶 {new_customer}，金額 ${new_amount:,.2f}，狀態 {new_status}")
-                    st.rerun()
+        edit_no = st.session_state.edit_order_no
+        st.markdown(f"**改緊：{edit_no}**（撳上面邊行狀態右面嘅「修改」，呢度就出返嗰張單）")
+        edit_rows = df[df["訂單編號"].astype(str) == edit_no]
+        if edit_rows.empty:
+            st.info("撳上面邊行狀態右面嘅「修改」。")
+        else:
+            edit_row = edit_rows.iloc[0]
+            if len(edit_rows) > 1:
+                st.warning(f"呢個單號有 {len(edit_rows)} 行重複，儲存會一次過改晒。")
+            # key 入面加埋單號, 轉單嗰陣表單會出返嗰張單嘅正確資料, 唔會留住上一張單嘅值
+            new_customer = st.text_input("客戶名稱", value=str(edit_row["客戶名稱"]), key=f"edit_customer_{edit_no}")
+            new_email = st.text_input("Email", value="" if pd.isna(edit_row["Email"]) else str(edit_row["Email"]), key=f"edit_email_{edit_no}")
+            try:
+                new_amount_default = float(edit_row["金額"])
+            except (TypeError, ValueError):
+                new_amount_default = 0.0
+            new_amount = st.number_input("金額", value=new_amount_default, key=f"edit_amount_{edit_no}")
+            status_default = str(edit_row["狀態"])
+            new_status = st.selectbox("狀態", options=status_options,
+                                      index=status_options.index(status_default) if status_default in status_options else 0,
+                                      key=f"edit_status_{edit_no}")
+            if st.button("儲存修改", key="save_edit"):
+                st.session_state.orders_df.loc[edit_rows.index, "客戶名稱"] = new_customer
+                st.session_state.orders_df.loc[edit_rows.index, "Email"] = new_email
+                st.session_state.orders_df.loc[edit_rows.index, "金額"] = new_amount
+                st.session_state.orders_df.loc[edit_rows.index, "狀態"] = new_status
+                st.success(f"已更新 {edit_no}：客戶 {new_customer}，金額 ${new_amount:,.2f}，狀態 {new_status}")
+                st.rerun()
         st.divider()
         st.markdown("**一次過新增多張單**")
         st.caption("貼上資料，每行一張單，格式：單號, 客戶, Email, 金額, 狀態（逗號 / Tab 分隔都得，Email / 狀態可以留空，單號齋打數字會自動加 ORD-）。例如：\n1006, 陳小文, chan2@example.com, 9000, 待處理\n1007, 王大明, , 12000, 已確認")
