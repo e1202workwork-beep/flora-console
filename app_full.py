@@ -19,6 +19,7 @@ from auth import check_session, logout, request_otp, verify_otp
 from capture import extract_text_from_upload, save_note
 from knowledge import DB_PATH, index_text, search
 from llm_qa import ask_llm, get_api_key
+from drive_upload import upload_to_drive, drive_configured
 from mail_merge import batch_merge, filter_orders, load_orders, parse_bulk_orders, row_to_context, validate_orders
 
 BASE = os.path.dirname(os.path.abspath(__file__))
@@ -289,13 +290,24 @@ with t2:
     if level == "Confidential" and not is_unlocked():
         st.warning("揀 Confidential 要先去第 4 頁用 Email + 驗證碼解鎖。")
         st.stop()
-    target = st.selectbox("目標儲存庫", ["local", "Work Google Drive", "Personal Google Drive", "OneDrive"])
+    target = st.selectbox("目標儲存庫", ["Google Drive", "local (暫存, 重開會冇)"])
+    if target == "Google Drive" and not drive_configured():
+        st.warning("未設定 Drive 服務帳號 (Streamlit Secrets 要加 GOOGLE_SERVICE_ACCOUNT_JSON), 而家儲存只會入 local 索引, 唔會寫入 Drive。")
     title = st.text_input("標題", value="會議重點")
     note = st.text_area("文字 Notes (直接輸入或貼上)", height=150)
     if st.button("儲存 Note 並建立索引"):
         if note.strip():
             res = save_note(title, note, level=level, target=target)
-            st.success(f"已入庫: {res['path']} | 切片 {res['chunks']} 段 | 摘要: {res['summary']}")
+            msg = f"已建立索引 | 切片 {res['chunks']} 段 | 摘要: {res['summary']}"
+            if target == "Google Drive":
+                import datetime as _dt
+                fname = f"{_dt.datetime.now():%Y%m%d_%H%M%S}_{title}.txt"
+                fid, link = upload_to_drive(fname, note.encode("utf-8"), level=level)
+                if fid:
+                    msg += f" | 已寫入 Google Drive: {link}"
+                else:
+                    msg += f" | ⚠️ {link}"
+            st.success(msg)
         else:
             st.error("請先輸入內容。")
     st.divider()
@@ -306,7 +318,11 @@ with t2:
             st.text_area("抽出文字預覽 (可改錯字)", value=text[:2000], height=150, key="preview")
             if st.button("將上載檔案入庫"):
                 res = save_note(up.name, text, level=level, target=target)
-                st.success(f"已入庫: {res['path']} | 切片 {res['chunks']} 段")
+                msg = f"已建立索引 | 切片 {res['chunks']} 段"
+                if target == "Google Drive":
+                    fid, link = upload_to_drive(up.name, up.getvalue(), level=level)
+                    msg += f" | 已寫入 Google Drive: {link}" if fid else f" | ⚠️ {link}"
+                st.success(msg)
         else:
             st.warning("呢個檔案格式暫時抽唔到文字 (PDF 要裝 pypdf), 請用 txt / docx / xlsx 試下。")
     audio = st.audio_input("語音錄音 (正式接 Whisper 轉字, 原型先收錄音檔)")
