@@ -86,6 +86,12 @@ def search_orders_for_query(q):
     if m:
         order_no = re.sub(r"\s+", "", m.group(0)).upper()
         return filter_orders(df, order_no=order_no)
+    # 齋打數字都得, 例如 "1001" 當 ORD-1001
+    m2 = re.search(r"\b(\d{4,})\b", q)
+    if m2:
+        hits = filter_orders(df, order_no=f"ORD-{m2.group(1)}")
+        if not hits.empty:
+            return hits
     for col in ("客戶名稱", "Email"):
         if col in df.columns:
             for val in df[col].dropna().astype(str).unique():
