@@ -1,0 +1,155 @@
+"""
+Confidential 閘口: Email + 6位數 OTP
+原則:
+- 白名單先行, 唔在名單就直接拒絕, 唔透露 folder 詳情
+- OTP 只存 hash, 唔存明文; 10分鐘有效, 最多試 5 次
+- 成功後發 60 分鐘 session token, 唔係靠 Streamlit session_state 扮驗證
+- 所有嘗試都寫入 append-only audit log
+生產環境要將 send_otp() 接 Gmail SMTP / Gmail API, 唔好用 demo mode。
+"""
+import hashlib
+import hmac
+import json
+import os
+import secrets
+import time
+from datetime import datetime, timezone
+
+OTP_TTL_SECONDS = 10 * 60
+OTP_MAX_ATTEMPTS = 5
+SESSION_TTL_SECONDS = 60 * 60
+REQUEST_LIMIT_WINDOW = 15 * 60
+REQUEST_LIMIT_MAX = 3
+LOCKOUT_SECONDS = 15 * 60
+
+# 示範白名單: email -> 可以解鎖的 Confidential folder
+# 正式用時由 Google Sheet / DB / 環境變數讀入, 唔好 hardcode 在 code 入面
+WHITELIST = {
+    # 主帳號: GitHub + Google Drive 都用呢個 email
+    "e1202.workwork@gmail.com": ["confidential/orders", "confidential/contracts"],
+    "e.workwork@gmail.com": ["confidential/orders", "confidential/contracts"],
+    "eric.see1202@gmail.com": ["confidential/orders"],
+}
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+AUDIT_LOG = os.path.join(BASE_DIR, "audit.log.jsonl")
+
+# 記憶體 store, 正式部署用 Redis / SQLite, 唔好只靠 dict
+_otp_store = {}      # email -> {hash, expires_at, attempts, folder, requested_at}
+_request_times = {}  # email -> [timestamps]
+_sessions = {}       # token -> {email, folders, expires_at}
+_lockout_until = {}  # email -> timestamp
+
+
+def _now():
+    return time.time()
+
+
+def _audit(event, email, folder=None, detail=""):
+    record = {
+        "ts": datetime.now(timezone.utc).isoformat(),
+        "event": event,
+        "email": email,
+        "folder": folder,
+        "detail": detail,
+    }
+    with open(AUDIT_LOG, "a", encoding="utf-8") as f:
+        f.write(json.dumps(record, ensure_ascii=False) + "\n")
+    return record
+
+
+def is_allowed(email, folder):
+    return folder in WHITELIST.get(email.strip().lower(), [])
+
+
+def request_otp(email, folder, demo_mode=True):
+    """Step 1-3: 核對白名單 -> 限速 -> 產生 OTP -> 寄出 (demo 時回傳 code 方便測試)"""
+    email = email.strip().lower()
+    now = _now()
+
+    if email in _lockout_until and now < _lockout_until[email]:
+        _audit("otp_request_denied_locked", email, folder)
+        return {"ok": False, "error": "帳號暫時鎖定, 請 15 分鐘後再試"}
+
+    if folder not in WHITELIST.get(email, []):
+        # 唔透露 folder 是否存在, 只講無權限
+        _audit("otp_request_denied_not_allowed", email, folder)
+        return {"ok": False, "error": "此 email 沒有權限存取該 Confidential 區"}
+
+    times = [t for t in _request_times.get(email, []) if now - t < REQUEST_LIMIT_WINDOW]
+    if len(times) >= REQUEST_LIMIT_MAX:
+        _lockout_until[email] = now + LOCKOUT_SECONDS
+        _audit("otp_request_denied_rate_limit", email, folder)
+        return {"ok": False, "error": "請求太頻密, 已鎖定 15 分鐘"}
+    times.append(now)
+    _request_times[email] = times
+
+    code = f"{secrets.randbelow(900000) + 100000:06d}"
+    digest = hashlib.sha256(code.encode()).hexdigest()
+    _otp_store[email] = {
+        "hash": digest,
+        "expires_at": now + OTP_TTL_SECONDS,
+        "attempts": 0,
+        "folder": folder,
+        "requested_at": now,
+    }
+    _audit("otp_requested", email, folder, "OTP 已產生, 10 分鐘有效")
+
+    # 生產: 在此用 smtplib / Gmail API 寄 code 去 email, 唔好回傳 code
+    # send_otp_via_gmail(email, code)
+    if demo_mode:
+        return {"ok": True, "demo_code": code, "expires_in_seconds": OTP_TTL_SECONDS}
+    return {"ok": True, "expires_in_seconds": OTP_TTL_SECONDS}
+
+
+def verify_otp(email, code, folder):
+    """Step 4: 核對 OTP, 成功發 session"""
+    email = email.strip().lower()
+    now = _now()
+    rec = _otp_store.get(email)
+
+    if not rec or rec["folder"] != folder:
+        _audit("otp_verify_failed_no_request", email, folder)
+        return {"ok": False, "error": "請先索取驗證碼"}
+
+    if now > rec["expires_at"]:
+        del _otp_store[email]
+        _audit("otp_verify_failed_expired", email, folder)
+        return {"ok": False, "error": "驗證碼已過期, 請重新索取"}
+
+    if rec["attempts"] >= OTP_MAX_ATTEMPTS:
+        del _otp_store[email]
+        _lockout_until[email] = now + LOCKOUT_SECONDS
+        _audit("otp_verify_failed_too_many_attempts", email, folder)
+        return {"ok": False, "error": "試太多次, 已鎖定 15 分鐘"}
+
+    rec["attempts"] += 1
+    candidate = hashlib.sha256(str(code).strip().encode()).hexdigest()
+    if not hmac.compare_digest(candidate, rec["hash"]):
+        remaining = OTP_MAX_ATTEMPTS - rec["attempts"]
+        _audit("otp_verify_failed_wrong_code", email, folder, f"剩 {remaining} 次")
+        return {"ok": False, "error": f"驗證碼錯誤, 剩 {remaining} 次機會"}
+
+    del _otp_store[email]
+    token = secrets.token_urlsafe(32)
+    folders = WHITELIST.get(email, [])
+    _sessions[token] = {"email": email, "folders": folders, "expires_at": now + SESSION_TTL_SECONDS}
+    _audit("otp_verified_session_issued", email, folder, "Session 60 分鐘有效")
+    return {"ok": True, "session_token": token, "email": email, "folders": folders, "expires_in_seconds": SESSION_TTL_SECONDS}
+
+
+def check_session(token, folder=None):
+    if not token or token not in _sessions:
+        return {"ok": False, "error": "未登入 Confidential 區"}
+    sess = _sessions[token]
+    if _now() > sess["expires_at"]:
+        del _sessions[token]
+        return {"ok": False, "error": "Session 已過期, 請重新驗證"}
+    if folder and folder not in sess["folders"]:
+        return {"ok": False, "error": "無權限存取該 folder"}
+    return {"ok": True, "email": sess["email"], "folders": sess["folders"],
+            "seconds_left": int(sess["expires_at"] - _now())}
+
+
+def logout(token):
+    _sessions.pop(token, None)

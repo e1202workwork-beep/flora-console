@@ -1,0 +1,1 @@
+項目進度: 12月已完成 Excel 搵單同 Mail Merge 原型, 下一步做 Confidential 驗證同快速入庫。負責人 Eric, 下次檢討 2026-12-15。

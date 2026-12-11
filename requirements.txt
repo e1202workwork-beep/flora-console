@@ -1,0 +1,6 @@
+streamlit>=1.36
+pandas>=2.0
+openpyxl>=3.1
+python-docx>=1.1
+# 正式版想用 Jinja2 迴圈 / 條件, 加返呢行:
+# docxtpl>=0.18

@@ -1,0 +1,167 @@
+"""完整 Streamlit 控制台 (4 個分頁) - 管理員用
+跑法: pip install -r requirements.txt; streamlit run app_full.py
+分頁:
+1. 知識搜尋與問答 (本地 FTS5, 先過濾權限, 再檢索 Top 5, 附出處)
+2. 快速入庫 (Notes / 檔案上傳, 寫入 + 索引 + 50 字摘要)
+3. Excel 搵單與 Mail Merge (篩選 -> 核對 -> 預覽 -> 批量 .docx/.zip)
+4. Confidential 驗證與存取紀錄 (Email + OTP, Audit Log)
+公開快速問答唔用呢個, 要另外用 FastAPI 輕量前台。
+"""
+import os
+
+import pandas as pd
+import streamlit as st
+
+from auth import check_session, logout, request_otp, verify_otp
+from capture import extract_text_from_upload, save_note
+from knowledge import index_text, search
+from mail_merge import batch_merge, filter_orders, load_orders, row_to_context, validate_orders
+
+BASE = os.path.dirname(os.path.abspath(__file__))
+SAMPLE_EXCEL = os.path.join(BASE, "data", "sample_orders.xlsx")
+SAMPLE_TEMPLATE = os.path.join(BASE, "templates", "order_template.docx")
+
+st.set_page_config(page_title="控制台 - 4 合 1", layout="wide")
+st.title("控制台 - 知識 + 入庫 + 搵單 + Confidential")
+
+if "session_token" not in st.session_state:
+    st.session_state.session_token = None
+    st.session_state.email = None
+
+def allowed_levels():
+    levels = ["Shared"]
+    if st.session_state.session_token:
+        chk = check_session(st.session_state.session_token)
+        if chk.get("ok"):
+            levels.append("Confidential")
+    return levels
+
+def is_unlocked(folder="confidential/orders"):
+    if not st.session_state.session_token:
+        return False
+    return check_session(st.session_state.session_token, folder).get("ok", False)
+
+t1, t2, t3, t4 = st.tabs([
+    "1. 知識搜尋與問答",
+    "2. 快速入庫",
+    "3. Excel 搵單 + Mail Merge",
+    "4. Confidential 驗證",
+])
+
+with t1:
+    st.subheader("知識搜尋與問答")
+    st.caption(f"而家可搜尋範圍: {allowed_levels()}。未解鎖的 Confidential 完全唔會出現。")
+    q = st.text_input("輸入問題, 例如: 訂單流程、退貨指引、項目進度")
+    if q:
+        results = search(q, allowed_levels=tuple(allowed_levels()), top_n=5)
+        if not results:
+            st.info("搵唔到相關段落, 試下用關鍵字, 或者先去第 2 頁入庫。")
+        for r in results:
+            st.markdown(f"**{r['doc']}** [{r['level']}] - {r['summary']}")
+            st.write(r["text"][:800])
+            st.divider()
+    st.caption("AI 問答: 原型先用抽取式答案 (直接顯示最相關段落 + 出處)。接 LLM 時, 只將呢啲段落 + 問題送去模型做 streaming, 唔好成份 PDF 塞入去。")
+
+with t2:
+    st.subheader("快速入庫")
+    level = st.selectbox("安全級別", ["Shared", "Confidential"])
+    if level == "Confidential" and not is_unlocked():
+        st.warning("揀 Confidential 要先去第 4 頁用 Email + 驗證碼解鎖。")
+        st.stop()
+    target = st.selectbox("目標儲存庫", ["local", "Work Google Drive", "Personal Google Drive", "OneDrive"])
+    title = st.text_input("標題", value="會議重點")
+    note = st.text_area("文字 Notes (直接輸入或貼上)", height=150)
+    if st.button("儲存 Note 並建立索引"):
+        if note.strip():
+            res = save_note(title, note, level=level, target=target)
+            st.success(f"已入庫: {res['path']} | 切片 {res['chunks']} 段 | 摘要: {res['summary']}")
+        else:
+            st.error("請先輸入內容。")
+    st.divider()
+    up = st.file_uploader("或上載檔案 (PDF / Word / Excel / txt / csv)", type=["pdf", "docx", "xlsx", "csv", "txt"])
+    if up:
+        text = extract_text_from_upload(up)
+        if text:
+            st.text_area("抽出文字預覽 (可改錯字)", value=text[:2000], height=150, key="preview")
+            if st.button("將上載檔案入庫"):
+                res = save_note(up.name, text, level=level, target=target)
+                st.success(f"已入庫: {res['path']} | 切片 {res['chunks']} 段")
+        else:
+            st.warning("呢個檔案格式暫時抽唔到文字 (PDF 要裝 pypdf), 請用 txt / docx / xlsx 試下。")
+    audio = st.audio_input("語音錄音 (正式接 Whisper 轉字, 原型先收錄音檔)")
+    if audio:
+        st.info("已收到錄音。正式版會經 faster-whisper / Whisper API 轉文字, 再顯示俾你改錯字先入庫。")
+
+with t3:
+    st.subheader("Excel 搵單 + Mail Merge")
+    is_conf = st.checkbox("呢份訂單係 Confidential 檔", value=False)
+    if is_conf and not is_unlocked():
+        st.warning("Confidential 訂單要先喺第 4 頁解鎖, 先可以用 Mail Merge。")
+        st.stop()
+    uploaded = st.file_uploader("上載訂單 Excel (.xlsx)", type=["xlsx"], key="orders")
+    df = load_orders(uploaded) if uploaded else load_orders(SAMPLE_EXCEL)
+    if not uploaded:
+        st.info("用緊示範檔 data/sample_orders.xlsx。")
+    q_no = st.text_input("單號")
+    q_customer = st.text_input("客戶名")
+    q_email = st.text_input("Email")
+    q_status = st.selectbox("狀態", ["全部"] + sorted(df["狀態"].astype(str).unique().tolist()))
+    filtered = filter_orders(df, order_no=q_no, customer=q_customer, email=q_email, status=q_status)
+    st.dataframe(filtered, use_container_width=True)
+    issues = validate_orders(filtered)
+    if issues:
+        st.warning(f"發現 {len(issues)} 個問題, 出件前請先修正:")
+        st.dataframe(pd.DataFrame(issues), use_container_width=True)
+    else:
+        st.success("檢查通過。")
+    if not filtered.empty:
+        st.json(row_to_context(filtered.iloc[0]))
+        sel_idx = st.multiselect("勾選要出件嘅列", options=list(filtered.index), default=list(filtered.index))
+        if st.button("批量產生 .docx 並打包 .zip"):
+            files, zip_path = batch_merge(filtered.loc[sel_idx], SAMPLE_TEMPLATE, os.path.join(BASE, "output"))
+            st.success(f"已產生 {len(files)} 份: {os.path.basename(zip_path)}")
+            with open(zip_path, "rb") as f:
+                st.download_button("下載 .zip", f, file_name=os.path.basename(zip_path))
+
+with t4:
+    st.subheader("Confidential 驗證 - Email + 6 位數驗證碼")
+    email = st.text_input("Email", value=st.session_state.email or "")
+    folder = st.selectbox("目標資料夾", ["confidential/orders", "confidential/contracts"])
+    if st.button("寄驗證碼去 Email"):
+        res = request_otp(email, folder, demo_mode=True)
+        if res.get("ok"):
+            st.session_state.otp_pending = True
+            st.session_state.pending_email = email
+            st.session_state.pending_folder = folder
+            st.warning(f"Demo 模式驗證碼: {res['demo_code']} (正式版唔會顯示, 只會寄 email)")
+        else:
+            st.error(res.get("error"))
+    if st.session_state.session_token:
+        if st.button("登出"):
+            logout(st.session_state.session_token)
+            st.session_state.session_token = None
+            st.session_state.email = None
+            st.rerun()
+    if st.session_state.get("otp_pending"):
+        code = st.text_input("輸入 6 位數驗證碼", max_chars=6)
+        if st.button("驗證並解鎖"):
+            res = verify_otp(st.session_state.pending_email, code, st.session_state.pending_folder)
+            if res.get("ok"):
+                st.session_state.session_token = res["session_token"]
+                st.session_state.email = res["email"]
+                st.session_state.otp_pending = False
+                st.success(f"已解鎖 60 分鐘: {res['folders']}")
+                st.rerun()
+            else:
+                st.error(res.get("error"))
+    if st.session_state.session_token:
+        chk = check_session(st.session_state.session_token)
+        if chk.get("ok"):
+            st.success(f"已登入: {chk['email']} | 剩 {chk['seconds_left'] // 60} 分鐘")
+    st.divider()
+    st.subheader("Audit Log (最近 20 行)")
+    log_path = os.path.join(BASE, "audit.log.jsonl")
+    if os.path.exists(log_path):
+        with open(log_path, encoding="utf-8") as f:
+            for line in reversed(f.readlines()[-20:]):
+                st.code(line.strip(), language="json")
