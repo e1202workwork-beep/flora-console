@@ -99,15 +99,51 @@ def search_index_entries(q):
     with open(INDEX_FILE, encoding="utf-8") as f:
         entries = [e.strip() for e in f.read().split("=" * 40) if e.strip()]
     ql = (q or "").lower()
-    terms = re.findall(r"[a-z0-9@._-]+", ql) + re.findall(r"[\u4e00-\u9fff]", ql)
+    latin = re.findall(r"[a-z0-9@._-]+", ql)
+    terms = latin + re.findall(r"[\u4e00-\u9fff]", ql)
     scored = []
     for e in entries:
         el = e.lower()
+        # 英文詞要全部對中先算 (例如 jenny + email), 唔係淨係對中 email 嗰啲
+        # 無關條目會排晒出嚟; 冇一條全中先退返去對中任何一個
+        latin_hits = sum(1 for t in latin if t in el)
         score = sum(el.count(t) * (3 if len(t) > 1 else 1) for t in terms)
         if score > 0:
-            scored.append({"entry": e, "score": score})
+            scored.append({"entry": e, "score": score, "latin_hits": latin_hits})
+    if latin:
+        full = [s for s in scored if s["latin_hits"] == len(latin)]
+        if full:
+            scored = full
     scored.sort(key=lambda x: x["score"], reverse=True)
-    return scored[:3]
+    if not scored:
+        return []
+    # 淨係顯示同第一名接近嘅, 差太遠嗰啲唔 show
+    top = scored[0]["score"]
+    return [s for s in scored[:3] if s["score"] >= top * 0.6]
+
+
+
+def format_index_entry(entry):
+    """索引條目排版: 第一行做標題, 【欄位】逐行列, 易讀好多。"""
+    lines = [ln.strip() for ln in entry.splitlines() if ln.strip()]
+    if not lines:
+        return entry
+    title = lines[0]
+    rest = " ".join(lines[1:])
+    fields = re.findall(r"【([^】]+)】\s*([^【]*)", rest)
+    out = [f"**{title}**"]
+    seen = set()
+    for label, value in fields:
+        value = value.strip()
+        if not value or label in seen:
+            continue
+        seen.add(label)
+        if "Summary" in label and "待補" in value:
+            continue
+        out.append(f"- {label}：{value}")
+    if len(out) == 1 and rest:
+        out.append(rest[:300])
+    return "\n".join(out)
 
 
 def get_detail_for_entry(entry_text):
@@ -176,7 +212,7 @@ with t1:
         if index_hits:
             st.markdown("**🔍 索引結果 (2nd_Brain_Master)** — 先查索引，問到先拎詳細內容")
             for i, hit in enumerate(index_hits):
-                st.write(hit["entry"][:800])
+                st.markdown(format_index_entry(hit["entry"]))
                 if st.button("拎詳細內容", key=f"detail_{i}"):
                     st.session_state.detail_entry = hit["entry"]
             if st.session_state.get("detail_entry"):
