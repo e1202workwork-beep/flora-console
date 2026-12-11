@@ -201,7 +201,7 @@ with t1:
             if i < len(results) - 1:
                 st.divider()
             st.divider()
-    st.caption("AI 問答: 撳「用 AI 答呢條問題」, 只將最相關嗰幾段 + 問題送去 Gemini, 唔會成份 PDF 塞入去。")
+    st.caption("AI 問答: 撳「用 AI 答呢條問題」, 只將最相關嗰幾段 + 問題送去 AI 模型, 唔會成份 PDF 塞入去。")
 
 with t2:
     st.subheader("快速入庫")
