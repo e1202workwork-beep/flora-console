@@ -1,8 +1,9 @@
 """LLM 問答: 用意思答問題, 唔係逐隻字對。
 只將最相關嗰幾段 + 問題送去模型, 唔會成份 PDF 塞入去。
 API key 一定要放喺 Streamlit Secrets, 唔好放喺 repo。
-支援三個 provider (按順序試):
-- DeepSeek: DEEPSEEK_API_KEY, 模型 deepseek-chat (香港用到, 平, OpenAI 相容)
+支援四個 provider (按順序試):
+- Groq: GROQ_API_KEY, 模型 llama-3.3-70b-versatile (免費額度, 香港用到, 夠快)
+- DeepSeek: DEEPSEEK_API_KEY, 模型 deepseek-chat (香港用到, 好平)
 - OpenAI: OPENAI_API_KEY, 模型 gpt-4o-mini
 - Gemini: GEMINI_API_KEY, 模型 gemini-2.0-flash (Google AI Studio 唔支援香港)
 冇 key 嗰陣, 呢個模組唔會被呼叫, app 照常做關鍵字搜尋。
@@ -29,8 +30,8 @@ def _get_secret(name):
 
 
 def get_api_key():
-    return (_get_secret("DEEPSEEK_API_KEY") or _get_secret("OPENAI_API_KEY")
-            or _get_secret("GEMINI_API_KEY"))
+    return (_get_secret("GROQ_API_KEY") or _get_secret("DEEPSEEK_API_KEY")
+            or _get_secret("OPENAI_API_KEY") or _get_secret("GEMINI_API_KEY"))
 
 
 def ask_llm(question, contexts, api_key=None):
@@ -40,7 +41,12 @@ def ask_llm(question, contexts, api_key=None):
     for c in contexts[:5]:
         parts.append(f"【來源: {c.get('doc', '')}】\n{c.get('text', '')[:1200]}")
     prompt = "資料段落:\n\n" + "\n\n".join(parts) + f"\n\n問題: {question}\n\n請根據上面資料回答。"
-    deepseek_key = api_key or _get_secret("DEEPSEEK_API_KEY")
+    groq_key = api_key or _get_secret("GROQ_API_KEY")
+    if groq_key:
+        return _ask_openai_compatible(
+            prompt, groq_key, "https://api.groq.com/openai/v1",
+            "llama-3.3-70b-versatile", "Groq")
+    deepseek_key = _get_secret("DEEPSEEK_API_KEY")
     if deepseek_key:
         return _ask_openai_compatible(
             prompt, deepseek_key, "https://api.deepseek.com", "deepseek-chat", "DeepSeek")
@@ -50,7 +56,7 @@ def ask_llm(question, contexts, api_key=None):
     gemini_key = _get_secret("GEMINI_API_KEY")
     if gemini_key:
         return _ask_gemini(prompt, gemini_key)
-    return None, "未設定 API key。請用 DeepSeek: 去 Streamlit Settings > Secrets 加 DEEPSEEK_API_KEY 先可以用 AI 回答。"
+    return None, "未設定 API key。免費做法: 去 console.groq.com 攞個免費 key, 去 Streamlit Settings > Secrets 加 GROQ_API_KEY 就可以用 AI 回答, 唔使俾錢。"
 
 
 def _ask_openai_compatible(prompt, key, base_url, model, label):
