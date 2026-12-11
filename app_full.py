@@ -145,6 +145,7 @@ def search_orders_for_query(q):
 # 出處顯示名: 索引用嘅係 .txt 抽取版, 但俾用戶睇要寫返原文件名
 DOC_DISPLAY_NAMES = {
     "Raw_Space_Contractor_Training.txt": "[DONE] Raw Space Contractor Training - HK Fall 2026 (PDF)",
+    "Raw_Space_Screenshot_Supplement.txt": "[DONE] Raw Space Contractor Training - HK Fall 2026 (PDF 截圖頁補充)",
     "2nd_Brain_Master_Index.txt": "2nd_Brain_Master (Google Doc 索引)",
 }
 
