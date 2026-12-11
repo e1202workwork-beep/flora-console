@@ -191,39 +191,61 @@ with t3:
             with open(zip_path, "rb") as f:
                 st.download_button("下載 .zip", f, file_name=os.path.basename(zip_path))
     st.divider()
-    st.subheader("修改訂單資料")
-    st.caption("喺呢度改完會即時更新上面張表同第 1 頁搜尋，但只係今次開 app 嗰陣有效；要永久保存，請撳「下載已更新嘅 Excel」，再上載去 GitHub 取代舊檔。")
-    edit_no = st.selectbox("揀要改嘅單號", options=sorted(df["訂單編號"].astype(str).unique().tolist()), key="edit_order_no")
-    edit_rows = df[df["訂單編號"].astype(str) == edit_no]
-    edit_row = edit_rows.iloc[0]
-    if len(edit_rows) > 1:
-        st.warning(f"呢個單號有 {len(edit_rows)} 行重複，儲存會一次過改晒。")
-    new_customer = st.text_input("客戶名稱", value=str(edit_row["客戶名稱"]), key="edit_customer")
-    new_email = st.text_input("Email", value="" if pd.isna(edit_row["Email"]) else str(edit_row["Email"]), key="edit_email")
-    try:
-        new_amount_default = float(edit_row["金額"])
-    except (TypeError, ValueError):
-        new_amount_default = 0.0
-    new_amount = st.number_input("金額", value=new_amount_default, key="edit_amount")
-    status_options = ["待處理", "已確認", "已完成", "已取消"]
-    status_default = str(edit_row["狀態"])
-    new_status = st.selectbox("狀態", options=status_options,
-                              index=status_options.index(status_default) if status_default in status_options else 0,
-                              key="edit_status")
-    if st.button("儲存修改", key="save_edit"):
-        st.session_state.orders_df.loc[edit_rows.index, "客戶名稱"] = new_customer
-        st.session_state.orders_df.loc[edit_rows.index, "Email"] = new_email
-        st.session_state.orders_df.loc[edit_rows.index, "金額"] = new_amount
-        st.session_state.orders_df.loc[edit_rows.index, "狀態"] = new_status
-        st.success(f"已更新 {edit_no}：客戶 {new_customer}，金額 ${new_amount:,.2f}，狀態 {new_status}")
-        st.rerun()
-    if "orders_df" in st.session_state:
-        buf = io.BytesIO()
-        st.session_state.orders_df.to_excel(buf, index=False)
-        st.download_button("下載已更新嘅 Excel", data=buf.getvalue(),
-                           file_name="sample_orders_updated.xlsx",
-                           mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                           key="download_updated_excel")
+    st.subheader("修改 / 新增訂單資料")
+    if not is_unlocked():
+        st.warning("改單 / 加單要先去第 4 頁用 Email + 驗證碼解鎖，先會出修改掣。第 1 頁同上面搵單 / 出件唔使解鎖，齋睇得。")
+    else:
+        st.caption("喺呢度改完會即時更新上面張表同第 1 頁搜尋，但只係今次開 app 嗰陣有效；要永久保存，請撳「下載已更新嘅 Excel」，再上載去 GitHub 取代舊檔。")
+        edit_no = st.selectbox("揀要改嘅單號", options=sorted(df["訂單編號"].astype(str).unique().tolist()), key="edit_order_no")
+        edit_rows = df[df["訂單編號"].astype(str) == edit_no]
+        edit_row = edit_rows.iloc[0]
+        if len(edit_rows) > 1:
+            st.warning(f"呢個單號有 {len(edit_rows)} 行重複，儲存會一次過改晒。")
+        new_customer = st.text_input("客戶名稱", value=str(edit_row["客戶名稱"]), key="edit_customer")
+        new_email = st.text_input("Email", value="" if pd.isna(edit_row["Email"]) else str(edit_row["Email"]), key="edit_email")
+        try:
+            new_amount_default = float(edit_row["金額"])
+        except (TypeError, ValueError):
+            new_amount_default = 0.0
+        new_amount = st.number_input("金額", value=new_amount_default, key="edit_amount")
+        status_options = ["待處理", "已確認", "已完成", "已取消"]
+        status_default = str(edit_row["狀態"])
+        new_status = st.selectbox("狀態", options=status_options,
+                                  index=status_options.index(status_default) if status_default in status_options else 0,
+                                  key="edit_status")
+        if st.button("儲存修改", key="save_edit"):
+            st.session_state.orders_df.loc[edit_rows.index, "客戶名稱"] = new_customer
+            st.session_state.orders_df.loc[edit_rows.index, "Email"] = new_email
+            st.session_state.orders_df.loc[edit_rows.index, "金額"] = new_amount
+            st.session_state.orders_df.loc[edit_rows.index, "狀態"] = new_status
+            st.success(f"已更新 {edit_no}：客戶 {new_customer}，金額 ${new_amount:,.2f}，狀態 {new_status}")
+            st.rerun()
+        st.divider()
+        st.markdown("**新增訂單**")
+        add_no = st.text_input("新單號", value="", key="add_order_no")
+        add_customer = st.text_input("新客戶名稱", value="", key="add_customer")
+        add_email = st.text_input("新 Email", value="", key="add_email")
+        add_amount = st.number_input("新金額", value=0.0, key="add_amount")
+        add_status = st.selectbox("新狀態", options=status_options, key="add_status")
+        if st.button("新增呢張單", key="add_order"):
+            if not add_no.strip() or not add_customer.strip():
+                st.error("單號同客戶名唔可以留空。")
+            elif add_no.strip() in df["訂單編號"].astype(str).tolist():
+                st.error(f"{add_no} 已經存在，請用修改，唔好重複加。")
+            else:
+                new_row = pd.DataFrame([{"訂單編號": add_no.strip(), "客戶名稱": add_customer.strip(),
+                                         "Email": add_email.strip(), "金額": add_amount,
+                                         "日期": pd.Timestamp.now().strftime("%Y-%m-%d"), "狀態": add_status}])
+                st.session_state.orders_df = pd.concat([st.session_state.orders_df, new_row], ignore_index=True)
+                st.success(f"已新增 {add_no}：{add_customer}")
+                st.rerun()
+        if "orders_df" in st.session_state:
+            buf = io.BytesIO()
+            st.session_state.orders_df.to_excel(buf, index=False)
+            st.download_button("下載已更新嘅 Excel", data=buf.getvalue(),
+                               file_name="sample_orders_updated.xlsx",
+                               mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                               key="download_updated_excel")
 
 with t4:
     st.subheader("Confidential 驗證 - Email + 6 位數驗證碼")
