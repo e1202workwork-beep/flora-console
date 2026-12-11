@@ -46,21 +46,26 @@ def ensure_seed_knowledge():
     try:
         if not os.path.isdir(KNOWLEDGE_DOCS_DIR):
             return
-        existing = set()
+        existing = {}
         if os.path.exists(DB_PATH):
             conn = sqlite3.connect(DB_PATH)
             try:
-                existing = {r[0] for r in conn.execute("SELECT doc_name FROM docs")}
+                existing = {r[0]: r[1] for r in conn.execute("SELECT doc_name, source FROM docs")}
             except Exception:
-                existing = set()
+                existing = {}
             finally:
                 conn.close()
+        import hashlib
         for fname in sorted(os.listdir(KNOWLEDGE_DOCS_DIR)):
-            if not fname.endswith(".txt") or fname in existing:
+            if not fname.endswith(".txt"):
                 continue
             fpath = os.path.join(KNOWLEDGE_DOCS_DIR, fname)
             with open(fpath, encoding="utf-8") as f:
-                index_text(fname, f.read(), level="Shared", source="seed")
+                content = f.read()
+            digest = "seed:" + hashlib.md5(content.encode("utf-8")).hexdigest()
+            if existing.get(fname) == digest:
+                continue
+            index_text(fname, content, level="Shared", source=digest)
     except Exception:
         pass
 
@@ -93,10 +98,12 @@ def search_index_entries(q):
         return []
     with open(INDEX_FILE, encoding="utf-8") as f:
         entries = [e.strip() for e in f.read().split("=" * 40) if e.strip()]
-    terms = [t for t in re.findall(r"[\w\u4e00-\u9fff]+", q or "") if t]
+    ql = (q or "").lower()
+    terms = re.findall(r"[a-z0-9@._-]+", ql) + re.findall(r"[\u4e00-\u9fff]", ql)
     scored = []
     for e in entries:
-        score = sum(e.count(t) for t in terms)
+        el = e.lower()
+        score = sum(el.count(t) * (3 if len(t) > 1 else 1) for t in terms)
         if score > 0:
             scored.append({"entry": e, "score": score})
     scored.sort(key=lambda x: x["score"], reverse=True)
