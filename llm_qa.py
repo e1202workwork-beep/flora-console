@@ -67,10 +67,11 @@ def ask_llm(question, contexts, api_key=None):
 # OpenRouter 免費模型 (唔使俾錢): 逐個試, 有邊個用到就用邊個。
 # 免費模型成日會轉, 一個停咗就自動試下一個, 唔使改 code。
 OPENROUTER_FREE_MODELS = [
-    "deepseek/deepseek-r1:free",
-    "qwen/qwen-2.5-7b-instruct:free",
-    "meta-llama/llama-3.2-3b-instruct:free",
-    "google/gemma-3-4b-it:free",
+    "google/gemma-4-31b-it:free",
+    "google/gemma-4-26b-a4b-it:free",
+    "nvidia/nemotron-3-ultra-550b-a55b:free",
+    "meta/muse-ember-1.1:free",
+    "openrouter/free",
 ]
 
 
