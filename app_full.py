@@ -125,7 +125,7 @@ with t3:
 
 with t4:
     st.subheader("Confidential 驗證 - Email + 6 位數驗證碼")
-    email = st.text_input("Email", value=st.session_state.email or "")
+    email = st.text_input("Email", value=st.session_state.email or "", key="confidential_email")
     folder = st.selectbox("目標資料夾", ["confidential/orders", "confidential/contracts"])
     if st.button("寄驗證碼去 Email"):
         res = request_otp(email, folder, demo_mode=True)
