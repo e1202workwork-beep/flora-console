@@ -15,12 +15,13 @@ import streamlit as st
 
 from auth import check_session, logout, request_otp, verify_otp
 from capture import extract_text_from_upload, save_note
-from knowledge import index_text, search
+from knowledge import DB_PATH, index_text, search
 from mail_merge import batch_merge, filter_orders, load_orders, row_to_context, validate_orders
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 SAMPLE_EXCEL = os.path.join(BASE, "data", "sample_orders.xlsx")
 SAMPLE_TEMPLATE = os.path.join(BASE, "templates", "order_template.docx")
+KNOWLEDGE_DOCS_DIR = os.path.join(BASE, "knowledge_docs")
 
 st.set_page_config(page_title="控制台 - 4 合 1", layout="wide")
 st.title("控制台 - 知識 + 入庫 + 搵單 + Confidential")
@@ -28,6 +29,31 @@ st.title("控制台 - 知識 + 入庫 + 搵單 + Confidential")
 if "session_token" not in st.session_state:
     st.session_state.session_token = None
     st.session_state.email = None
+
+
+def ensure_seed_knowledge():
+    """開 app 自動入庫: 知識庫係空嗰陣, 將 knowledge_docs/ 嘅示範文件入庫一次。
+    每個 session 只檢查一次, 避免 Streamlit 每次 rerun 都重寫索引。
+    正式用時換成你 Drive Shared 嘅文件, Confidential 文件唔會喺呢度自動入庫。"""
+    if st.session_state.get("seeded_knowledge"):
+        return
+    st.session_state.seeded_knowledge = True
+    try:
+        if os.path.exists(DB_PATH) and search("退貨", allowed_levels=("Shared",), top_n=1):
+            return
+        if not os.path.isdir(KNOWLEDGE_DOCS_DIR):
+            return
+        for fname in sorted(os.listdir(KNOWLEDGE_DOCS_DIR)):
+            if not fname.endswith(".txt"):
+                continue
+            fpath = os.path.join(KNOWLEDGE_DOCS_DIR, fname)
+            with open(fpath, encoding="utf-8") as f:
+                index_text(fname, f.read(), level="Shared", source="seed")
+    except Exception:
+        pass
+
+
+ensure_seed_knowledge()
 
 def allowed_levels():
     levels = ["Shared"]
