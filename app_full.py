@@ -71,6 +71,36 @@ def is_unlocked(folder="confidential/orders"):
     return check_session(st.session_state.session_token, folder).get("ok", False)
 
 
+INDEX_FILE = os.path.join(BASE, "knowledge_docs", "2nd_Brain_Master_Index.txt")
+TRAINING_FILE = os.path.join(BASE, "knowledge_docs", "Raw_Space_Contractor_Training.txt")
+
+
+def search_index_entries(q):
+    """先查 2nd_Brain_Master 索引: 每條得日期 / 來源 / 主旨 / 摘要, 唔含內文。
+    問到先拎詳細內容, 唔係每次問都讀成份文件。"""
+    if not os.path.exists(INDEX_FILE):
+        return []
+    with open(INDEX_FILE, encoding="utf-8") as f:
+        entries = [e.strip() for e in f.read().split("=" * 40) if e.strip()]
+    terms = [t for t in re.findall(r"[\w\u4e00-\u9fff]+", q or "") if t]
+    scored = []
+    for e in entries:
+        score = sum(e.count(t) for t in terms)
+        if score > 0:
+            scored.append({"entry": e, "score": score})
+    scored.sort(key=lambda x: x["score"], reverse=True)
+    return scored[:3]
+
+
+def get_detail_for_entry(entry_text):
+    """問到先拎詳細內容: 訓練 PDF 嗰條, 詳細內容係本地已抽出嘅文字 (正式版經 Drive API 拎);
+    其他條 (email 等) 詳細內容在 Drive 原件, 原型未接 Drive API, 所以只顯示索引。"""
+    if "Raw Space Contractor Training" in entry_text and os.path.exists(TRAINING_FILE):
+        with open(TRAINING_FILE, encoding="utf-8") as f:
+            return f.read()[:3000] + "\n\n…（詳細內容在 Drive 原件，呢度先顯示頭 3000 字）"
+    return "詳細內容在 Drive 原件。正式版會經 Drive API 即時拎，呢個原型未接 Drive API，所以淨係顯示索引。"
+
+
 def search_orders_for_query(q):
     """第 1 頁同時搜訂單: 單號 (如 ORD-1001)、客戶名或 Email 有對上就回傳嗰幾行。
     訂單檔係 Shared 示範檔, 唔涉及 Confidential 解鎖。"""
@@ -112,6 +142,17 @@ with t1:
     st.caption(f"而家可搜尋範圍: {allowed_levels()}。未解鎖的 Confidential 完全唔會出現。")
     q = st.text_input("輸入問題, 例如: 訂單流程、退貨指引、項目進度", key="knowledge_query")
     if q:
+        index_hits = search_index_entries(q)
+        if index_hits:
+            st.markdown("**🔍 索引結果 (2nd_Brain_Master)** — 先查索引，問到先拎詳細內容")
+            for i, hit in enumerate(index_hits):
+                st.write(hit["entry"][:300])
+                if st.button("拎詳細內容", key=f"detail_{i}"):
+                    st.session_state.detail_entry = hit["entry"]
+            if st.session_state.get("detail_entry"):
+                st.markdown("**詳細內容**")
+                st.write(get_detail_for_entry(st.session_state.detail_entry))
+                st.divider()
         results = search(q, allowed_levels=tuple(allowed_levels()), top_n=5)
         order_matches = search_orders_for_query(q)
         if not order_matches.empty:
