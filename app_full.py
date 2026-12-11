@@ -164,7 +164,9 @@ with t1:
                 st.markdown("**詳細內容**")
                 st.write(get_detail_for_entry(st.session_state.detail_entry))
                 st.divider()
-        results = search(q, allowed_levels=tuple(allowed_levels()), top_n=5)
+        # 顯示頭 5 個, 但送去 AI 嗰陣送頭 10 個 — 答案有時喺第 8、9 段,
+        # 淨係送頭 5 段 AI 就會話搵唔到 (例如「幾時交圖」嘅日期喺第 8 段)
+        results = search(q, allowed_levels=tuple(allowed_levels()), top_n=10)
         order_matches = search_orders_for_query(q)
         if not order_matches.empty:
             st.markdown("**訂單資料** [data/sample_orders.xlsx]")
@@ -181,7 +183,7 @@ with t1:
         if not get_api_key():
             st.caption("未設定 Gemini API key。去 Streamlit Settings > Secrets 加 GEMINI_API_KEY，就可以撳下面個掣用 AI 答。")
         elif st.button("用 AI 答呢條問題", key=f"ai_answer_{q}"):
-            contexts = [{"doc": r["doc"], "text": r["text"]} for r in results[:5]]
+            contexts = [{"doc": r["doc"], "text": r["text"]} for r in results[:10]]
             for hit in index_hits[:3]:
                 contexts.append({"doc": "2nd_Brain_Master 索引", "text": hit["entry"]})
             if not contexts and order_matches.empty:
@@ -193,7 +195,7 @@ with t1:
                     st.warning(err)
                 else:
                     st.markdown(answer)
-        for i, r in enumerate(results):
+        for i, r in enumerate(results[:5]):
             # 排版: 只顯示標題 + 50 字摘要, 全文收喺 expander 入面, 唔再成版 800 字牆
             st.markdown(f"**{r['doc']}** [{r['level']}] — {r['summary']}")
             with st.expander("睇呢段全文", expanded=False, key=f"exp_{q}_{i}"):

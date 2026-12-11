@@ -16,6 +16,7 @@ SYSTEM_PROMPT = (
     "只根據下面提供嘅資料段落回答, 唔好憑空作答; 如果資料入面冇答案, "
     "就直接講「資料入面搵唔到相關內容」, 唔好估。"
     "答得簡短直接, 講埋出處係邊份文件。"
+    "資料可能係 PDF 抽出嚟, 表格排版會亂, 日期可能同標題分開咗幾行, 請仔細睇晒所有段落先答。"
 )
 
 
@@ -37,10 +38,10 @@ def get_api_key():
 
 
 def ask_llm(question, contexts, api_key=None):
-    """question: 用戶問題; contexts: [{'doc': 名, 'text': 段落}, ...] (最多 5 段)。
+    """question: 用戶問題; contexts: [{'doc': 名, 'text': 段落}, ...] (最多 10 段)。
     回傳 (answer, error): 成功就 answer, 失敗就 error 字串。"""
     parts = []
-    for c in contexts[:5]:
+    for c in contexts[:10]:
         parts.append(f"【來源: {c.get('doc', '')}】\n{c.get('text', '')[:1200]}")
     prompt = "資料段落:\n\n" + "\n\n".join(parts) + f"\n\n問題: {question}\n\n請根據上面資料回答。"
     openrouter_key = api_key or _get_secret("OPENROUTER_API_KEY")
