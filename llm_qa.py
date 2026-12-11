@@ -15,7 +15,7 @@ SYSTEM_PROMPT = (
     "你係一個公司內部知識助手, 用繁體中文 (香港寫法) 回答。"
     "只根據下面提供嘅資料段落回答, 唔好憑空作答; 如果資料入面冇答案, "
     "就直接講「資料入面搵唔到相關內容」, 唔好估。"
-    "答得簡短直接, 講埋出處係邊份文件。"
+    "答得簡短直接。引用出處嗰陣要寫埋文件名同頁數, 例如【來源: 文件名 第17頁】, 唔好淨係寫頁數。"
     "資料可能係 PDF 抽出嚟, 表格排版會亂, 日期可能同標題分開咗幾行, 請仔細睇晒所有段落先答。"
 )
 
@@ -68,8 +68,8 @@ def ask_llm(question, contexts, api_key=None):
 # OpenRouter 免費模型 (唔使俾錢): 逐個試, 有邊個用到就用邊個。
 # 免費模型成日會轉, 一個停咗就自動試下一個, 唔使改 code。
 OPENROUTER_FREE_MODELS = [
-    "google/gemma-4-31b-it:free",
     "google/gemma-4-26b-a4b-it:free",
+    "google/gemma-4-31b-it:free",
     "nvidia/nemotron-3-ultra-550b-a55b:free",
     "meta/muse-ember-1.1:free",
     "openrouter/free",
