@@ -43,7 +43,10 @@ def ask_llm(question, contexts, api_key=None):
     parts = []
     for c in contexts[:13]:
         parts.append(f"【來源: {c.get('doc', '')}】\n{c.get('text', '')[:1200]}")
-    prompt = "資料段落:\n\n" + "\n\n".join(parts) + f"\n\n問題: {question}\n\n請根據上面資料回答。"
+    import datetime
+    today = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=8))).strftime("%Y-%m-%d")
+    prompt = (f"今日日期: {today} (香港時間)。\n\n資料段落:\n\n" + "\n\n".join(parts)
+              + f"\n\n問題: {question}\n\n請根據上面資料回答。")
     openrouter_key = api_key or _get_secret("OPENROUTER_API_KEY")
     if openrouter_key:
         return _ask_openrouter(prompt, openrouter_key)
