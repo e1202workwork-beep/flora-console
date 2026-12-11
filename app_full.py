@@ -17,7 +17,7 @@ import streamlit as st
 from auth import check_session, logout, request_otp, verify_otp
 from capture import extract_text_from_upload, save_note
 from knowledge import DB_PATH, index_text, search
-from mail_merge import batch_merge, filter_orders, load_orders, row_to_context, validate_orders
+from mail_merge import batch_merge, filter_orders, load_orders, parse_bulk_orders, row_to_context, validate_orders
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 SAMPLE_EXCEL = os.path.join(BASE, "data", "sample_orders.xlsx")
@@ -63,6 +63,7 @@ def allowed_levels():
         if chk.get("ok"):
             levels.append("Confidential")
     return levels
+
 
 def is_unlocked(folder="confidential/orders"):
     if not st.session_state.session_token:
@@ -201,49 +202,76 @@ with t3:
     if not is_unlocked():
         st.warning("改單 / 加單要先去第 4 頁用 Email + 驗證碼解鎖，先會出修改掣。第 1 頁同上面搵單 / 出件唔使解鎖，齋睇得。")
     else:
-        st.caption("喺呢度改完會即時更新上面張表同第 1 頁搜尋，但只係今次開 app 嗰陣有效；要永久保存，請撳「下載已更新嘅 Excel」，再上載去 GitHub 取代舊檔。")
-        edit_no = st.selectbox("揀要改嘅單號", options=sorted(df["訂單編號"].astype(str).unique().tolist()), key="edit_order_no")
-        edit_rows = df[df["訂單編號"].astype(str) == edit_no]
-        edit_row = edit_rows.iloc[0]
-        if len(edit_rows) > 1:
-            st.warning(f"呢個單號有 {len(edit_rows)} 行重複，儲存會一次過改晒。")
-        new_customer = st.text_input("客戶名稱", value=str(edit_row["客戶名稱"]), key="edit_customer")
-        new_email = st.text_input("Email", value="" if pd.isna(edit_row["Email"]) else str(edit_row["Email"]), key="edit_email")
-        try:
-            new_amount_default = float(edit_row["金額"])
-        except (TypeError, ValueError):
-            new_amount_default = 0.0
-        new_amount = st.number_input("金額", value=new_amount_default, key="edit_amount")
+        st.caption("改完即時更新上面張表同第 1 頁搜尋，但只係今次開 app 嗰陣有效；要永久保存，請撳「下載已更新嘅 Excel」，再上載去 GitHub 取代舊檔。")
+        if "edit_order_no" not in st.session_state or st.session_state.edit_order_no not in df["訂單編號"].astype(str).tolist():
+            st.session_state.edit_order_no = str(df["訂單編號"].iloc[0]) if not df.empty else ""
         status_options = ["待處理", "已確認", "已完成", "已取消"]
-        status_default = str(edit_row["狀態"])
-        new_status = st.selectbox("狀態", options=status_options,
-                                  index=status_options.index(status_default) if status_default in status_options else 0,
-                                  key="edit_status")
-        if st.button("儲存修改", key="save_edit"):
-            st.session_state.orders_df.loc[edit_rows.index, "客戶名稱"] = new_customer
-            st.session_state.orders_df.loc[edit_rows.index, "Email"] = new_email
-            st.session_state.orders_df.loc[edit_rows.index, "金額"] = new_amount
-            st.session_state.orders_df.loc[edit_rows.index, "狀態"] = new_status
-            st.success(f"已更新 {edit_no}：客戶 {new_customer}，金額 ${new_amount:,.2f}，狀態 {new_status}")
-            st.rerun()
-        st.divider()
-        st.markdown("**新增訂單**")
-        add_no = st.text_input("新單號", value="", key="add_order_no")
-        add_customer = st.text_input("新客戶名稱", value="", key="add_customer")
-        add_email = st.text_input("新 Email", value="", key="add_email")
-        add_amount = st.number_input("新金額", value=0.0, key="add_amount")
-        add_status = st.selectbox("新狀態", options=status_options, key="add_status")
-        if st.button("新增呢張單", key="add_order"):
-            if not add_no.strip() or not add_customer.strip():
-                st.error("單號同客戶名唔可以留空。")
-            elif add_no.strip() in df["訂單編號"].astype(str).tolist():
-                st.error(f"{add_no} 已經存在，請用修改，唔好重複加。")
+        col_list, col_edit = st.columns([1.15, 1])
+        with col_list:
+            st.markdown("**搜尋結果 — 每行右面直接撳「修改」**")
+            for _, row in filtered.iterrows():
+                ono = str(row["訂單編號"])
+                c1, c2, c3 = st.columns([2, 2, 1])
+                c1.write(f"{ono}")
+                c2.write(f"{row['客戶名稱']} · ${float(row['金額']):,.0f} · {row['狀態']}")
+                if c3.button("修改", key=f"edit_btn_{ono}_{row.name}"):
+                    st.session_state.edit_order_no = ono
+                    st.rerun()
+        with col_edit:
+            edit_no = st.session_state.edit_order_no
+            st.markdown(f"**改緊：{edit_no}**")
+            edit_rows = df[df["訂單編號"].astype(str) == edit_no]
+            if edit_rows.empty:
+                st.info("揀返左面嗰行撳「修改」。")
             else:
-                new_row = pd.DataFrame([{"訂單編號": add_no.strip(), "客戶名稱": add_customer.strip(),
-                                         "Email": add_email.strip(), "金額": add_amount,
-                                         "日期": pd.Timestamp.now().strftime("%Y-%m-%d"), "狀態": add_status}])
-                st.session_state.orders_df = pd.concat([st.session_state.orders_df, new_row], ignore_index=True)
-                st.success(f"已新增 {add_no}：{add_customer}")
+                edit_row = edit_rows.iloc[0]
+                if len(edit_rows) > 1:
+                    st.warning(f"呢個單號有 {len(edit_rows)} 行重複，儲存會一次過改晒。")
+                # key 入面加埋單號, 轉單嗰陣表單會出返嗰張單嘅正確資料, 唔會留住上一張單嘅值
+                new_customer = st.text_input("客戶名稱", value=str(edit_row["客戶名稱"]), key=f"edit_customer_{edit_no}")
+                new_email = st.text_input("Email", value="" if pd.isna(edit_row["Email"]) else str(edit_row["Email"]), key=f"edit_email_{edit_no}")
+                try:
+                    new_amount_default = float(edit_row["金額"])
+                except (TypeError, ValueError):
+                    new_amount_default = 0.0
+                new_amount = st.number_input("金額", value=new_amount_default, key=f"edit_amount_{edit_no}")
+                status_default = str(edit_row["狀態"])
+                new_status = st.selectbox("狀態", options=status_options,
+                                          index=status_options.index(status_default) if status_default in status_options else 0,
+                                          key=f"edit_status_{edit_no}")
+                if st.button("儲存修改", key="save_edit"):
+                    st.session_state.orders_df.loc[edit_rows.index, "客戶名稱"] = new_customer
+                    st.session_state.orders_df.loc[edit_rows.index, "Email"] = new_email
+                    st.session_state.orders_df.loc[edit_rows.index, "金額"] = new_amount
+                    st.session_state.orders_df.loc[edit_rows.index, "狀態"] = new_status
+                    st.success(f"已更新 {edit_no}：客戶 {new_customer}，金額 ${new_amount:,.2f}，狀態 {new_status}")
+                    st.rerun()
+        st.divider()
+        st.markdown("**一次過新增多張單**")
+        st.caption("貼上資料，每行一張單，格式：單號, 客戶, Email, 金額, 狀態（逗號 / Tab 分隔都得，Email / 狀態可以留空，單號齋打數字會自動加 ORD-）。例如：\n1006, 陳小文, chan2@example.com, 9000, 待處理\n1007, 王大明, , 12000, 已確認")
+        bulk_text = st.text_area("貼上訂單資料", height=120, key="bulk_text",
+                                 placeholder="1006, 陳小文, chan2@example.com, 9000, 待處理")
+        if st.button("解析並預覽", key="parse_bulk"):
+            preview, skipped = parse_bulk_orders(bulk_text)
+            st.session_state.bulk_preview = preview
+            if skipped:
+                st.warning(f"有 {len(skipped)} 行認唔到，已跳過：{skipped}")
+            if preview.empty:
+                st.error("解析唔到任何訂單，請檢查格式，每行最少要有單號同客戶名。")
+        if "bulk_preview" in st.session_state and not st.session_state.bulk_preview.empty:
+            st.markdown("**預覽 — 有錯直接喺格入面改，啱先撳確認新增**")
+            edited = st.data_editor(st.session_state.bulk_preview, num_rows="dynamic",
+                                    use_container_width=True, key="bulk_editor")
+            if st.button("確認新增呢批單", key="confirm_bulk"):
+                existing = set(st.session_state.orders_df["訂單編號"].astype(str).tolist())
+                to_add = edited[~edited["訂單編號"].astype(str).isin(existing)]
+                dups = edited[edited["訂單編號"].astype(str).isin(existing)]["訂單編號"].tolist()
+                if not to_add.empty:
+                    st.session_state.orders_df = pd.concat([st.session_state.orders_df, to_add], ignore_index=True)
+                st.session_state.bulk_preview = pd.DataFrame()
+                if dups:
+                    st.warning(f"已跳過重複單號：{dups}")
+                st.success(f"已新增 {len(to_add)} 張單。")
                 st.rerun()
         if "orders_df" in st.session_state:
             buf = io.BytesIO()

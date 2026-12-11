@@ -16,6 +16,45 @@ REQUIRED_COLUMNS = ["訂單編號", "客戶名稱", "Email", "金額", "日期",
 AMOUNT_WARN_THRESHOLD = 100000
 
 
+def parse_bulk_orders(text):
+    """一次過貼上多張單, 每行一張: 單號, 客戶, Email, 金額, 狀態。
+    Tab 分隔優先 (Excel 複製貼上, 空 Email 都唔會走位), 其次 |, 再其次逗號。
+    Email / 狀態可以留空, 單號齋打數字會自動加 ORD-。回傳 (DataFrame, 跳過咗嘅行)。"""
+    rows, skipped = [], []
+    today = pd.Timestamp.now().strftime("%Y-%m-%d")
+    for raw in (text or "").splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        if line.startswith(("訂單編號", "Order", "order")) and "客戶" in line:
+            continue
+        if "\t" in line:
+            parts = [p.strip() for p in line.split("\t")]
+        elif "|" in line:
+            parts = [p.strip() for p in line.split("|")]
+        else:
+            parts = [p.strip() for p in line.split(",")]
+        if len(parts) < 2 or not parts[0] or not parts[1]:
+            skipped.append(line)
+            continue
+        order_no = parts[0]
+        if re.fullmatch(r"\d{4,}", order_no):
+            order_no = f"ORD-{order_no}"
+        try:
+            amount = float(str(parts[3]).replace("$", "").replace(",", "")) if len(parts) > 3 and parts[3] else 0.0
+        except (TypeError, ValueError):
+            amount = 0.0
+        rows.append({
+            "訂單編號": order_no,
+            "客戶名稱": parts[1],
+            "Email": parts[2] if len(parts) > 2 else "",
+            "金額": amount,
+            "日期": parts[5] if len(parts) > 5 and parts[5] else today,
+            "狀態": parts[4] if len(parts) > 4 and parts[4] else "待處理",
+        })
+    return pd.DataFrame(rows, columns=["訂單編號", "客戶名稱", "Email", "金額", "日期", "狀態"]), skipped
+
+
 def load_orders(path):
     df = pd.read_excel(path, dtype={"訂單編號": str})
     # 統一欄名空白
