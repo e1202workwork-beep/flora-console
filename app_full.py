@@ -178,7 +178,7 @@ with t1:
         for i, r in enumerate(results):
             # 排版: 只顯示標題 + 50 字摘要, 全文收喺 expander 入面, 唔再成版 800 字牆
             st.markdown(f"**{r['doc']}** [{r['level']}] — {r['summary']}")
-            with st.expander("睇呢段全文"):
+            with st.expander("睇呢段全文", expanded=False, key=f"exp_{q}_{i}"):
                 st.write(r["text"][:800])
             if i < len(results) - 1:
                 st.divider()
