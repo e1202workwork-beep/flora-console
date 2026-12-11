@@ -88,6 +88,7 @@ def is_unlocked(folder="confidential/orders"):
 
 
 INDEX_FILE = os.path.join(BASE, "knowledge_docs", "2nd_Brain_Master_Index.txt")
+FULL_FILE = os.path.join(BASE, "knowledge_docs", "2nd_Brain_Master_Full.txt")
 TRAINING_FILE = os.path.join(BASE, "knowledge_docs", "Raw_Space_Contractor_Training.txt")
 
 
@@ -147,12 +148,26 @@ def format_index_entry(entry):
 
 
 def get_detail_for_entry(entry_text):
-    """問到先拎詳細內容: 訓練 PDF 嗰條, 詳細內容係本地已抽出嘅文字 (正式版經 Drive API 拎);
-    其他條 (email 等) 詳細內容在 Drive 原件, 原型未接 Drive API, 所以只顯示索引。"""
+    """俾晒成個內容 (Flora 決定唔使解鎖): 用索引條目標題喺全文檔搵返嗰條,
+    成條俾晒; 訓練 PDF 嗰條俾抽出文字頭 3000 字。"""
     if "Raw Space Contractor Training" in entry_text and os.path.exists(TRAINING_FILE):
         with open(TRAINING_FILE, encoding="utf-8") as f:
             return f.read()[:3000] + "\n\n…（詳細內容在 Drive 原件，呢度先顯示頭 3000 字）"
-    return "詳細內容在 Drive 原件。正式版會經 Drive API 即時拎，呢個原型未接 Drive API，所以淨係顯示索引。"
+    if os.path.exists(FULL_FILE):
+        title = entry_text.splitlines()[0].strip() if entry_text.strip() else ""
+        with open(FULL_FILE, encoding="utf-8") as f:
+            full_entries = [e.strip() for e in f.read().split("=" * 40) if e.strip()]
+        for e in full_entries:
+            if title and title in e:
+                return e
+        # 標題對唔上就用主旨再搵
+        m = re.search(r"【主旨】\s*([^【]+)", entry_text)
+        if m:
+            subj = m.group(1).strip()[:40]
+            for e in full_entries:
+                if subj and subj in e:
+                    return e
+    return "全文檔未同步到，稍後再試。"
 
 
 def search_orders_for_query(q):
@@ -190,6 +205,7 @@ DOC_DISPLAY_NAMES = {
     "Raw_Space_Contractor_Training.txt": "[DONE] Raw Space Contractor Training - HK Fall 2026 (PDF)",
     "Raw_Space_Screenshot_Supplement.txt": "[DONE] Raw Space Contractor Training - HK Fall 2026 (PDF 截圖頁補充)",
     "2nd_Brain_Master_Index.txt": "2nd_Brain_Master (Google Doc 索引)",
+    "2nd_Brain_Master_Full.txt": "2nd_Brain_Master (Google Doc 全文)",
 }
 
 
@@ -239,7 +255,8 @@ with t1:
         if not get_api_key():
             st.caption("未設定 API key。去 Streamlit Settings > Secrets 加 OPENROUTER_API_KEY, 就可以用 AI 答。")
         else:
-            contexts = [{"doc": "2nd_Brain_Master (Google Doc 索引)", "text": hit["entry"]}
+            contexts = [{"doc": "2nd_Brain_Master (Google Doc 全文)",
+                         "text": get_detail_for_entry(hit["entry"])}
                         for hit in index_hits[:3]]
             contexts += [{"doc": doc_display_name(r["doc"]), "text": r["text"]} for r in results[:10]]
             if not contexts and order_matches.empty:
