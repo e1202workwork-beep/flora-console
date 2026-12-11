@@ -2,8 +2,7 @@
 只將最相關嗰幾段 + 問題送去模型, 唔會成份 PDF 塞入去。
 API key 一定要放喺 Streamlit Secrets, 唔好放喺 repo。
 支援五個 provider (按順序試):
-- OpenRouter: OPENROUTER_API_KEY, 模型 meta-llama/llama-3.3-70b-instruct:free
-  (免費模型, 唔使俾錢, 香港用到)
+- OpenRouter: OPENROUTER_API_KEY, 免費模型 (逐個試 deepseek-r1 / qwen-2.5-7b / llama-3.2-3b / gemma-3-4b, 唔使俾錢, 香港用到)
 - Groq: GROQ_API_KEY, 模型 llama-3.3-70b-versatile (免費額度, 香港用到)
 - DeepSeek: DEEPSEEK_API_KEY, 模型 deepseek-chat (香港用到, 好平)
 - OpenAI: OPENAI_API_KEY, 模型 gpt-4o-mini
@@ -46,9 +45,7 @@ def ask_llm(question, contexts, api_key=None):
     prompt = "資料段落:\n\n" + "\n\n".join(parts) + f"\n\n問題: {question}\n\n請根據上面資料回答。"
     openrouter_key = api_key or _get_secret("OPENROUTER_API_KEY")
     if openrouter_key:
-        return _ask_openai_compatible(
-            prompt, openrouter_key, "https://openrouter.ai/api/v1",
-            "meta-llama/llama-3.3-70b-instruct:free", "OpenRouter")
+        return _ask_openrouter(prompt, openrouter_key)
     groq_key = _get_secret("GROQ_API_KEY")
     if groq_key:
         return _ask_openai_compatible(
@@ -65,6 +62,27 @@ def ask_llm(question, contexts, api_key=None):
     if gemini_key:
         return _ask_gemini(prompt, gemini_key)
     return None, "未設定 API key。免費做法: 去 openrouter.ai 攞個免費 key, 去 Streamlit Settings > Secrets 加 OPENROUTER_API_KEY 就可以用 AI 回答, 唔使俾錢。"
+
+
+# OpenRouter 免費模型 (唔使俾錢): 逐個試, 有邊個用到就用邊個。
+# 免費模型成日會轉, 一個停咗就自動試下一個, 唔使改 code。
+OPENROUTER_FREE_MODELS = [
+    "deepseek/deepseek-r1:free",
+    "qwen/qwen-2.5-7b-instruct:free",
+    "meta-llama/llama-3.2-3b-instruct:free",
+    "google/gemma-3-4b-it:free",
+]
+
+
+def _ask_openrouter(prompt, key):
+    last_err = None
+    for model in OPENROUTER_FREE_MODELS:
+        answer, err = _ask_openai_compatible(
+            prompt, key, "https://openrouter.ai/api/v1", model, "OpenRouter")
+        if answer:
+            return answer, None
+        last_err = err
+    return None, f"OpenRouter 免費模型全部都用唔到, 最後一個錯誤: {last_err}"
 
 
 def _ask_openai_compatible(prompt, key, base_url, model, label):
