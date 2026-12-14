@@ -184,3 +184,15 @@
 2026-12-14 12:58｜Email｜FW: Recall: 2026 Staff performance review
 【來源】Email（僅內文，略過附件） 【時間】2026-12-14 12:58 【人物／寄件人】Eric See <ericsee@globalsources.com> 【主旨】FW: Recall: 2026 Staff performance review 【50字 Summary（待補）】
 【寄件人】Elaine Law <elaw@globalsources.com>   Sent: Monday, December 14, 2026 12:58 PM
+
+========================================
+
+2026-12-14 14:04｜Email｜RE: 2026 Staff performance review
+【來源】Email（僅內文，略過附件） 【時間】2026-12-14 14:04 【人物／寄件人】Eric See <ericsee@globalsources.com> 【主旨】RE: 2026 Staff performance review 【50字 Summary（待補）】
+【寄件人】Elaine Law <elaw@globalsources.com>   Sent: Monday, December 14, 2026 12:59 PM
+
+========================================
+
+2026-12-14 13:48｜Email｜FW: Warning: E-mail error detected
+【來源】Email（僅內文，略過附件） 【時間】2026-12-14 13:48 【人物／寄件人】Eric See <ericsee@globalsources.com> 【主旨】FW: Warning: E-mail error detected 【50字 Summary（待補）】
+【寄件人】MailScanner <postmaster@globalsources.com>   Sent: Monday, December 14, 2026 1:4
