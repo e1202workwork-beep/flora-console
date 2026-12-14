@@ -196,3 +196,9 @@
 2026-12-14 13:48｜Email｜FW: Warning: E-mail error detected
 【來源】Email（僅內文，略過附件） 【時間】2026-12-14 13:48 【人物／寄件人】Eric See <ericsee@globalsources.com> 【主旨】FW: Warning: E-mail error detected 【50字 Summary（待補）】
 【寄件人】MailScanner <postmaster@globalsources.com>   Sent: Monday, December 14, 2026 1:4
+
+========================================
+
+2026-12-14 14:45｜Email｜FW: 回复：IFA GM meeting with B Long
+【來源】Email（僅內文，略過附件） 【時間】2026-12-14 14:45 【人物／寄件人】Eric See <ericsee@globalsources.com> 【主旨】FW: 回复：IFA GM meeting with B Long 【50字 Summary（待補）】
+【寄件人】IFA <ifa@globalsources.com>   Sent: Monday, December 14, 2026 2:41 PM  To: '吴迪-博 【主旨】RE: 回复：IFA GM meeting with B Long     Dear 吴迪,     请查阅附件中更新版本的区域分配方案及相关详情,请回复确认第一轮只有红区申请，如有任何反馈，請随时告知我们。谢谢!     Best reg
