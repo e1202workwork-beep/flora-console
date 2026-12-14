@@ -238,7 +238,7 @@ with t1:
     if q:
         index_hits = search_index_entries(q)
         if index_hits:
-            st.markdown("**🔍 索引結果 (2nd_Brain_Master)** — 先查索引，問到先拎詳細內容")
+            st.markdown("**🔍 快速搜索結果**，再等等 AI 回覆更多")
             for i, hit in enumerate(index_hits):
                 st.markdown(format_index_entry(hit["entry"]))
                 if st.button("拎詳細內容", key=f"detail_{i}"):
