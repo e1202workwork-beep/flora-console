@@ -272,6 +272,19 @@ with t1:
                           "text": get_detail_for_entry(hit["entry"])}
                          for hit in index_hits[:5]]
             contexts += [{"doc": doc_display_name(r["doc"]), "text": r["text"]} for r in results[:10]]
+            # 上載嘅細檔案 (note 等) 成份俾 AI 睇, 唔好靠關鍵字排名漏咗
+            try:
+                for fn in sorted(os.listdir("knowledge_docs")):
+                    if fn in ("2nd_Brain_Master_Index.txt", "2nd_Brain_Master_Full.txt",
+                              "Raw_Space_Contractor_Training.txt",
+                              "Raw_Space_Screenshot_Supplement.txt"):
+                        continue
+                    path = os.path.join("knowledge_docs", fn)
+                    if os.path.getsize(path) <= 3000:
+                        with open(path, encoding="utf-8", errors="ignore") as f:
+                            contexts.append({"doc": fn, "text": f.read()})
+            except Exception:
+                pass
             if not contexts and order_matches.empty:
                 st.info("冇相關段落俾 AI 參考, 試下用關鍵字先。")
             else:

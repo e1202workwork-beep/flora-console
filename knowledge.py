@@ -109,7 +109,7 @@ def search(query, allowed_levels=("Shared",), top_n=5, db_path=DB_PATH):
     for doc_name, level, chunk_text_val, summary in rows:
         chunk_simp = to_simp(chunk_text_val)
         matched = [c for c in query_chars if c in chunk_simp]
-        phrase = sum(chunk_simp.count(t) for t in simp_terms)
+        phrase = sum(chunk_simp.lower().count(t.lower()) for t in simp_terms)
         score = len(matched) * 10 + sum(chunk_simp.count(c) for c in matched) + phrase * 20
         # 亦計 doc_name 命中
         score += sum(to_simp(doc_name).count(t) * 5 for t in simp_terms)
