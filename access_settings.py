@@ -1,0 +1,76 @@
+"""每個 verified email 嘅 access right, 存喺 Flora Drive (經 Apps Script)。
+格式: {email: {"folders": ["confidential/orders", ...], "admin": bool}}
+未設定 / 讀唔到嗰陣用預設值。"""
+import os
+import time
+
+DEFAULT_SETTINGS = {
+    "e1202.workwork@gmail.com": {
+        "folders": ["confidential/orders", "confidential/contracts"], "admin": True},
+    "e.workwork@gmail.com": {
+        "folders": ["confidential/orders", "confidential/contracts"], "admin": False},
+    "eric.see1202@gmail.com": {
+        "folders": ["confidential/orders"], "admin": False},
+}
+
+_cache = {"ts": 0, "data": None}
+
+
+def _secret(name):
+    try:
+        import streamlit as st
+        value = st.secrets.get(name)
+        if value:
+            return str(value).strip()
+    except Exception:
+        pass
+    return (os.environ.get(name) or "").strip()
+
+
+def load_settings(force=False):
+    if not force and _cache["data"] is not None and time.time() - _cache["ts"] < 60:
+        return _cache["data"]
+    data = None
+    url, token = _secret("APPS_SCRIPT_UPLOAD_URL"), _secret("APPS_SCRIPT_UPLOAD_TOKEN")
+    if url and token:
+        try:
+            import requests
+            r = requests.post(url, json={"token": token, "action": "get_settings"},
+                              timeout=20)
+            payload = r.json()
+            if payload.get("ok") and isinstance(payload.get("settings"), dict) \
+                    and payload["settings"]:
+                data = payload["settings"]
+        except Exception:
+            data = None
+    if not data:
+        data = {k: {"folders": list(v["folders"]), "admin": v["admin"]}
+                for k, v in DEFAULT_SETTINGS.items()}
+    _cache.update(ts=time.time(), data=data)
+    return data
+
+
+def save_settings(settings):
+    """成功回傳 (True, ''), 失敗 (False, 訊息)。"""
+    url, token = _secret("APPS_SCRIPT_UPLOAD_URL"), _secret("APPS_SCRIPT_UPLOAD_TOKEN")
+    if not url or not token:
+        return False, "未設定 Apps Script, 未能儲存"
+    try:
+        import requests
+        r = requests.post(url, json={"token": token, "action": "save_settings",
+                                     "settings": settings}, timeout=30)
+        payload = r.json()
+        if payload.get("ok"):
+            _cache.update(ts=time.time(), data=settings)
+            return True, ""
+        return False, str(payload.get("error") or "儲存失敗")
+    except Exception as e:
+        return False, str(e)
+
+
+def folders_for(email):
+    return load_settings().get((email or "").strip().lower(), {}).get("folders", [])
+
+
+def is_admin(email):
+    return bool(load_settings().get((email or "").strip().lower(), {}).get("admin"))

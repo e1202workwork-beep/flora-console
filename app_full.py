@@ -82,10 +82,10 @@ def allowed_levels():
     return levels
 
 
-def is_unlocked(folder="confidential/orders"):
+def is_unlocked(folder=None):
     if not st.session_state.session_token:
         return False
-    return check_session(st.session_state.session_token, folder).get("ok", False)
+    return check_session(st.session_state.session_token).get("ok", False)
 
 
 INDEX_FILE = os.path.join(BASE, "knowledge_docs", "2nd_Brain_Master_Index.txt")
@@ -224,12 +224,26 @@ DOC_DISPLAY_NAMES = {
 def doc_display_name(doc):
     return DOC_DISPLAY_NAMES.get(doc, doc[:-4] if doc.endswith(".txt") else doc)
 
-t1, t2, t3, t4 = st.tabs([
-    "1. 知識搜尋與問答",
-    "2. 快速入庫",
-    "3. Excel 搵單 + Mail Merge",
-    "4. Confidential 驗證",
-])
+def _is_admin_unlocked():
+    if not st.session_state.get("session_token"):
+        return False
+    chk = check_session(st.session_state.session_token)
+    if not chk.get("ok"):
+        return False
+    try:
+        from access_settings import is_admin
+        return is_admin(chk["email"])
+    except Exception:
+        return False
+
+
+_tab_labels = ["1. 知識搜尋與問答", "2. 快速入庫",
+               "3. Excel 搵單 + Mail Merge", "4. Confidential 驗證"]
+if _is_admin_unlocked():
+    _tab_labels.append("5. Admin 設定")
+_tabs = st.tabs(_tab_labels)
+t1, t2, t3, t4 = _tabs[:4]
+t5 = _tabs[4] if len(_tabs) > 4 else None
 
 with t1:
     st.subheader("知識搜尋與問答")
@@ -516,13 +530,13 @@ with t3:
 with t4:
     st.subheader("Confidential 驗證 - Email + 6 位數驗證碼")
     email = st.text_input("Email", value=st.session_state.email or "", key="confidential_email")
-    folder = st.selectbox("目標資料夾", ["confidential/orders", "confidential/contracts"])
+    st.caption("驗證成功之後，你有權限嘅所有 Confidential 資料夾都可以用，唔使逐個揀。")
     if st.button("寄驗證碼去 Email"):
-        res = request_otp(email, folder, demo_mode=True)
+        res = request_otp(email, demo_mode=True)
         if res.get("ok"):
             st.session_state.otp_pending = True
             st.session_state.pending_email = email
-            st.session_state.pending_folder = folder
+            st.session_state.pending_folder = "confidential"
             if res.get("emailed"):
                 st.success("驗證碼已寄去你 email，10 分鐘內有效。")
             else:
@@ -558,3 +572,43 @@ with t4:
         with open(log_path, encoding="utf-8") as f:
             for line in reversed(f.readlines()[-20:]):
                 st.code(line.strip(), language="json")
+
+if t5 is not None:
+    with t5:
+        st.subheader("Admin 設定 - 每個 verified email 嘅 access right")
+        from access_settings import load_settings, save_settings
+        settings = load_settings(force=True)
+        st.caption("剔邊個資料夾，嗰個 email 驗證之後就可以用邊個；剔 Admin 嘅人解鎖之後會見到呢一頁。改完撳儲存。")
+        new_settings = {}
+        for em in sorted(settings):
+            rights = settings[em]
+            st.markdown(f"**{em}**")
+            c1, c2, c3, c4 = st.columns(4)
+            orders = c1.checkbox("confidential/orders",
+                                 value="confidential/orders" in rights.get("folders", []),
+                                 key=f"acc_orders_{em}")
+            contracts = c2.checkbox("confidential/contracts",
+                                    value="confidential/contracts" in rights.get("folders", []),
+                                    key=f"acc_contracts_{em}")
+            admin = c3.checkbox("Admin", value=bool(rights.get("admin")),
+                                key=f"acc_admin_{em}")
+            remove = c4.checkbox("刪除呢個 email", value=False, key=f"acc_remove_{em}")
+            if not remove:
+                folders = (["confidential/orders"] if orders else []) + \
+                          (["confidential/contracts"] if contracts else [])
+                new_settings[em] = {"folders": folders, "admin": admin}
+        st.divider()
+        new_email = st.text_input("新增 email", key="acc_new_email",
+                                  placeholder="例如 kamping.see@gmail.com")
+        if st.button("儲存 access right 設定"):
+            if new_email.strip():
+                new_settings[new_email.strip().lower()] = {
+                    "folders": ["confidential/orders", "confidential/contracts"],
+                    "admin": False}
+            ok, err = save_settings(new_settings)
+            if ok:
+                st.success("已儲存。新 email 即刻可以喺第 4 頁索取驗證碼。")
+                st.rerun()
+            else:
+                st.error(f"儲存失敗: {err}（可能要先更新 Apps Script，見說明）")
+

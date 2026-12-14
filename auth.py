@@ -24,12 +24,13 @@ LOCKOUT_SECONDS = 15 * 60
 
 # 示範白名單: email -> 可以解鎖的 Confidential folder
 # 正式用時由 Google Sheet / DB / 環境變數讀入, 唔好 hardcode 在 code 入面
-WHITELIST = {
-    # 主帳號: GitHub + Google Drive 都用呢個 email
-    "e1202.workwork@gmail.com": ["confidential/orders", "confidential/contracts"],
-    "e.workwork@gmail.com": ["confidential/orders", "confidential/contracts"],
-    "eric.see1202@gmail.com": ["confidential/orders"],
-}
+def _whitelist():
+    try:
+        from access_settings import load_settings
+        return {e: v.get("folders", []) for e, v in load_settings().items()}
+    except Exception:
+        return {"e1202.workwork@gmail.com":
+                ["confidential/orders", "confidential/contracts"]}
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 AUDIT_LOG = os.path.join(BASE_DIR, "audit.log.jsonl")
@@ -59,10 +60,10 @@ def _audit(event, email, folder=None, detail=""):
 
 
 def is_allowed(email, folder):
-    return folder in WHITELIST.get(email.strip().lower(), [])
+    return folder in _whitelist().get(email.strip().lower(), [])
 
 
-def request_otp(email, folder, demo_mode=True):
+def request_otp(email, folder="confidential", demo_mode=True):
     """Step 1-3: 核對白名單 -> 限速 -> 產生 OTP -> 寄出 (demo 時回傳 code 方便測試)"""
     email = email.strip().lower()
     now = _now()
@@ -71,7 +72,7 @@ def request_otp(email, folder, demo_mode=True):
         _audit("otp_request_denied_locked", email, folder)
         return {"ok": False, "error": "帳號暫時鎖定, 請 15 分鐘後再試"}
 
-    if folder not in WHITELIST.get(email, []):
+    if not _whitelist().get(email):
         # 唔透露 folder 是否存在, 只講無權限
         _audit("otp_request_denied_not_allowed", email, folder)
         return {"ok": False, "error": "此 email 沒有權限存取該 Confidential 區"}
@@ -113,7 +114,7 @@ def request_otp(email, folder, demo_mode=True):
     return {"ok": True, "expires_in_seconds": OTP_TTL_SECONDS}
 
 
-def verify_otp(email, code, folder):
+def verify_otp(email, code, folder="confidential"):
     """Step 4: 核對 OTP, 成功發 session"""
     email = email.strip().lower()
     now = _now()
@@ -143,7 +144,7 @@ def verify_otp(email, code, folder):
 
     del _otp_store[email]
     token = secrets.token_urlsafe(32)
-    folders = WHITELIST.get(email, [])
+    folders = _whitelist().get(email, [])
     _sessions[token] = {"email": email, "folders": folders, "expires_at": now + SESSION_TTL_SECONDS}
     _audit("otp_verified_session_issued", email, folder, "Session 60 分鐘有效")
     return {"ok": True, "session_token": token, "email": email, "folders": folders, "expires_in_seconds": SESSION_TTL_SECONDS}
