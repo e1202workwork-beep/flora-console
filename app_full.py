@@ -93,6 +93,29 @@ def ensure_seed_knowledge():
         pass
 
 
+@st.cache_data(ttl=600)
+def fetch_knowledge_from_drive():
+    """由 Google Drive flora_knowledge folder 拎最新知識檔, 寫入本地 knowledge_docs。
+    之後同步唔使再推 GitHub, 唔使批准。失敗就用 repo 入面嘅舊版。"""
+    try:
+        import requests as _rq
+        from drive_upload import _secret
+        url, token = _secret("APPS_SCRIPT_UPLOAD_URL"), _secret("APPS_SCRIPT_UPLOAD_TOKEN")
+        if not url or not token:
+            return False
+        r = _rq.post(url, json={"token": token, "action": "get_knowledge"}, timeout=60)
+        files = (r.json() or {}).get("files") or {}
+        os.makedirs(KNOWLEDGE_DOCS_DIR, exist_ok=True)
+        for name, text in files.items():
+            if name.endswith(".txt") and "/" not in name:
+                with open(os.path.join(KNOWLEDGE_DOCS_DIR, name), "w", encoding="utf-8") as f:
+                    f.write(text)
+        return bool(files)
+    except Exception:
+        return False
+
+
+fetch_knowledge_from_drive()
 ensure_seed_knowledge()
 
 def allowed_levels():
