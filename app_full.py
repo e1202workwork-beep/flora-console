@@ -246,8 +246,7 @@ def _is_admin_unlocked():
         return False
 
 
-_tab_labels = ["1. 知識搜尋與問答", "2. 快速入庫",
-               "3. Excel 搵單 + Mail Merge", "4. Confidential 驗證"]
+_tab_labels = ["1. 查詢", "2. 增加知識", "3. 訂單管理", "4. 登入"]
 if _is_admin_unlocked():
     _tab_labels.append("5. Admin 設定")
 _tabs = st.tabs(_tab_labels)
