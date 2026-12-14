@@ -27,7 +27,17 @@ def _service_account_info():
         raw = os.environ.get("GOOGLE_SERVICE_ACCOUNT_JSON")
     if not raw:
         return None
-    return json.loads(raw) if isinstance(raw, str) else dict(raw)
+    try:
+        if isinstance(raw, str):
+            raw = raw.strip()
+            # 貼入 Secrets 嗰陣可能黐住前後雜字, 抽返 { ... } 出嚟
+            start, end = raw.find("{"), raw.rfind("}")
+            if start >= 0 and end > start:
+                raw = raw[start:end + 1]
+            return json.loads(raw)
+        return dict(raw)
+    except Exception:
+        return None
 
 
 def drive_configured():
