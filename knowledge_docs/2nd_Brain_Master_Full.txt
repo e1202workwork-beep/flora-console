@@ -4,6 +4,7 @@
 【處理模式】僅建立索引（問到時再查閱檔案內容）
 【50字 Summary（待補）】
 【備註】檔案保留於原資料夾，需要細節時直接查閱檔案或拎重點問 AI
+
 ========================================
 
 2026-12-11 14:14｜Email｜Security alert
@@ -52,7 +53,9 @@ You received this email to let you know about important changes to your
 Google Account and services.
 
 © 2026 Google LLC, 1600 Amphitheatre Parkway, Mountain View, CA 94043, USA
+
 ========================================
+
 2026-12-11 14:10｜Email｜FW: 回复：IFA GM meeting with B Long
 【來源】Email（僅內文，略過附件）
 【時間】2026-12-11 14:10
@@ -191,7 +194,9 @@ CONFIDENTIALITY NOTICE
 This e-mail (including any attachments) may contain confidential and/or privileged information. If you are not the intended recipient or have received this e-mail in error, please inform the sender immediately and delete this e-mail (including any attachments) from your computer, and you must not use, disclose to anyone else or copy this e-mail (including any attachments), whether in whole or in part. 
 
 This e-mail and any reply to it may be monitored for security, legal, regulatory compliance and/or other appropriate reasons
+
 ========================================
+
 2026-12-11 14:46｜Email｜FW: HK show // Invitation to quotation of the freight forwarding services 2027-28 (APT)- Revised.
 【來源】Email（僅內文，略過附件）
 【時間】2026-12-11 14:46
@@ -334,7 +339,9 @@ Answer: Spring 2026 – 12 package / 1 cbm
 另外, 可唔可以幫忙計一計, 以26Fall既 organizer truck usage, 如果黎緊係2 x 16tons truck, additional cost係幾多?
 
 Answer: Base on Fall 26 use 3 x 16T truck + 1 x 9 T truck for inbo
+
 ========================================
+
 2026-12-11 14:30｜Email｜Verify your email address
 【來源】Email（僅內文，略過附件）
 【時間】2026-12-11 14:30
@@ -357,7 +364,9 @@ This code expires in 15 minutes.
 If you didn’t sign up for Streamlit Community Cloud, you can safely ignore this
 
 email. Someone else might have typed your email address by mistake.
+
 ========================================
+
 2026-12-11 14:28｜Email｜You shared some Google Account data with streamlit.io
 【來源】Email（僅內文，略過附件）
 【時間】2026-12-11 14:28
@@ -688,7 +697,9 @@ Terms of Service
 
 
   t
+
 ========================================
+
 2026-12-11 14:34｜Email｜[GitHub] A third-party OAuth application has been added to your account
 【來源】Email（僅內文，略過附件）
 【時間】2026-12-11 14:34
@@ -717,7 +728,9 @@ If you run into problems, please contact support by visiting https://github.com/
 Thanks,
 
 The GitHub Team
+
 ========================================
+
 2026-12-11 14:27｜Email｜[GitHub] Please review this sign in
 【來源】Email（僅內文，略過附件）
 【時間】2026-12-11 14:27
@@ -756,7 +769,9 @@ If you run into problems, please contact support by visiting https://github.com/
 Thanks,
 
 The GitHub Team
+
 ========================================
+
 2026-12-11 14:26｜Email｜Security alert
 【來源】Email（僅內文，略過附件）
 【時間】2026-12-11 14:26
@@ -803,7 +818,9 @@ You received this email to let you know about important changes to your
 Google Account and services.
 
 © 2026 Google LLC, 1600 Amphitheatre Parkway, Mountain View, CA 94043, USA
+
 ========================================
+
 2026-12-11 14:25｜Email｜[GitHub] Please verify your device
 【來源】Email（僅內文，略過附件）
 【時間】2026-12-11 14:25
@@ -840,7 +857,9 @@ If you decide to enable two-factor authentication, ensure you retain access to o
 Thanks,
 
 The GitHub Team
+
 ========================================
+
 2026-12-11 14:17｜Email｜You shared some Google Account data with GitHub
 【來源】Email（僅內文，略過附件）
 【時間】2026-12-11 14:17
@@ -1137,7 +1156,9 @@ stroke="false" fillcolor="#0b57d0">
 <![endif]-->
 
 <https://c.gle/AGSJxQz6urk7fUxx8FI-uKI3cmvtbVFAh4H2LbPrNEn5VJkcFS6PiYgjZg9cjrwxhrTeDtUCHMIMKAPt_l_YxhX12UyaDb_-oHbMLrmD0SjgUX8VhnuIUWFzwGye5ucJZJ5-wx8pRE473cn49YVhsHnaqCdK9sD76T6hh0MQ09nhVs43e0OhsvPJFg7aIYndOWgqGM9ySo8rlbqzw4039eTAK4qEuKz0XxkDtx5Vu2NCrPLt5pojsyOOEpbDtXSJZhVS8czcruR07Wh7LwQTPybY-yZmUBTuQf6Gl6fZXfiBdk_xNxOd_mQW09Kir4X6KMDMzRm82fqdVrX5dEnV0C_cwJe15FsBCr_dew1GbWikdcceN9mm3j_c2dDYM
+
 ========================================
+
 2026-12-11 15:05｜Email｜RE: Appointment of Official Freight Forwarder for HK shows
 【來源】Email（僅內文，略過附件）
 【時間】2026-12-11 15:05
@@ -1518,7 +1539,9 @@ From: Elaine Law < <mailto:elaw@globalsources.com> elaw@globalsources.com>
 Sent: Wednesday, December 9, 2026 11:19 AM
 
 To: 'Eric See' < <mailto:ericsee
+
 ========================================
+
 2026-12-11 14:52｜Email｜2026 Performance review // Eric See
 【來源】Email（僅內文，略過附件）
 【時間】2026-12-11 14:52
@@ -1567,7 +1590,9 @@ This e-mail (including any attachments) may contain confidential and/or privileg
 
 
 This e-mail and any reply to it may be monitored for security, legal, regulatory compliance and/or other appropriate reasons.
+
 ========================================
+
 2026-12-11 14:46｜Email｜FW: [Deposit deduction & refund] F26 Post Show Review - Approved Raw Space Contractors
 【來源】Email（僅內文，略過附件）
 【時間】2026-12-11 14:46
@@ -1757,638 +1782,1201 @@ Eric
 
  
 
-From: Elaine Law < <mailto:elaw@globalsources.com> elaw@globalsources.com> 
 
-Sent: Wednesday, December 2, 2026 12:00
-========================================
-2026-12-11 16:05｜Email｜Welcome to OpenRouter. Let's get started
+2026-12-14 08:45｜Email｜FW: [Deposit deduction & refund] F26 Post Show Review - Approved Raw Space Contractors
 【來源】Email（僅內文，略過附件）
-【時間】2026-12-11 16:05
-【人物／寄件人】OpenRouter Team <welcome@openrouter.ai>
-【主旨】Welcome to OpenRouter. Let's get started
-【50字 Summary（待補）】
-【內容】
-Create your API key and make your first request in minutes. One key for every major model.
-
-
-
-OpenRouter
-
-( https://openrouter.ai?utm_campaign=onb-v5-welcome&utm_content=header-logo-121126&utm_medium=email&utm_source=customerio )
-
-
-
-Hi ericwork,
-
-
-
-*************************************
-
-The Unified Interface For Every Model
-
-*************************************
-
-
-
-Welcome to OpenRouter. One API key reaches every major model, with better prices
-
-and better uptime: every request routes to the best available provider, with
-
-automatic failover when one goes down. Make your first call below.
-
-
-
-Text, image, audio, and video models all ship through the same interface:
-
-hundreds of models across every top provider, with new ones landing the day
-
-they release. Browse the full catalog, filtered by modality, context length,
-
-and price.
-
-
-
-See every model
-
-( https://openrouter.ai/models?utm_campaign=onb-v5-welcome&utm_content=w0_see_every_model-121126&utm_medium=email&utm_source=customerio )
-
-
-
-Get set up
-
-
-
-1. Create your API key
-
-( https://openrouter.ai/settings/keys?utm_campaign=onb-v5-welcome&utm_content=w0_step1_keys-121126&utm_medium=email&utm_source=customerio )
-
-
-
-One key reaches every model and provider. Scope keys per project, with per-key
-
-spend limits.
-
-
-
-2. Make your first call
-
-( https://openrouter.ai/docs/quickstart?utm_campaign=onb-v5-welcome&utm_content=w0_step2_quickstart-121126&utm_medium=email&utm_source=customerio )
-
-
-
-Paste the snippet below with your key. The API is fully OpenAI compatible, and
-
-the response routes to the best live provider automatically.
-
-
-
-3. Add credits when you are ready
-
-( https://openrouter.ai/settings/credits?utm_campaign=onb-v5-welcome&utm_content=w0_step3_credits-121126&utm_medium=email&utm_source=customerio )
-
-
-
-The free tier works without a card. Credits raise your rate limits and open
-
-every model.
-
-
-
-Paste and run
-
-
-
-curl https://openrouter.ai/api/v1/chat/completions \
-
-  -H "Content-Type: application/json" \
-
-  -H "Authorization: Bearer $OPENROUTER_API_KEY" \
-
-  -d '{
-
-  "model": "~openai/gpt-sol-latest",
-
-  "messages": [
-
-    {
-
-      "role": "user",
-
-      "content": "What is the meaning of life?"
-
-    }
-
-  ]
-
-}'
-
-
-
-The ~ prefix is a latest alias: it always resolves to the newest flagship in
-
-that family. Swap the model field for any slug on rankings
-
-( https://openrouter.ai/rankings?utm_campaign=onb-v5-welcome&utm_content=w0_rankings_swap-121126&utm_medium=email&utm_source=customerio ) and the same call
-
-keeps working.
-
-
-
--------------------
-
-Models and rankings
-
--------------------
-
-
-
-Every model is ranked by real production traffic, not marketing. The rankings
-
-( https://openrouter.ai/rankings?utm_campaign=onb-v5-welcome&utm_content=w0_rankings_inline-121126&utm_medium=email&utm_source=customerio ) show what teams
-
-actually run in production, updated as usage shifts between models. It is the
-
-fastest read on what is working right now.
-
-
-
-Featured
-
-
-
-~anthropic/claude-opus-latest
-
-( https://openrout
-========================================
-2026-12-11 16:05｜Email｜You shared some Google Account data with OpenRouter
-【來源】Email（僅內文，略過附件）
-【時間】2026-12-11 16:05
-【人物／寄件人】Google <noreply-accounts@google.com>
-【主旨】You shared some Google Account data with OpenRouter
-【50字 Summary（待補）】
-【內容】
-Keep track of your Google Account data
-
-
-
-
-
-
-
-e1202.workwork@gmail.com
-
-
-
- 
-
-
-
-<!--[if !mso]><!-->
-
-
-
-<!--[if false]><!-->
-
-
-
-
-
-You're receiving this email because you used Sign in with Google to sign in  
-
-to
-
-
-
-
-
-<https://c.gle/AOA7T2XtnJT0DOfHcVQ9Hc7IsWH3CE_JjBib1GhyKcjd9JiOv64l7imb_QF7EuB4KELv-jBhbmGBpyVAdBOE3_Sm9C_nBFD4DBezAZII_d-BrKDU-Q>OpenRouter
-
-
-
-
-
-on December 11 at 8:04 AM GMT+0 .
-
-
-
-This email summarizes the info you shared. There’s nothing you need to do  
-
-right now.
-
-
-
-
-
-<!--[if !mso]><!-->
-
-
-
-<!--[if false]><!-->
-
-
-
-<!--[if false]><!-->
-
-
-
-You're receiving this email because you used Sign in with Google to sign in  
-
-to
-
-
-
-
-
-<https://c.gle/AOA7T2XtnJT0DOfHcVQ9Hc7IsWH3CE_JjBib1GhyKcjd9JiOv64l7imb_QF7EuB4KELv-jBhbmGBpyVAdBOE3_Sm9C_nBFD4DBezAZII_d-BrKDU-Q>OpenRouter
-
-
-
-
-
-on December 11 at 8:04 AM GMT+0 .
-
-
-
-This email summarizes the info you shared. There’s nothing you need to do  
-
-right now.
-
-
-
-<!--[if false]><!-->
-
-
-
-
-
-OpenRouter received this profile info
-
-
-
-
-
-
-
-ericwork
-
-
-
-Name and profile picture
-
-
-
-
-
-
-
-e1202.workwork@gmail.com
-
-
-
-Email address
-
-
-
-
-
-
-
-
-
-
-
- 
-
-
-
-
-
-This email includes the info you shared on
-
-
-
-December 11 at 8:04 AM GMT+0
-
-
-
-If you want to stop using Sign in with Google with
-
-
-
-OpenRouter , go to your Google Account.
-
-
-
-
-
-<!--[if !mso]><!-->
-
-
-
-<!--[if false]><!-->
-
-
-
-<!--[if false]><!-->
-
-
-
-OpenRouter received this profile info
-
-
-
-<!--[if false]><!-->
-
-
-
-<!--[if false]><!-->
-
-
-
-<!--[if false]><!-->
-
-
-
-ericwork
-
-
-
-Name and profile picture
-
-
-
-<!--[if false]><!-->
-
-
-
-<!--[if false]><!-->
-
-
-
-<!--[if false]><!-->
-
-
-
-e1202.workwork@gmail.com
-
-
-
-Email address
-
-
-
-<!--[if false]><!-->
-
-
-
-<!--[if false]><!-->
-
-
-
-<!--[if false]><!-->
-
-
-
-<!--[if false]><!-->
-
-
-
-<!--[if false]><!-->
-
-
-
- 
-
-
-
-<!--[if false]><!-->
-
-
-
-<!--[if false]><!-->
-
-
-
-This email includes the info you shared on
-
-
-
-December 11 at 8:04 AM GMT+0
-
-
-
-<!--[if false]><!-->
-
-
-
-If you want to stop using Sign in with Google with
-
-
-
-OpenRouter , go to your Google Account.
-
-
-
-<!--[if false]><!-->
-
-
-
-
-
-<!--[if mso]>
-
-<v:roundrect xmlns:v="urn:schemas-microsoft-com:vml"  
-
-xmlns:w="urn:schemas-microsoft-com:office:word"  
-
-href="https://accounts.google.com/AccountChooser?Email=e1202.workwork@gmail.com&continue=https%3A%2F%2Fmyaccount.google.com%2Flinkedapps%2Foverview%2FAUKa-R4FoCkjeJJNrf63A-Roisy8YLPUcbUMae6jBtk8ItpOrVKcbyoWaA3iv_ENlDiWFsi-zVosehYNU2xUha8ixEs%3Futm_source%3De_notification%26utm_medium%3Demail_notification"  
-
-style="height:48px;width:268px;v-text-anchor:middle;" arcsize="125%"  
-
-stroke="false" fillcolor="#0b57d0">
-
-<w:anchorlock/>
-
-<v:textbox inset="0px,0px,0px,0px">
-
-
-
-<![endif]-->
-
-<https://c.gle/AOA7T2X-FY-azG6b9MPJM2yOXNtsgTMKdQRlu5K61ung04vLCy6UP2fJPgGPXaqGlhAGPttX0NvUDax_y3ER09JrS0dxPxMK85NvdFsM5Ayr8ZfGNwgUQ5F3uu5unfPhs0A7z7rp6OjV9RCNCtRhbN8bAumucBm9aAU-nSPaHA2ckTVd4bfAlcjCLFnbI4DZWjJyDRzFCQPQBkhRtvBasVhO5k7jDDve2X2-VjO7nHXO7lmO_iLaYyYw-tXw0D4ykSMpQ20DLjmzG4GwTDxnD66FT2fC4JgSBKBs6fVZHaCOkvU31aSDxYUUUE8LEy_7XmyIjxocfmLgmQc-1VUFVZaxeInTFVO7mR_x3IB-
-========================================
-2026-12-11 15:52｜Email｜Reinstated: Google Cloud Platform/APIs project 2nd brain (id: nd-brain-517403)
-【來源】Email（僅內文，略過附件）
-【時間】2026-12-11 15:52
-【人物／寄件人】google-cloud-compliance@google.com
-【主旨】Reinstated: Google Cloud Platform/APIs project 2nd brain (id: nd-brain-517403)
-【50字 Summary（待補）】
-【內容】
-Thank you for your patience. Your project has been reinstated.
-
-
-
-
-
-
-
-
-
-Google Cloud Platform
-
-
-
-
-
-
-
-MY CONSOLE
-
-
-
-
-
-
-
-
-
-Notification Project reinstatement
-
-
-
-
-
-
-
-Your Google Cloud Platform/API project 2nd brain (id: nd-brain-517403) has  
-
-been reinstated.
-
-
-
-
-
-
-
-Dear Developer,
-
-
-
-
-
-Based on information that you have provided, we have reinstated project 2nd  
-
-brain (id: nd-brain-517403). Please fix any outstanding issues to ensure  
-
-that your project complies with the Google Cloud Platform Terms of Service  
-
-and Acceptable Use Policy.
-
-
-
-We also send these notifications in log format. Please log in to your  
-
-console to review this notification in Cloud Logging.
-
-
-
-
-
-
-
-
-
-GO TO MY CONSOLE
-
-
-
-
-
-
-
-
-
-Yours sincerely,
-
-
-
-Google Cloud Platform Trust & Safety
-
-
-
-
-
-
-
-
-
-Google
-
-
-
-© 2019 Google LLC, 1600 Amphitheatre Parkway, Mountain View, CA 94043
-
-
-
-You have received this mandatory service announcement to update you about  
-
-important changes to Google Cloud Platform or your account.
-========================================
-2026-12-11 16:37｜Email｜✅ Ericwork, finish setting up your Redmi Note 15 device with Google
-【來源】Email（僅內文，略過附件）
-【時間】2026-12-11 16:37
-【人物／寄件人】Google <no-reply@google.com>
-【主旨】✅ Ericwork, finish setting up your Redmi Note 15 device with Google
-【50字 Summary（待補）】
-【內容】
-Hi Ericwork,
-
-
-
-A better Android experience is waiting
-
-
-
-Take one minute to set up your Redmi Note 15 with Google
-
-
-
-Get  
-
-started<https://c.gle/AOA7T2VwgJtTcvOJAaa9Em0sfQKP8qW68PC4Hw9DRL-TA3BQmJ3TYH2iT6BI6glipLSyz533ZiqWsS2IaC71p6o6YPKdOxg_sU-pnVEspDoyFYzplt5TI1JdmP5smRnTtMTQHgjCz3apISEp6SWaKeOyyaNmabnfpezxfLL3qqBsB70OynstTyNsPv8cmjQB8IQmfXiwcuuG8x7f8MLj68cwtx8rH2W6nnGid-RGAbID0eV-X1NtOi6UUub0NouwjCoYT9T96tpYmuKqvbPR333PUYmUhrW4xNGI5RnN_4FU_7I5XKoniggzgqzjCMylEvmyHces8DQi4T1X-9SPVplP4V1LEgMfP1VUiWYxLjxpM-VpZU7s44e_5k4iI3XxbMXyuzmqGv40QCisdlJ3M6k7G7qraUTPGgThtbBjwOtjcXE1-zBmV_fYyO9vYF156ar8ySLxbd78rl61oRWYDRzIqAkEfcvzH3yodOhXrapo5sQTUskEzBKa6CLx4kLxj47sFaj2fYyM7Ac6lfnPQBHy1Zj_-zPpqjT5xYS8Drq3rhMM2YmVdESZKojFVJyNa91kmXNpf6tD27wU4WBrHdre8UD7OcYB0kpIXgZ7ALdF>
-
-
-
-This email was sent to e1202.workwork@gmail.com <e1202.workwork@gmail.com>  
-
-because you recently signed into your Google Account on your Redmi Note 15  
-
-device. If you do not wish to receive emails to help you set up your device  
-
-with Google when you sign into your account on the device for the first  
-
-time, please unsubscribe  
-
-<https://c.gle/AOA7T2UiRqiV-MQ1Rl-X8PHhT56VjX7CUVrlThdu6sad11LJEpexUUp6bL0Cj03llGfCDOHyeTUg1vuWqoISbGvGbwrJSeFJifyu2Mgy_d12xILjG-Be98pBk9czAYK1N3A-R8uGjN3P-nPDCJmvA-jZmcNZJYtd8_ZOQqqP1C1A5WqCO8RECIeDPrdCfL9JrvYamuSpP1AgAAmBFjXW5MhT4T8em-DbIUCUZEk8hULZligUKUgmiAWg1I-xfmG3RttCUG8qXGQrcnDeeTV1rFYI8TnQyPVmthqtOeanrtuXc09Df-s2gKJOHSVWBIXdEm7wpBYkUMJA_f0ZOwQX6nLa-YHyIU23zb4I-xK1mzktXCsIKjT-45Cfp7XFeK7X3YvuJ-WM5BJlQk4K-uTV6x8sOewdqNDO9c7Y7WL3pBkbrdvm9zVTmzvIg5PYuoqpGLRNg-x6lKtFkLP9oberf_1JRKkImWQ1jIwVUIc2BhJM1GNhmdTEmoFxArnjQ54jwqrdOGonC-CCVWxA8dOhNB1S15e_xQBAdrXtQNu-T0G3rDu_OWuvx7Yig1F2iuxwSz278Bvw>.
-
-
-
-© 2026 Google LLC 1600 Amphitheatre Parkway, Mountain View, CA 94043
-========================================
-2026-12-11 17:10｜Email｜FW: IBTE HCMC 2026 ATTENDEE LIST
-【來源】Email（僅內文，略過附件）
-【時間】2026-12-11 17:10
+【時間】2026-12-14 08:45
 【人物／寄件人】Eric See <ericsee@globalsources.com>
-【主旨】FW: IBTE HCMC 2026 ATTENDEE LIST
+【主旨】FW: [Deposit deduction & refund] F26 Post Show Review - Approved Raw Space Contractors
 【50字 Summary（待補）】
 【內容】
-From: marissasachez <marissasachez.infodatax@gmail.com> 
+Dear Tom
 
-Sent: Friday, December 11, 2026 5:04 PM
+
+
+ 
+
+
+
+Please convert them into PDF and send to each contractor. You can find some references from Andy’s email earlier as the contractor will reply his email.
+
+
+
+ 
+
+
+
+On the other hand, please prepare a summary coordinating with each contractor (both with deposit deduction and not), whether they will pay the penalty separately and keep the deposit to 2027 Spring, or they would like to deduct the deposit and return the balanced to them.
+
+
+
+ 
+
+
+
+Virginia told me that she will only issue invoices to those contractors who requested with invoices. So, if they do not mention about it, no invoice will be arranged to them.
+
+
+
+ 
+
+
+
+Please share the summary to me before sending to Virigina.
+
+
+
+ 
+
+
+
+Thanks
+
+
+
+Eric
+
+
+
+ 
+
+
+
+ 
+
+
+
+From: Elaine Law <elaw@globalsources.com> 
+
+Sent: Friday, December 11, 2026 2:42 PM
+
+To: 'Eric See' <ericsee@globalsources.com>
+
+Subject: FW: [Deposit deduction & refund] F26 Post Show Review - Approved Raw Space Contractors 
+
+
+
+ 
+
+
+
+Hi Eric,
+
+
+
+ 
+
+
+
+Thanks for the revised letter.
+
+
+
+ 
+
+
+
+They are ok to proceed.
+
+
+
+ 
+
+
+
+Thanks
+
+
+
+Elaine 
+
+
+
+ 
+
+
+
+From: Eric See <ericsee@globalsources.com <mailto:ericsee@globalsources.com> > 
+
+Sent: Thursday, December 10, 2026 10:26 AM
+
+To: 'Elaine Law' <elaw@globalsources.com <mailto:elaw@globalsources.com> >
+
+Subject: RE: [Deposit deduction & refund] F26 Post Show Review - Approved Raw Space Contractors 
+
+
+
+ 
+
+
+
+Dear Elaine
+
+
+
+ 
+
+
+
+Thank you for your time.
+
+
+
+ 
+
+
+
+All letters are proof read again.
+
+
+
+ 
+
+
+
+Best regards
+
+
+
+Eric
+
+
+
+ 
+
+
+
+ 
+
+
+
+From: Elaine Law <elaw@globalsources.com <mailto:elaw@globalsources.com> > 
+
+Sent: Thursday, December 10, 2026 9:47 AM
+
+To: 'Eric See' <ericsee@globalsources.com <mailto:ericsee@globalsources.com> >
+
+Subject: RE: [Deposit deduction & refund] F26 Post Show Review - Approved Raw Space Contractors 
+
+
+
+ 
+
+
+
+Thanks. I want to check if the missing word should be added
+
+
+
+ 
+
+
+
+In that case, I will delete the email with all the 11 letters.
+
+
+
+Would you please proof read and revised all the letters and resend me a “new” email?
+
+
+
+ 
+
+
+
+From: Eric See <ericsee@globalsources.com <mailto:ericsee@globalsources.com> > 
+
+Sent: Thursday, December 10, 2026 9:25 AM
+
+To: 'Elaine Law' <elaw@globalsources.com <mailto:elaw@globalsources.com> >
+
+Subject: RE: [Deposit deduction & refund] F26 Post Show Review - Approved Raw Space Contractors 
+
+
+
+ 
+
+
+
+Dear Elaine
+
+
+
+ 
+
+
+
+Sorry, the correct wordings shall be,
+
+
+
+ 
+
+
+
+“未能適當或及時于搭建期間處理或清理妥當工具器材”
+
+
+
+ 
+
+
+
+The original sentence extracted from exhibitor manual, “未能适当或及时于搭建及撤馆期间处理或清理妥当施工用物料、空箱、工具器材、 搭建材料、木结构、装饰、家具、地毯、垃圾及包装物料（包括依靠于别人之摊 位，放置于摊位以外或别人之摊位、展馆内通道、卸货区或阻塞通道或消防通道， 不适当弃置于指定物料回收箱或收集地点）”.
+
+
+
+ 
+
+
+
+Since the platform was used during move in period and did not remove until the morning of show day 1, so it is still considered as improper handling of tools during move in.
+
+
+
+ 
+
+
+
+It would be grateful to have your advice if the recommendation does not fit.
+
+
+
+ 
+
+
+
+Thanks
+
+
+
+Eric
+
+
+
+ 
+
+
+
+ 
+
+
+
+ 
+
+
+
+ 
+
+
+
+ 
+
+
+
+From: Elaine Law <elaw@globalsources.
+
+========================================
+
+2026-12-14 09:39｜Email｜FW: 自动回复: 環球資源2026年秋季展覽會違規清單及警告信 - 海策
+【來源】Email（僅內文，略過附件）
+【時間】2026-12-14 09:39
+【人物／寄件人】Rawspace <rawspace@globalsources.com>
+【主旨】FW: 自动回复: 環球資源2026年秋季展覽會違規清單及警告信 - 海策
+【50字 Summary（待補）】
+【內容】
+From: 'lam ch' <2729120201@qq.com> 
+
+Sent: Monday, December 14, 2026 9:38 AM
+
+To: Rawspace <rawspace@globalsources.com>
+
+Subject: 自动回复: 環球資源2026年秋季展覽會違規清單及警告信 - 海策
+
+ 
+
+
+
+
+
+CAUTION: This email originated from outside of the organization. Do not click links or open attachments unless you recognize the sender and know the content is safe. 
+
+林先生
+
+深圳市海策企业形象策划有限公司SHENZHEN HIRICH CO.,LTD
+
+联系电话:+86 755 6189 8007/+86 15989547479
+
+公司网址:
+
+
+----------------------
+CONFIDENTIALITY NOTICE 
+
+This e-mail (including any attachments) may contain confidential and/or privileged information. If you are not the intended recipient or have received this e-mail in error, please inform the sender immediately and delete this e-mail (including any attachments) from your computer, and you must not use, disclose to anyone else or copy this e-mail (including any attachments), whether in whole or in part. 
+
+This e-mail and any reply to it may be monitored for security, legal, regulatory compliance and/or other appropriate reasons
+
+========================================
+
+2026-12-14 09:38｜Email｜環球資源2026年秋季展覽會違規清單及警告信 - 海策
+【來源】Email（僅內文，略過附件）
+【時間】2026-12-14 09:38
+【人物／寄件人】Rawspace <rawspace@globalsources.com>
+【主旨】環球資源2026年秋季展覽會違規清單及警告信 - 海策
+【50字 Summary（待補）】
+【內容】
+致深圳市海策企業形象策劃有限公司 林俊雄先生：
+
+
+
+ 
+
+
+
+關於環球資源2026年秋季展覽會，貴司有違反了參展商手冊及/或搭建商線上培訓中訂明的一些規定。
+
+
+
+按照參展商手冊中 3.2.5 列明的“因違規行爲而扣減施工按金”的條款，貴司被扣除的施工按金為：
+
+
+
+ 
+
+
+
+展會日期：2026年10月11-14日
+
+
+
+
+
+違規行為
+
+
+
+展台號碼
+
+
+
+金額 (港幣)
+
+
+
+
+
+未能適當或及時於搭建期間處理或清理妥當工具器材
+
+
+
+
+
+
+
+ 
+
+
+
+$1,000
+
+
+
+ 
+
+
+
+（違規行爲的扣减款額應爲$3,600）
+
+
+
+ 
+
+
+
+
+
+不適當操作工作台導致毗鄰攤位的毀壞或損失
+
+
+
+1G22（36平）
+
+
+
+ 
+
+
+
+
+
+
+
+ 
+
+
+
+$7,200
+
+
+
+ 
+
+
+
+
+
+未符合要求的電力裝置規定，導致不能通過通電檢查
+
+
+
+1H40, 
+
+
+
+1N36, 
+
+
+
+1P36
+
+
+
+$6,000 ($2,000 x 3個攤位)
+
+
+
+
+
+不按照批准圖則蓋建攤位
+
+
+
+6N33 （18平）
+
+
+
+ 
+
+
+
+
+
+
+
+ 
+
+
+
+
+
+
+
+ 
+
+
+
+ 
+
+
+
+ 
+
+
+
+ 
+
+
+
+$1,500
+
+
+
+ 
+
+
+
+（違規行爲的扣减款額應爲$7,200）
+
+
+
+ 
+
+
+
+ 
+
+
+
+ 
+
+
+
+對於以上所有的嚴重違規行為，將會執行扣减施工按金的處罰。並且以上所有違規行為（包括嚴重性及次數）將會影響2027年春季“環球資源核准光地搭建商名錄”中的排序。
+
+
+
+ 
+
+
+
+特此通知貴司：
+
+
+
+鑑於貴司於環球資源2026年秋季展覽會出現的違規行為，為保障展會參展人員的安全及活動的順利進行，我司將對貴司採取以下嚴厲的處罰措施： 
+
+
+
+ 
+
+
+
+1.	於環球資源2027年春季展覽會期間，如貴司再有 “未能適當或及時於搭建期間處理或清理妥當工具器材” 的違規行為，有關按金扣除比率將回復至100%（例如，36平方米攤位違規將扣除100%按金，即港幣7,200）。
+
+
+
+ 
+
+
+
+2.	於環球資源2027年春季展覽會期間，如貴司再有 “不適當操作工作台導致毗鄰攤位的毀壞或損失” 的違規行為，有關按金扣除比率將由100% 增加至200%（例如，36平方米攤位違規將扣除按金由原先的港幣$7,200增加至港幣$14,400）。 
+
+
+
+ 
+
+
+
+3.	於環球資源2027年春季展覽會期間，如貴司再有 “不按照批准圖則蓋建攤位” 的違規行為，有關按金扣除比率將回復至100%（例如，36平方米攤位違規將扣除100%按金，即港幣7,200）。此外，在其後舉辦的展會，我司將不再委任貴司提供任何光地搭建服務，並將貴司從“環球資源核准光地搭建商名錄”中剔除。
+
+
+
+ 
+
+
+
+ 
+
+
+
+我司特此提醒貴司在之後的環球資源展中務必嚴謹遵循參展商手冊及搭建商線上線下培訓之各項規則。如果在未來的展會中貴司再次違反規定，我們將採取更嚴厲的處罰措施。希望貴司高度重視此次警告，對內部管理和施工流程進行全面檢討，並採取有效措施，確保未來展會期間的一切施工行為完全符合安全規範。我司將密切關注貴司的表現，並期望不再出現任何違規情況。
+
+
+
+ 
+
+
+
+同時，特此提醒貴司如不獲得委任及被從名錄中剔除，所有因被撤銷資格和/或終止協議而導致及/或產生的責任、費用、賠償及後果，將由貴司自行承擔，包括但不限於由參展商提出的任何申索。我司概不負責因上述情況所引發的任何損失或責任。
+
+
+
+ 
+
+
+
+煩請回覆告知以上須扣除的金額，貴司希望從按金中扣除，然後把剩餘按金退回貴司，或貴司將於本周內支付須扣除的金額，而在我司的按金沿用至２０２７年春季展覽會
+
+
+
+ 
+
+
+
+ 
+
+
+
+此致，
+
+
+
+ 
+
+
+
+環球資源展大會管理機構
+
+
+
+ 
+
+
+
+ 
+
+
+
+
+----------------------
+CONFIDENTIALITY NOTICE 
+
+This e-mail (including any attachments) may contain confidential and/or privileged information. If you are not the intended recipient or have received this e-mail in error, please inform the sender immediately and delete this e-mail (including any attachments) from your computer, and you must not use, disclose to anyone else or copy this e-mail (including any attachments), whether in whole or in part. 
+
+This e-mail and any reply to it may be monitored for security, legal, regulatory compliance and/or other appropriate reasons
+
+========================================
+
+2026-12-14 09:35｜Email｜環球資源2026年秋季展覽會違規清單及警告信 - 柏拉圖
+【來源】Email（僅內文，略過附件）
+【時間】2026-12-14 09:35
+【人物／寄件人】Rawspace <rawspace@globalsources.com>
+【主旨】環球資源2026年秋季展覽會違規清單及警告信 - 柏拉圖
+【50字 Summary（待補）】
+【內容】
+致深圳市柏拉圖展覽有限公司 劉永杰先生：
+
+
+
+ 
+
+
+
+關於環球資源2026年秋季展覽會，貴司有違反了參展商手冊及/或搭建商線上培訓中訂明的一些規定。
+
+
+
+按照參展商手冊中 3.2.5 列明的“因違規行爲而扣減施工按金”的條款，貴司被扣除的施工按金為：
+
+
+
+ 
+
+
+
+展會日期：2026年10月11-14日
+
+
+
+
+
+違規行為
+
+
+
+展台號碼
+
+
+
+金額 (港幣)
+
+
+
+
+
+不適當操作夾車導致毗鄰攤位的毀壞或損失
+
+
+
+3D02 （72平）
+
+
+
+ 
+
+
+
+
+
+
+
+ 
+
+
+
+$7,200
+
+
+
+ 
+
+
+
+（違規行爲的扣减款額應爲$14,400）
+
+
+
+ 
+
+
+
+ 
+
+
+
+ 
+
+
+
+ 
+
+
+
+對於 “不適當操作夾車導致毗鄰攤位的毀壞或損失” 的嚴重違規行為，將會執行扣减施工按金的處罰，並以上違規行為（包括嚴重性及次數）將會影響2027年春季“環球資源核准光地搭建商名錄”中的排序。
+
+
+
+ 
+
+
+
+特此通知貴司：
+
+
+
+鑑於貴司於環球資源2026年秋季展覽會出現 “不適當操作夾車導致毗鄰攤位的毀壞或損失” 的違規行為，為保障展會參展人員的安全及活動的順利進行，我司將對貴司採取以下嚴厲的處罰措施： 
+
+
+
+ 
+
+
+
+於環球資源2027年春季展覽會期間，如貴司再有 “不適當操作夾車導致毗鄰攤位的毀壞或損失” 的違規行為，有關按金扣除比率將由100% 增加至200%（例如，36平方米攤位違規將扣除按金由原先的港幣$7,200增加至港幣$14,400）。 
+
+
+
+ 
+
+
+
+ 
+
+
+
+ 
+
+
+
+我司特此提醒貴司在之後的環球資源展中務必嚴謹遵循參展商手冊及搭建商線上線下培訓之各項規則。如果在未來的展會中貴司再次違反規定，我們將採取更嚴厲的處罰措施。希望貴司高度重視此次警告，對內部管理和施工流程進行全面檢討，並採取有效措施，確保未來展會期間的一切施工行為完全符合安全規範。我司將密切關注貴司的表現，並期望不再出現任何違規情況。
+
+
+
+ 
+
+
+
+同時，特此提醒貴司如不獲得委任及被從名錄中剔除，所有因被撤銷資格和/或終止協議而導致及/或產生的責任、費用、賠償及後果，將由貴司自行承擔，包括但不限於由參展商提出的任何申索。我司概不負責因上述情況所引發的任何損失或責任。
+
+
+
+ 
+
+
+
+煩請回覆告知以上須扣除的金額，貴司希望從按金中扣除，然後把剩餘按金退回貴司，或貴司將於本周內支付須扣除的金額，而在我司的按金沿用至２０２７年春季展覽會
+
+
+
+ 
+
+
+
+ 
+
+
+
+此致，
+
+
+
+ 
+
+
+
+環球資源展大會管理機構
+
+
+
+ 
+
+
+
+ 
+
+
+
+
+----------------------
+CONFIDENTIALITY NOTICE 
+
+This e-mail (including any attachments) may contain confidential and/or privileged information. If you are not the intended recipient or have received this e-mail in error, please inform the sender immediately and delete this e-mail (including any attachments) from your computer, and you must not use, disclose to anyone else or copy this e-mail (including any attachments), whether in whole or in part. 
+
+This e-mail and any reply to it may be monitored for security, legal, regulatory compliance and/or other appropriate reasons
+
+========================================
+
+2026-12-14 09:33｜Email｜環球資源2026年秋季展覽會違規清單及警告信 - 恒峰
+【來源】Email（僅內文，略過附件）
+【時間】2026-12-14 09:33
+【人物／寄件人】Rawspace <rawspace@globalsources.com>
+【主旨】環球資源2026年秋季展覽會違規清單及警告信 - 恒峰
+【50字 Summary（待補）】
+【內容】
+致深圳市恒峰國際展覽有限公司 樊振強先生：
+
+
+
+ 
+
+
+
+關於環球資源2026年秋季展覽會，貴司有違反了參展商手冊及/或搭建商線上培訓中訂明的一些規定。
+
+
+
+按照參展商手冊中 3.2.5 列明的“因違規行爲而扣減施工按金”的條款，貴司被扣除的施工按金為：
+
+
+
+ 
+
+
+
+展會日期：2026年10月11-14日
+
+
+
+
+
+違規行為
+
+
+
+展台號碼
+
+
+
+金額 (港幣)
+
+
+
+
+
+不按照批准圖則蓋建攤位
+
+
+
+10N24 （36平）
+
+
+
+ 
+
+
+
+
+
+
+
+ 
+
+
+
+ 
+
+
+
+
+
+
+
+ 
+
+
+
+$3,600
+
+
+
+ 
+
+
+
+（違規行爲的扣减款額應爲$7,200）
+
+
+
+ 
+
+
+
+ 
+
+
+
+ 
+
+
+
+展會日期：2026年10月18-21日
+
+
+
+
+
+違規行為
+
+
+
+展台號碼
+
+
+
+金額 (港幣)
+
+
+
+
+
+使用高度超過2米梯子 或 未有於離地超過2米高度進行工程時使用棚架 / 工作台等安全高空工作設備
+
+
+
+ 
+
+
+
+3A02
+
+
+
+$1,500
+
+
+
+ 
+
+
+
+ 
+
+
+
+對於 “不按照批准圖則蓋建攤位” 的嚴重違規行為，將會執行扣减施工按金的處罰。
+
+
+
+ 
+
+
+
+其他違規行為，這次將不會執行扣减施工按金的處罰，但是以上所有違規行為（包括嚴重性及次數）將會影響2027年春季“環球資源核准光地搭建商名錄”中的排序。
+
+
+
+ 
+
+
+
+特此通知貴司：
+
+
+
+鑑於貴司於環球資源2026年秋季展覽會出現 “不按照批准圖則蓋建攤位” 的違規行為，為保障展會參展人員的安全及活動的順利進行，我司將對貴司採取以下嚴厲的處罰措施： 
+
+
+
+ 
+
+
+
+於環球資源2027年春季展覽會期間，如貴司再有 “不按照批准圖則蓋建攤位” 的違規行為，有關按金扣除比率將回復至100%（例如，36平方米攤位違規將扣除100%按金，即港幣7,200）。此外，在其後舉辦的展會，我司將不再委任貴司提供任何光地搭建服務，並將貴司從“環球資源核准光地搭建商名錄”中剔除。
+
+
+
+ 
+
+
+
+ 
+
+
+
+我司特此提醒貴司在之後的環球資源展中務必嚴謹遵循參展商手冊及搭建商線上線下培訓之各項規則。如果在未來的展會中貴司再次違反規定，我們將採取更嚴厲的處罰措施。希望貴司高度重視此次警告，對內部管理和施工流程進行全面檢討，並採取有效措施，確保未來展會期間的一切施工行為完全符合安全規範。我司將密切關注貴司的表現，並期望不再出現任何違規情況。
+
+
+
+ 
+
+
+
+同時，特此提醒貴司如不獲得委任及被從名錄中剔除，所有因被撤銷資格和/或終止協議而導致及/或產生的責任、費用、賠償及後果，將由貴司自行承擔，包括但不限於由參展商提出的任何申索。我司概不負責因上述情況所引發的任何損失或責任。
+
+
+
+ 
+
+
+
+煩請回覆告知以上須扣除的金額，貴司希望從按金中扣除，然後把剩餘按金退回貴司，或貴司將於本周內支付須扣除的金額，而在我司的按金沿用至２０２７年春季展覽會
+
+
+
+ 
+
+
+
+ 
+
+
+
+此致，
+
+
+
+ 
+
+
+
+環球資源展大會管理機構
+
+
+
+ 
+
+
+
+ 
+
+
+
+
+----------------------
+CONFIDENTIALITY NOTICE 
+
+This e-mail (including any attachments) may contain confidential and/or privileged information. If you are not the intended recipient or have received this e-mail in error, please inform the sender immediately and delete this e-mail (including any attachments) from your computer, and you must not use, disclose to anyone else or copy this e-mail (including any attachments), whether in whole or in part. 
+
+This e-mail and any reply to it may be monitored for security, legal, regulatory compliance and/or other appropriate reasons
+
+========================================
+
+2026-12-14 10:07｜Email｜FW: 環球資源2026年秋季展覽會施工按金安排
+【來源】Email（僅內文，略過附件）
+【時間】2026-12-14 10:07
+【人物／寄件人】Eric See <ericsee@globalsources.com>
+【主旨】FW: 環球資源2026年秋季展覽會施工按金安排
+【50字 Summary（待補）】
+【內容】
+From: Rawspace <rawspace@globalsources.com> 
+
+Sent: Monday, December 14, 2026 10:06 AM
+
+To: 'Eric See' <ericsee@globalsources.com>
+
+Subject: 環球資源2026年秋季展覽會施工按金安排
+
+ 
+
+致 2026年秋環球資源核准光地搭建商：
+
+ 
+
+多謝貴司的支持，貴司滿足了環球資源展覽會的規則與條例，不需要扣除施工按金。現
+
+特諮詢貴司有關已繳付的施工按金，如果已到賬我司戶口的，貴司希望退還按金，或是
+
+沿用至２０２７年春季展覽會?
+
+ 
+
+謝謝！
+
+環球資源展大會管理機構
+
+ 
+
+ 
+
+ 
+
+ 
+
+
+----------------------
+CONFIDENTIALITY NOTICE 
+
+This e-mail (including any attachments) may contain confidential and/or privileged information. If you are not the intended recipient or have received this e-mail in error, please inform the sender immediately and delete this e-mail (including any attachments) from your computer, and you must not use, disclose to anyone else or copy this e-mail (including any attachments), whether in whole or in part. 
+
+This e-mail and any reply to it may be monitored for security, legal, regulatory compliance and/or other appropriate reasons
+
+========================================
+
+2026-12-14 09:53｜Email｜FW: Exhibiting Inquiry - FIDECO at IFA Berlin 2027
+【來源】Email（僅內文，略過附件）
+【時間】2026-12-14 09:53
+【人物／寄件人】Eric See <ericsee@globalsources.com>
+【主旨】FW: Exhibiting Inquiry - FIDECO at IFA Berlin 2027
+【50字 Summary（待補）】
+【內容】
+From: IFA <ifa@globalsources.com> 
+
+Sent: Monday, December 14, 2026 9:49 AM
+
+To: jasmine@fideco.cn
+
+Cc: 'ifa' <ifa@globalsources.com>; 'IFA Support'
+
+<support@ifa-management.com>
+
+Subject: RE: Exhibiting Inquiry - FIDECO at IFA Berlin 2027
+
+ 
+
+Dear Jasmine, 
+
+ 
+
+Thank you for reaching out to IFA Global Markets. 
+
+ 
+
+We are currently still finalizing the show details and the pricing scheme.
+
+The show information and application details will be announced soon. We will
+
+definitely keep you posted to any updates. In the meantime, would you
+
+confirm some details as follows: 
+
+ 
+
+1. Company name: 
+
+2. Products category of your business: 
+
+3. Your company business type: e.g. brand/OEM/ODM/trading company OEM
+
+4. Have you ever joined IFA or IFA Global Markets? If yes, when is the year
+
+of participation? 
+
+ 
+
+We look forward to keeping you updated as soon as further details become
+
+available.
+
+ 
+
+Best regards,
+
+IFA Project Team
+
+ 
+
+ 
+
+ 
+
+From: IFA Support <support@ifa-management.com> 
+
+Sent: Tuesday, 8 December 2026 5:05 pm
 
 To: ifa@globalsources.com
 
-Subject: IBTE HCMC 2026 ATTENDEE LIST
+Subject: Fwd: Exhibiting Inquiry - FIDECO at IFA Berlin 2027
 
  
 
@@ -2402,75 +2990,106 @@ click links or open attachments unless you recognize the sender and know the
 
 content is safe. 
 
-
-
-
-
-Hi,        
+Dear Team, 
 
  
 
-I Hope You're Doing Well
+Please find the below lead! 
 
  
 
-We are following up to confirm if you are interested in acquiring the
+Best wishes, 
 
-Visitors/Attendees List.
-
-               
-
-Event Details:
-
-Event Name:  IBTE HCMC 2026
-
-Date: 10-13 December 2026
-
-Location: SECC, Ho Chi Minh City, Vietnam
-
-Total Contacts: 26,596+
-
-Each record of the list contains Company Name, Website, Contact Name, First
-
-Name, Last Name, Title, Email Address, City, State, Zip Code Country, Phone,
-
-Person LinkedIn URL.
+Wei 
 
  
 
-Kindly respond to this email as follows:                                    
+On Tue, 8 Dec at 6:16 AM , jasmine@fideco. cn < <mailto:jasmine@fideco.cn>
 
-" Yes, I'm interested - Send pricing and More info."
+jasmine@fideco.cn> wrote: 
 
-"No Thanks."
-
- 
-
-Let me know your thoughts, so that we can send you the Discounted Cost &
-
-More Details.
+Dear IFA Team,
 
  
 
-We are looking forward to hearing from you!
+I hope you are doing well.
 
  
 
-Best regards,
+My name is Jasmine, and I represent FIDECO, a manufacturer of computer
 
-Marissa
+peripherals, including SSD enclosures, HDD docking stations, and USB hubs,
+
+with over 21 years of industry experience.
+
+ 
+
+We are interested in exhibiting at IFA Berlin 2027 to explore opportunities
+
+with European distributors, importers, retail chains, and OEM/ODM partners.
+
+ 
+
+As a potential first-time exhibitor, could you please provide the following
+
+information?
+
+ 
+
+1. Recommended exhibition areas for our products.
+
+2. Available booth options and detailed pricing.
+
+3. Visitor and buyer profiles, especially B2B buyers.
+
+4. Business matchmaking services and exhibitor information.
+
+ 
+
+We would appreciate it if you could share the relevant brochures, floor
+
+plans, and exhibitor packages.
+
+ 
+
+Thank you for your assistance. We look forward to your reply.
+
+ 
 
 
 
-----------------------
-
-CONFIDENTIALITY NOTICE 
+  _____  
 
 
 
-This e-mail (including any attachments) may contain confidential and/or privileged information. If you are not the intended recipient or have received this e-mail in error, please inform the sender immediately and delete this e-mail (including any attachments) from your computer, and you must not use, disclose to anyone else or copy this e-mail (including any attachments), whether in whole or in part. 
+Best Regards
 
+Jasmine
 
+ 
 
-This e-mail and any reply to it may be monitored for security, legal, regulatory compliance and/or other appropriate reasons.
-========================================
+ 
+
+<https://eucattachment.freshdesk.com/inline/attachment?token=eyJ0eXAiOiJKV1Q
+
+iLCJhbGciOiJIUzI1NiJ9.eyJpZCI6MTAzMzcwNDI4MzQxLCJkb21haW4iOiJpZmFiZXJsaW4uZn
+
+Jlc2hkZXNrLmNvbSIsImFjY291bnRfaWQiOjI3MDEwODF9.9ic6fsVybunQnlsbIYnvmVAcdz0ZM
+
+9drjplKjpTa1h8> 
+
+Shenzhen Huidegui Science&Technology Development Co., ltd
+
+Address: 4th Floor, Factory Building 1, Longxi Hongchangfa Industrial Park,
+
+Longxi Community, Longgang Subdistrict, Longgang District, Shenzhen
+
+E-mail: jasmine <mailto:may@fideco.cn> @fideco.cn
+
+WeChat: +86 19166344812
+
+Mobile/WhatsApp: 86 19166344812 
+
+Website:
+
+<https://ddec1
