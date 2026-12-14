@@ -151,6 +151,7 @@ def search_index_entries(q):
 
 
 
+@st.cache_data(ttl=600)
 def all_index_entries():
     if not os.path.exists(INDEX_FILE):
         return []

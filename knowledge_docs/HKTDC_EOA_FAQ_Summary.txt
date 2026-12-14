@@ -1,0 +1,6 @@
+【文件摘要 / 展會: tdc ele manual】HKTDC EOA - Frequently Asked Questions (EOP v1.0, 21頁)
+- EOP功能: 網上交攤位申請、即時確認收據、睇/改參展商資料、追蹤申請狀態、提醒通知
+- 系統要求: 瀏覽器/Cookies/JavaScript/關閉pop-up blocker
+- 申請程序: 舊/新參展商申請、確認email、改登入ID/密碼 (My HKTDC)、搬office改地址聯絡
+- 常見問題: 忘記ID/密碼重設、收唔到HKTDC email (查spam/封鎖@hktdc.org)、申請連結無反應、帳戶啟動連結、Save as Draft取回、EOP無反應、Operation Aborted警告
+- 求助: 熱線(852)1830668, hktdc@hktdc.org
