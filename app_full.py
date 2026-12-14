@@ -125,6 +125,14 @@ def search_index_entries(q):
 
 
 
+
+def all_index_entries():
+    if not os.path.exists(INDEX_FILE):
+        return []
+    with open(INDEX_FILE, encoding="utf-8") as f:
+        return [e.strip() for e in f.read().split("=" * 40) if e.strip()]
+
+
 def format_index_entry(entry):
     """索引條目排版: 第一行做標題, 【欄位】逐行列, 易讀好多。"""
     lines = [ln.strip() for ln in entry.splitlines() if ln.strip()]
@@ -256,9 +264,13 @@ with t1:
         if not get_api_key():
             st.caption("未設定 API key。去 Streamlit Settings > Secrets 加 OPENROUTER_API_KEY, 就可以用 AI 答。")
         else:
-            contexts = [{"doc": "2nd_Brain_Master (Google Doc 全文)",
-                         "text": get_detail_for_entry(hit["entry"])}
-                        for hit in index_hits[:3]]
+            # AI 要睇晒所有 Doc 條目先答得齊 (例如「俾咗啲咩 Elaine」):
+            # 全部索引條目 + 對中條目全文 + 關鍵字段落
+            contexts = [{"doc": "2nd_Brain_Master (Google Doc 索引)", "text": e}
+                        for e in all_index_entries()]
+            contexts += [{"doc": "2nd_Brain_Master (Google Doc 全文)",
+                          "text": get_detail_for_entry(hit["entry"])}
+                         for hit in index_hits[:5]]
             contexts += [{"doc": doc_display_name(r["doc"]), "text": r["text"]} for r in results[:10]]
             if not contexts and order_matches.empty:
                 st.info("冇相關段落俾 AI 參考, 試下用關鍵字先。")

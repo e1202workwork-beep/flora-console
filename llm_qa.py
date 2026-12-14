@@ -17,6 +17,7 @@ SYSTEM_PROMPT = (
     "就直接講「資料入面搵唔到相關內容」, 唔好估。"
     "答得簡短直接。引用出處嗰陣要寫埋文件名同頁數, 例如【來源: 文件名 第17頁】, 唔好淨係寫頁數。"
     "資料可能係 PDF 抽出嚟, 表格排版會亂, 日期可能同標題分開咗幾行, 請仔細睇晒所有段落先答。"
+    "如果問題問緊某個人/某段時間發生過啲咩, 要睇晒全部索引條目, 將所有相關項目逐項列出嚟 (日期 + 內容), 唔好淨係答一項就停。"
 )
 
 
@@ -41,7 +42,7 @@ def ask_llm(question, contexts, api_key=None):
     """question: 用戶問題; contexts: [{'doc': 名, 'text': 段落}, ...] (最多 10 段)。
     回傳 (answer, error): 成功就 answer, 失敗就 error 字串。"""
     parts = []
-    for c in contexts[:13]:
+    for c in contexts[:40]:
         parts.append(f"【來源: {c.get('doc', '')}】\n{c.get('text', '')[:1200]}")
     import datetime
     today = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=8))).strftime("%Y-%m-%d")
