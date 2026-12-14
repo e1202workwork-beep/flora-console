@@ -28,7 +28,7 @@ SAMPLE_TEMPLATE = os.path.join(BASE, "templates", "order_template.docx")
 KNOWLEDGE_DOCS_DIR = os.path.join(BASE, "knowledge_docs")
 
 st.set_page_config(page_title="控制台 - 4 合 1", layout="wide")
-st.title("控制台 - 知識 + 入庫 + 搵單 + Confidential")
+st.title("控制台 - 查詢 + 增加知識 + 訂單管理 + 登入")
 
 if "session_token" not in st.session_state:
     st.session_state.session_token = None
@@ -192,7 +192,7 @@ def get_detail_for_entry(entry_text):
 
 
 def search_orders_for_query(q):
-    """第 1 頁同時搜訂單: 單號 (如 ORD-1001)、客戶名或 Email 有對上就回傳嗰幾行。
+    """「查詢」頁同時搜訂單: 單號 (如 ORD-1001)、客戶名或 Email 有對上就回傳嗰幾行。
     訂單檔係 Shared 示範檔, 唔涉及 Confidential 解鎖。"""
     if "orders_df" in st.session_state and not st.session_state.orders_df.empty:
         df = st.session_state.orders_df
@@ -254,7 +254,7 @@ t1, t2, t3, t4 = _tabs[:4]
 t5 = _tabs[4] if len(_tabs) > 4 else None
 
 with t1:
-    st.subheader("知識搜尋與問答")
+    st.subheader("查詢")
     st.caption(f"而家可搜尋範圍: {allowed_levels()}。未解鎖的 Confidential 完全唔會出現。")
     q = st.text_input("輸入問題, 例如: 訂單流程、退貨指引、項目進度", key="knowledge_query")
     if q:
@@ -357,10 +357,10 @@ with t1:
     st.caption("打完問題撳 Enter 就會用 AI 答。只將最相關嗰幾段 + 問題送去 AI 模型, 唔會成份 PDF 塞入去。")
 
 with t2:
-    st.subheader("快速入庫")
+    st.subheader("增加知識")
     level = st.selectbox("安全級別", ["Shared", "Confidential"])
     if level == "Confidential" and not is_unlocked():
-        st.warning("揀 Confidential 要先去第 4 頁用 Email + 驗證碼解鎖。")
+        st.warning("揀 Confidential 要先去「登入」頁用 Email + 驗證碼解鎖。")
         st.stop()
     target = st.selectbox("目標儲存庫", ["Google Drive", "local (暫存, 重開會冇)"])
     if target == "Google Drive" and not drive_configured():
@@ -402,10 +402,10 @@ with t2:
         st.info("已收到錄音。正式版會經 faster-whisper / Whisper API 轉文字, 再顯示俾你改錯字先入庫。")
 
 with t3:
-    st.subheader("Excel 搵單 + Mail Merge")
+    st.subheader("訂單管理")
     is_conf = st.checkbox("呢份訂單係 Confidential 檔", value=False)
     if is_conf and not is_unlocked():
-        st.warning("Confidential 訂單要先喺第 4 頁解鎖, 先可以用 Mail Merge。")
+        st.warning("Confidential 訂單要先喺「登入」頁解鎖, 先可以用 Mail Merge。")
         st.stop()
     uploaded = st.file_uploader("上載訂單 Excel (.xlsx)", type=["xlsx"], key="orders")
     if uploaded:
@@ -466,9 +466,9 @@ with t3:
     st.divider()
     st.subheader("修改 / 新增訂單資料")
     if not is_unlocked():
-        st.warning("改單 / 加單要先去第 4 頁用 Email + 驗證碼解鎖，先會出修改掣。第 1 頁同上面搵單 / 出件唔使解鎖，齋睇得。")
+        st.warning("改單 / 加單要先去「登入」頁用 Email + 驗證碼解鎖，先會出修改掣。「查詢」頁同上面搵單 / 出件唔使解鎖，齋睇得。")
     else:
-        st.caption("改完即時更新上面張表同第 1 頁搜尋，但只係今次開 app 嗰陣有效；要永久保存，請撳「下載已更新嘅 Excel」，再上載去 GitHub 取代舊檔。")
+        st.caption("改完即時更新上面張表同「查詢」頁搜尋，但只係今次開 app 嗰陣有效；要永久保存，請撳「下載已更新嘅 Excel」，再上載去 GitHub 取代舊檔。")
         if "edit_order_no" not in st.session_state or st.session_state.edit_order_no not in df["訂單編號"].astype(str).tolist():
             st.session_state.edit_order_no = str(df["訂單編號"].iloc[0]) if not df.empty else ""
         status_options = ["待處理", "已確認", "已完成", "已取消"]
@@ -536,7 +536,7 @@ with t3:
                                key="download_updated_excel")
 
 with t4:
-    st.subheader("Confidential 驗證 - Email + 6 位數驗證碼")
+    st.subheader("登入 - Email + 6 位數驗證碼")
     email = st.text_input("Email", value=st.session_state.email or "", key="confidential_email")
     st.caption("驗證成功之後，你有權限嘅所有 Confidential 資料夾都可以用，唔使逐個揀。")
     if st.button("寄驗證碼去 Email"):
@@ -585,7 +585,7 @@ with t4:
 
 if t5 is not None:
     with t5:
-        st.subheader("Admin 設定 - 每個 folder 俾邊個 access right")
+        st.subheader("Admin 設定")
         from access_settings import load_settings, save_settings
         settings = load_settings(force=True)
         st.caption("淨係 Confidential 入面嘅 folder 要逐個俾 access right；其他 folder（Shared、2ndBrain_Attachments_ToProcess、2nd_Brain_Master）不限，全部人都可以 access。俾咗權嘅人驗證之後問問題就可以搜尋埋嗰個 Confidential folder；冇權嘅完全唔會出現。改完撳儲存。")
@@ -632,7 +632,7 @@ if t5 is not None:
                     "admin": False}
             ok, err = save_settings(new_settings)
             if ok:
-                st.success("已儲存。新 email 即刻可以喺第 4 頁索取驗證碼，驗證之後就可以搜尋佢有權嘅 folder。")
+                st.success("已儲存。新 email 即刻可以喺「登入」頁索取驗證碼，驗證之後就可以搜尋佢有權嘅 folder。")
                 st.rerun()
             else:
                 st.error(f"儲存失敗: {err}")
