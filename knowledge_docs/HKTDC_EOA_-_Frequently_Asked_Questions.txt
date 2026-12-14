@@ -1,0 +1,471 @@
+HKTDC Exhibition Online Platform
+Frequently Asked Questions
+
+Frequently Asked Questions – Exhibitor Online Platform
+Simply pick the subject (below) that covers your query and topic to access the
+FAQs:
+1.
+2.
+
+3.
+
+4.
+
+What is Exhibitor Online Platform (EOP)?...........................................2
+System requirements ............................................................................3
+2.1. What are the basic system requirements for accessing EOP? .3
+2.2a Enabling cookies in the browser..................................................4
+2.2b Enabling JavaScript in the browser.............................................5
+2.2c Disabling pop-up blocker in the browser, including secondary
+browser bar like Yahoo!, Google Toolbar, or AOL etc. ...............7
+2.3 Remarks: New operating systems and browsers .........................8
+Application procedures.........................................................................9
+3.1. How do I submit my application via EOP? ..................................9
+3.2. Will HKTDC acknowledge receipt of my application? ..............12
+3.3. Can I change my login ID? ..........................................................12
+3.4. How do I change my password? ................................................12
+3.5. If I relocate my office, how do I update my new address for the
+specific fair via EOP? Can I also update my company’s contact
+information for the specific fair via EOP? .................................13
+Problems in using EOP .......................................................................15
+4.1. What should I do if I forgot my login ID or password?.............15
+4.2. Why didn’t I receive emails from HKTDC? ................................16
+4.3. Why is the EOP system not responding when I click the “Click
+here to apply” hyperlink embedded on the invitation letter?...16
+4.4. Why is there a message stating that my account already exists
+after I click the “Account Activation Link” on the invitation letter?
+.......................................................................................................17
+4.5. How do I retrieve the application after clicking "Save as Draft"?
+.......................................................................................................18
+4.6. Why does the EOP system not seem to be responding?.........19
+4.7. Why does an “Operation Aborted” alert appear after I click “HK
+Company” (or “Non-HK Company”) on the EOP landing page?
+.......................................................................................................20
+
+Still Need Help?
+If you have further queries, or your questions were not fully addressed in the
+FAQs, please contact our Customer Service Hotline at (852) 1830668 or
+hktdc@hktdc.org
+
+v1.0
+
+Page 1 of 21
+
+HKTDC Exhibition Online Platform
+Frequently Asked Questions
+
+1. What is Exhibitor Online Platform (EOP)?
+EOP is an easy-to-use and reliable online platform that aims to bring hassle-free
+convenience and efficiency to exhibitors, as well as giving exhibitors the ability to
+manage all their applications and participation details through the below key features:
+
+What’s in it for me?
+1. Submit booth application online and save postal time and cost;
+2. Application arrives at HKTDC in no time – much faster than by traditional mail
+services;
+3. Immediate acknowledgement of receipt of application form by HKTDC;
+4. View and update your participation information anytime, anywhere with internet
+access;
+5. Keep track of your application status anytime;
+6. Receive reminders/notices from HKTDC project team; and many more useful
+features…
+
+v1.0
+
+Page 2 of 21
+
+HKTDC Exhibition Online Platform
+Frequently Asked Questions
+
+2. System requirements
+2.1. What are the basic system requirements for accessing EOP?
+Answer:
+1.
+2.
+
+Internet Access
+Internet Explorer 7.0 or 6.0
+
+3.
+
+Resolution 1024 x 768
+
+Remarks: Most computers with the above web browser and specifications
+enable exhibitors to use EOP. However, some exhibitors may not be able to
+view the full version of EOP because of certain default settings of their
+computer. Please refer to section 2.2
+
+2.2 To ensure I can view all of the contents in EOP, do I need to modify
+some settings of my web browser?
+Answer:
+Yes. Some exhibitors may need to modify the following settings in order to
+view the full version EOP.
+
+v1.0
+
+Page 3 of 21
+
+HKTDC Exhibition Online Platform
+Frequently Asked Questions
+
+2.2a Enabling cookies in the browser
+Enabling cookies for Microsoft Internet Explorer 6.0
+1. Click on [Tools] in the menu
+2. Click on [Internet Options]
+3. Click on [Privacy] tab
+4. Choose levels [Medium]
+5. Save and enable the change by clicking [OK]
+
+3
+
+4
+
+v1.0
+
+Page 4 of 21
+
+HKTDC Exhibition Online Platform
+Frequently Asked Questions
+
+2.2b Enabling JavaScript in the browser
+Enabling JavaScript for Microsoft Internet Explorer 6.0
+1. Click on [Tools] in the menu
+2. Click on [Internet Options]
+3. Click on [Security] tab
+4. Choose [Internet]
+5. Click on [Custom Level…]
+
+3
+4
+
+5
+
+v1.0
+
+Page 5 of 21
+
+HKTDC Exhibition Online Platform
+Frequently Asked Questions
+
+6. Scroll down to [Scripting], select [Enable] under [Active scripting]
+7. Save and enable the change by clicking [OK]
+
+6
+
+v1.0
+
+Page 6 of 21
+
+HKTDC Exhibition Online Platform
+Frequently Asked Questions
+
+2.2c Disabling pop-up blocker in the browser, including secondary
+browser bar like Yahoo!, Google Toolbar, or AOL etc.
+Disabling pop-up blocker for Microsoft Internet Explorer 6.0
+1. Click on [Tools] in the menu
+2. Click on [Internet Options]
+3. Click on [Privacy] tab
+4. Uncheck checkbox [Block pop-ups]
+5. Save and enable the change by clicking [OK]
+
+3
+
+4
+
+v1.0
+
+Page 7 of 21
+
+HKTDC Exhibition Online Platform
+Frequently Asked Questions
+
+2.3 Remarks: New operating systems and browsers
+When a new operating system or browser is released to the public, HKTDC
+needs to conduct compatibility tests to ensure proper function of the online
+services on the new operating system or browser. When compatibility issues
+arise, HKTDC may need to modify the online services. The whole process of
+modification and testing may take a few months to complete.
+
+v1.0
+
+Page 8 of 21
+
+HKTDC Exhibition Online Platform
+Frequently Asked Questions
+
+3. Application procedures
+3.1. How do I submit my application via EOP?
+3.1a Repeat exhibitors (i.e. Exhibitors who joined the last version of the
+same fair)
+3.1b New exhibitors
+3.1a An invitation email embedded with a hyperlink to EOP will be sent to
+repeat exhibitors.
+Upon receipt of the email, applicants can access to EOP by logging in using
+their "HKTDC.com" account
+→ Repeat exhibitors who do not have a "HKTDC.com" account have an
+account reserved for them by HKTDC. To activate the reserved account,
+please follow the steps listed below:
+1. Upon receipt of the invitation email from HKTDC, click the link provided in
+the email to activate the reserved account.
+2. Enter your desired password, then click [Save]. Please note that the login
+ID is the same as your email address.
+
+v1.0
+
+Page 9 of 21
+
+HKTDC Exhibition Online Platform
+Frequently Asked Questions
+
+3. The following screen will be shown upon a successful activation and you
+can login with your email with the login ID and the password you just
+entered.
+
+4. After login, the system will redirect you to the EOP to submit application for
+the fair.
+
+v1.0
+
+Page 10 of 21
+
+HKTDC Exhibition Online Platform
+Frequently Asked Questions
+
+→ For repeat exhibitors who already have a "HKTDC.com" account, please
+follow the steps listed below:
+1. Upon receipt of the invitation email from HKTDC, click the link provided in
+the invitation email to enter EOP
+
+2. The fair application page below will be shown. Click [Login to Apply Booth].
+
+v1.0
+
+Page 11 of 21
+
+HKTDC Exhibition Online Platform
+Frequently Asked Questions
+
+3. Login to the platform by entering your [Login ID] and [Password].
+
+4. The platform will guide you through the application process.
+
+3.2. Will HKTDC acknowledge receipt of my application?
+Answer: You will receive an acknowledgement email after successfully
+submitting an application via EOP.
+
+3.3. Can I change my login ID?
+Answer: Yes, you can change your login ID at [My HKTDC]  [Account
+Administration]  [Manage account information].
+
+3.4. How do I change my password?
+Answer: You can change your password at [My HKTDC]  [Account
+Administration]  [Manage account information].
+
+v1.0
+
+Page 12 of 21
+
+HKTDC Exhibition Online Platform
+Frequently Asked Questions
+
+3.5. If I relocate my office, how do I update my new address for the
+specific fair via EOP? Can I also update my company’s contact
+information for the specific fair via EOP?
+Answer: Exhibitors can update their contact information via EOP by the
+following procedures. (Note: Please note that these modifications are only
+applicable to the specific fair. If you also wish to update your company’s
+contact information in the HKTDC database, please specify)
+Steps:
+1. Login to the "My HKTDC" with your HKTDC.com account
+2. Choose the specific fair you want to update, select [Manage my
+participation], click on [View Application Details]
+
+v1.0
+
+Page 13 of 21
+
+HKTDC Exhibition Online Platform
+Frequently Asked Questions
+
+3. Click [Edit] on the following screen
+
+4. Update your information as desired, then click [Submit]
+
+5. A notification email will be sent to you and HKTDC will process your
+request accordingly.
+
+v1.0
+
+Page 14 of 21
+
+HKTDC Exhibition Online Platform
+Frequently Asked Questions
+
+4. Problems in using EOP
+4.1. What should I do if I forgot my login ID or password?
+Answer: You can reset the password by the following steps:
+1. In the login page, click [Forgotten login ID or password?].
+
+2. Enter your "Login ID" or "Email", and the code shown on the screen,
+click [Submit] button.
+(Remarks: the code is randomly generated every time)
+1
+2
+
+3. The following message will appear, and an email will be sent to your
+registered email address shortly. You may then reset your password
+via the security link embedded in the email.
+
+v1.0
+
+Page 15 of 21
+
+HKTDC Exhibition Online Platform
+Frequently Asked Questions
+
+4.2. Why didn’t I receive emails from HKTDC?
+Answer:
+Please check the following if you did not receive an email regarding your
+application.
+
+
+Make sure the registered email of your "HKTDC.com" account is valid
+and accessible.
+
+
+
+Check the Spam folder to see if the emails are being treated as
+spam.
+
+
+
+Check if you have ever blocked email sent by HKTDC e.g.
+"@hktdc.org" or "@tdc.org.hk".
+
+4.3. Why is the EOP system not responding when I click the “Click here
+to apply” hyperlink embedded on the invitation letter?
+Answer:
+It usually occurs when exhibitors are accessing EOP via a browser that
+can only display plain text website. (E.g. Mobilephone)
+All emails sent by the EOP server are in HTML format, which enables
+exhibitors clicking on different URL links. Please ensure that your mailbox
+can receive emails in HTML format.
+
+v1.0
+
+
+
+Use emailing software that supports HTML format e.g. MS Outlook.
+
+
+
+Turn on HTML options to allow HTML content with URL links.
+
+Page 16 of 21
+
+HKTDC Exhibition Online Platform
+Frequently Asked Questions
+
+4.4. Why is there a message stating that my account already exists after
+I click the “Account Activation Link” on the invitation letter?
+Answer:
+This usually occurs when you had already created or activated an
+account at "HKTDC.com" with the same email address as login ID before
+we sent you the invitation letter.
+
+
+Before receiving our invitation letter via email, you may have already
+created an account for your company by submitting the online
+application form. You can try to login with your company's login id
+and bypass the activation steps mentioned in the invitation letter.
+
+v1.0
+
+Page 17 of 21
+
+HKTDC Exhibition Online Platform
+Frequently Asked Questions
+
+4.5. How do I retrieve the application after clicking "Save as Draft"?
+Answer:
+The "Save as Draft" function lets you save the data entered and submit it
+later. Once you are ready to submit the application, please follow the
+steps below to submit your application.
+
+
+
+Login to your "HKTDC.com" account, and then click “Exhibitions” in
+the left navigation menu.
+
+
+
+Click "View Application Details" and the system will redirect you to
+the landing page of EOP. Click "Login to Apply Booth" button to
+continue.
+- OR -
+
+
+
+v1.0
+
+Click the reminder "Application Waiting for Submission ...", you will
+see a reminder with a link "Please Click Here". The link will redirect
+you to the landing page of EOP. Click the "Login to Apply Booth"
+button to continue.
+
+Page 18 of 21
+
+HKTDC Exhibition Online Platform
+Frequently Asked Questions
+
+4.6. Why does the EOP system not seem to be responding?
+Answer:
+EOP requires browsers that allow pop-up windows. If your browser blocks
+pop-up windows, or you have installed secondary toolbars (e.g. Yahoo!),
+the EOP may not function properly.
+You can turn off Pop-Up Blocker in Yahoo! toolbar by the following steps:
+1. Click the [Pop-Up Blocker] menu
+2. Un-check [Enable Pop-Up Blocker]
+3. Save changes by clicking [OK]
+Note: Because of the wide variety of programs that may be blocking the
+pop-up window, it's impossible to list them all here. Please look for some
+indication on your system when the window is being blocked, such as an
+icon or sound, to determine what's blocking the pop-up window from
+appearing.
+
+v1.0
+
+Page 19 of 21
+
+HKTDC Exhibition Online Platform
+Frequently Asked Questions
+
+4.7. Why does an “Operation Aborted” alert appear after I click “HK
+Company” (or “Non-HK Company”) on the EOP landing page?
+Ans: Some add-ons of your browser may cause this problem (Eg. Skype
+version 3.8). You are therefore recommended to disable these add-ons
+temporarily in order to proceed with your online application.
+
+v1.0
+
+Page 20 of 21
+
+HKTDC Exhibition Online Platform
+Frequently Asked Questions
+
+You can disable Skype 3.8 Plug-in for Internet Explorer by the following
+steps:
+1. Close all IE windows, and open a new IE window
+2. Click on [Tools] in the menu
+3. Choose [Programs] tab, and click on [Manage Add-ons…]
+
+4. In the list of "Add-ons that have been used by Internet Explorer",
+select [Skype] and choose [Disable]
+5. Save changes by clicking [OK]
+
+~ END ~
+v1.0
+
+Page 21 of 21
+
+
