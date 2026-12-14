@@ -294,12 +294,12 @@ with t1:
         else:
             # AI 要睇晒所有 Doc 條目先答得齊 (例如「俾咗啲咩 Elaine」):
             # 全部索引條目 + 對中條目全文 + 關鍵字段落
-            contexts = [{"doc": "2nd_Brain_Master (Google Doc 索引)", "text": e}
+            contexts = [{"doc": doc_display_name(r["doc"]), "text": r["text"]} for r in results[:10]]
+            contexts += [{"doc": "2nd_Brain_Master (Google Doc 索引)", "text": e}
                         for e in all_index_entries()]
             contexts += [{"doc": "2nd_Brain_Master (Google Doc 全文)",
                           "text": get_detail_for_entry(hit["entry"])}
                          for hit in index_hits[:5]]
-            contexts += [{"doc": doc_display_name(r["doc"]), "text": r["text"]} for r in results[:10]]
             # 上載嘅細檔案 (note 等) 成份俾 AI 睇, 唔好靠關鍵字排名漏咗
             try:
                 for fn in sorted(os.listdir("knowledge_docs")):

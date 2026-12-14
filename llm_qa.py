@@ -47,7 +47,7 @@ def ask_llm(question, contexts, api_key=None, lang_override=None):
     """question: 用戶問題; contexts: [{'doc': 名, 'text': 段落}, ...] (最多 10 段)。
     回傳 (answer, error): 成功就 answer, 失敗就 error 字串。"""
     parts = []
-    for c in contexts[:40]:
+    for c in contexts[:80]:
         parts.append(f"【來源: {c.get('doc', '')}】\n{c.get('text', '')[:1200]}")
     import datetime
     today = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=8))).strftime("%Y-%m-%d")
