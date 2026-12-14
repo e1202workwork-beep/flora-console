@@ -293,15 +293,10 @@ with t1:
         if not get_api_key():
             st.caption("未設定 API key。去 Streamlit Settings > Secrets 加 OPENROUTER_API_KEY, 就可以用 AI 答。")
         else:
-            # AI 要睇晒所有 Doc 條目先答得齊 (例如「俾咗啲咩 Elaine」):
-            # 全部索引條目 + 對中條目全文 + 關鍵字段落
-            contexts = [{"doc": doc_display_name(r["doc"]), "text": r["text"]} for r in results[:20]]
-            contexts += [{"doc": "2nd_Brain_Master (Google Doc 索引)", "text": e}
-                        for e in all_index_entries()]
-            contexts += [{"doc": "2nd_Brain_Master (Google Doc 全文)",
-                          "text": get_detail_for_entry(hit["entry"])}
-                         for hit in index_hits[:5]]
-            # 上載嘅細檔案 (note 等) 成份俾 AI 睇, 唔好靠關鍵字排名漏咗
+            # 後台摘要 memory 排最前: AI 先睇每份大文件嘅重點摘要,
+            # 之後先係關鍵字段落、全部索引條目同對中條目全文 (完整性唔減)。
+            contexts = []
+            small_files = []
             try:
                 for fn in sorted(os.listdir("knowledge_docs")):
                     if fn in ("2nd_Brain_Master_Index.txt", "2nd_Brain_Master_Full.txt",
@@ -311,9 +306,19 @@ with t1:
                     path = os.path.join("knowledge_docs", fn)
                     if os.path.getsize(path) <= 20000:
                         with open(path, encoding="utf-8", errors="ignore") as f:
-                            contexts.append({"doc": fn, "text": f.read()})
+                            small_files.append({"doc": fn, "text": f.read()})
             except Exception:
                 pass
+            contexts += [c for c in small_files if c["doc"].endswith("_Summary.txt")]
+            contexts += [{"doc": doc_display_name(r["doc"]), "text": r["text"]} for r in results[:20]]
+            contexts += [{"doc": "2nd_Brain_Master (Google Doc 索引)", "text": e}
+                        for e in all_index_entries()]
+            contexts += [{"doc": "2nd_Brain_Master (Google Doc 全文)",
+                          "text": get_detail_for_entry(hit["entry"])}
+                         for hit in index_hits[:5]]
+            # 上載嘅細檔案 (note 等) 成份俾 AI 睇, 唔好靠關鍵字排名漏咗;
+            # 摘要已經排咗喺最前, 唔好重複俾多次。
+            contexts += [c for c in small_files if not c["doc"].endswith("_Summary.txt")]
             if not contexts and order_matches.empty:
                 st.info("冇相關段落俾 AI 參考, 試下用關鍵字先。")
             else:
