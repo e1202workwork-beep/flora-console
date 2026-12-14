@@ -1,74 +1,56 @@
-"""入庫寫返入 Google Drive: 用服務帳號 (service account) 經 Drive API 上載。
+"""第 2 頁入庫寫入 Google Drive: 經 Apps Script Web App (以 Flora 本人身份執行)。
 
-設定 (一次):
-1. Google Cloud 開服務帳號, 下載 JSON key
-2. 將 Shared 入庫資料夾同 Confidential 資料夾 share 俾服務帳號 email (Editor)
-3. JSON key 全文放 Streamlit Secrets, 名 GOOGLE_SERVICE_ACCOUNT_JSON
-冇設定嗰陣 upload_to_drive 回傳錯誤訊息, app 會照存 local 索引, 唔會冧。
+點解唔用服務帳號: Google 官方文件寫明服務帳號冇儲存配額、唔可以擁有檔案,
+上載去個人 My Drive 資料夾 (就算 share 咗 Editor) 都會 403 storageQuotaExceeded;
+服務帳號只可以寫入 Workspace Shared Drive, 而個人 @gmail.com 開唔到 Shared Drive。
+Apps Script 以部署者本人身份執行, 檔案屬於 Flora, 個人 Gmail 都用到, 免費。
+
+Streamlit Secrets 要加:
+  APPS_SCRIPT_UPLOAD_URL = "https://script.google.com/macros/s/.../exec"
+  APPS_SCRIPT_UPLOAD_TOKEN = "<同 Code.gs 入面 TOKEN 一模一樣>"
 """
-import json
+import base64
 import os
 
 import requests
 
-# Shared 入庫去 2ndBrain_Attachments_ToProcess, 之後自動同步會入知識庫
-SHARED_INBOX_FOLDER = "1SZg6WTFpxeKnsDie7qcg4LDY2NChXonz"
-CONFIDENTIAL_FOLDER = "1TEYtO_FLgYLJVN5F1NOEdHuzkT7724jL"
 
-
-def _service_account_info():
-    raw = None
+def _secret(name):
     try:
         import streamlit as st
-        raw = st.secrets.get("GOOGLE_SERVICE_ACCOUNT_JSON")
+        value = st.secrets.get(name)
+        if value:
+            return str(value).strip()
     except Exception:
-        raw = None
-    if not raw:
-        raw = os.environ.get("GOOGLE_SERVICE_ACCOUNT_JSON")
-    if not raw:
-        return None
-    try:
-        if isinstance(raw, str):
-            raw = raw.strip()
-            # 貼入 Secrets 嗰陣可能黐住前後雜字, 抽返 { ... } 出嚟
-            start, end = raw.find("{"), raw.rfind("}")
-            if start >= 0 and end > start:
-                raw = raw[start:end + 1]
-            return json.loads(raw)
-        return dict(raw)
-    except Exception:
-        return None
+        pass
+    return (os.environ.get(name) or "").strip()
 
 
 def drive_configured():
-    return _service_account_info() is not None
+    return bool(_secret("APPS_SCRIPT_UPLOAD_URL") and _secret("APPS_SCRIPT_UPLOAD_TOKEN"))
 
 
 def upload_to_drive(filename, content_bytes, level="Shared", mime="text/plain"):
-    """上載去 Drive, 成功回傳 (file_id, web_link), 失敗回傳 (None, 錯誤訊息)。"""
-    info = _service_account_info()
-    if not info:
-        return None, "未設定 GOOGLE_SERVICE_ACCOUNT_JSON, 未能寫入 Drive"
+    """成功回傳 (file_id, web_link), 失敗回傳 (None, 錯誤訊息)。永遠唔好整冧個 app。"""
+    url = _secret("APPS_SCRIPT_UPLOAD_URL")
+    token = _secret("APPS_SCRIPT_UPLOAD_TOKEN")
+    if not url or not token:
+        return None, "未設定 APPS_SCRIPT_UPLOAD_URL / TOKEN, 未能寫入 Drive"
     try:
-        from google.oauth2 import service_account
-        from google.auth.transport.requests import Request as GARequest
-        creds = service_account.Credentials.from_service_account_info(
-            info, scopes=["https://www.googleapis.com/auth/drive.file"])
-        creds.refresh(GARequest())
-        folder = CONFIDENTIAL_FOLDER if level == "Confidential" else SHARED_INBOX_FOLDER
-        metadata = {"name": filename, "parents": [folder]}
-        files = {
-            "metadata": (None, json.dumps(metadata), "application/json"),
-            "file": (filename, content_bytes, mime),
-        }
         r = requests.post(
-            "https://www.googleapis.com/upload/drive/v3/files"
-            "?uploadType=multipart&fields=id,webViewLink",
-            headers={"Authorization": f"Bearer {creds.token}"},
-            files=files, timeout=60)
-        if r.status_code not in (200, 201):
-            return None, f"Drive 上載失敗 ({r.status_code}): {r.text[:200]}"
+            url,
+            json={
+                "token": token,
+                "level": "Confidential" if level == "Confidential" else "Shared",
+                "filename": filename,
+                "mime": mime,
+                "content_b64": base64.b64encode(content_bytes).decode("ascii"),
+            },
+            timeout=60,
+        )
         data = r.json()
-        return data.get("id"), data.get("webViewLink", "")
+        if data.get("ok"):
+            return data.get("id"), data.get("url", "")
+        return None, f"Drive 上載失敗: {data.get('error', r.text[:200])}"
     except Exception as e:
         return None, f"Drive 上載失敗: {e}"

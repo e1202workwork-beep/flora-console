@@ -95,8 +95,19 @@ def request_otp(email, folder, demo_mode=True):
     }
     _audit("otp_requested", email, folder, "OTP 已產生, 10 分鐘有效")
 
-    # 生產: 在此用 smtplib / Gmail API 寄 code 去 email, 唔好回傳 code
-    # send_otp_via_gmail(email, code)
+    # 經 Apps Script 用 Flora Gmail 真寄; 未設定 Secrets 先 demo 顯示
+    try:
+        from otp_sender import otp_email_configured, send_otp_email
+        if otp_email_configured():
+            sent, err = send_otp_email(email, code)
+            if sent:
+                _audit("otp_emailed", email, folder, "驗證碼已寄去 email")
+                return {"ok": True, "emailed": True,
+                        "expires_in_seconds": OTP_TTL_SECONDS}
+            _audit("otp_email_failed", email, folder, err)
+            return {"ok": False, "error": f"驗證碼寄唔出: {err}"}
+    except Exception as e:
+        return {"ok": False, "error": f"驗證碼寄唔出: {e}"}
     if demo_mode:
         return {"ok": True, "demo_code": code, "expires_in_seconds": OTP_TTL_SECONDS}
     return {"ok": True, "expires_in_seconds": OTP_TTL_SECONDS}

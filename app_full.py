@@ -292,7 +292,7 @@ with t2:
         st.stop()
     target = st.selectbox("目標儲存庫", ["Google Drive", "local (暫存, 重開會冇)"])
     if target == "Google Drive" and not drive_configured():
-        st.warning("未設定 Drive 服務帳號 (Streamlit Secrets 要加 GOOGLE_SERVICE_ACCOUNT_JSON), 而家儲存只會入 local 索引, 唔會寫入 Drive。")
+        st.warning("未設定 Apps Script (Streamlit Secrets 要加 APPS_SCRIPT_UPLOAD_URL 同 APPS_SCRIPT_UPLOAD_TOKEN), 而家儲存只會入 local 索引, 唔會寫入 Drive。")
     title = st.text_input("標題", value="會議重點")
     note = st.text_area("文字 Notes (直接輸入或貼上)", height=150)
     if st.button("儲存 Note 並建立索引"):
@@ -473,7 +473,10 @@ with t4:
             st.session_state.otp_pending = True
             st.session_state.pending_email = email
             st.session_state.pending_folder = folder
-            st.warning(f"Demo 模式驗證碼: {res['demo_code']} (正式版唔會顯示, 只會寄 email)")
+            if res.get("emailed"):
+                st.success("驗證碼已寄去你 email，10 分鐘內有效。")
+            else:
+                st.warning(f"Demo 模式驗證碼: {res['demo_code']} (未設定寄信，正式版唔會顯示)")
         else:
             st.error(res.get("error"))
     if st.session_state.session_token:
