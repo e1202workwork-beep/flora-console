@@ -28,7 +28,20 @@ SAMPLE_TEMPLATE = os.path.join(BASE, "templates", "order_template.docx")
 KNOWLEDGE_DOCS_DIR = os.path.join(BASE, "knowledge_docs")
 
 st.set_page_config(page_title="控制台 - 4 合 1", layout="wide")
-st.title("控制台 - 查詢 + 增加知識 + 訂單管理 + 登入")
+from i18n import LANGUAGES, STRINGS
+_col_title, _col_lang = st.columns([5, 1])
+with _col_lang:
+    _lang = st.selectbox("Language / 語言", list(LANGUAGES.keys()),
+                         key="ui_language", label_visibility="collapsed")
+st.session_state.ui_lang = _lang
+
+
+def T(key):
+    return STRINGS.get(key, {}).get(_lang, STRINGS.get(key, {}).get("繁體中文", key))
+
+
+with _col_title:
+    st.title(T("title"))
 
 if "session_token" not in st.session_state:
     st.session_state.session_token = None
@@ -246,24 +259,24 @@ def _is_admin_unlocked():
         return False
 
 
-_tab_labels = ["1. 查詢", "2. 增加知識", "3. 訂單管理", "4. 登入"]
+_tab_labels = [T("tab1"), T("tab2"), T("tab3"), T("tab4")]
 if _is_admin_unlocked():
-    _tab_labels.append("5. Admin 設定")
+    _tab_labels.append(T("tab5"))
 _tabs = st.tabs(_tab_labels)
 t1, t2, t3, t4 = _tabs[:4]
 t5 = _tabs[4] if len(_tabs) > 4 else None
 
 with t1:
-    st.subheader("查詢")
+    st.subheader(T("search"))
     st.caption(f"而家可搜尋範圍: {allowed_levels()}。未解鎖的 Confidential 完全唔會出現。")
-    q = st.text_input("輸入問題, 例如: 訂單流程、退貨指引、項目進度", key="knowledge_query")
+    q = st.text_input(T("question"), key="knowledge_query")
     if q:
         index_hits = search_index_entries(q)
         if index_hits:
-            st.markdown("**🔍 快速搜索結果**，再等等 AI 回覆更多")
+            st.markdown(T("quick_results"))
             for i, hit in enumerate(index_hits):
                 st.markdown(format_index_entry(hit["entry"]))
-                if st.button("拎詳細內容", key=f"detail_{i}"):
+                if st.button(T("detail"), key=f"detail_{i}"):
                     st.session_state.detail_entry = hit["entry"]
             if st.session_state.get("detail_entry"):
                 st.markdown("**詳細內容**")
@@ -307,7 +320,7 @@ with t1:
             st.info("搵唔到相關段落, 試下用關鍵字, 或者先去第 2 頁入庫。")
         # AI 問答: Enter 就直接用 AI 答, 唔使再撳掣。答案 cache 住,
         # 同一條問題 rerun 唔會重問 (慳免費額度); 撳「再問一次」先重新問。
-        st.markdown("**🤖 AI 回答**")
+        st.markdown(T("ai_answer"))
         if not get_api_key():
             st.caption("未設定 API key。去 Streamlit Settings > Secrets 加 OPENROUTER_API_KEY, 就可以用 AI 答。")
         else:
@@ -336,12 +349,12 @@ with t1:
                 st.info("冇相關段落俾 AI 參考, 試下用關鍵字先。")
             else:
                 cache = st.session_state.setdefault("ai_answer_cache", {})
-                if st.button("再問一次 AI", key=f"ai_reask_{q}"):
-                    cache.pop(q, None)
-                if q not in cache:
+                if st.button(T("ask_again"), key=f"ai_reask_{q}"):
+                    cache.pop(q + "|" + _lang, None)
+                if q + "|" + _lang not in cache:
                     with st.spinner("AI 諗緊…"):
-                        cache[q] = ask_llm(q, contexts)
-                answer, err = cache[q]
+                        cache[q + "|" + _lang] = ask_llm(q, contexts, lang_override=LANGUAGES.get(_lang))
+                answer, err = cache[q + "|" + _lang]
                 if err:
                     st.warning(err)
                 else:
@@ -357,17 +370,17 @@ with t1:
     st.caption("打完問題撳 Enter 就會用 AI 答。只將最相關嗰幾段 + 問題送去 AI 模型, 唔會成份 PDF 塞入去。")
 
 with t2:
-    st.subheader("增加知識")
-    level = st.selectbox("安全級別", ["Shared", "Confidential"])
+    st.subheader(T("add_knowledge"))
+    level = st.selectbox(T("level"), ["Shared", "Confidential"])
     if level == "Confidential" and not is_unlocked():
         st.warning("揀 Confidential 要先去「登入」頁用 Email + 驗證碼解鎖。")
         st.stop()
-    target = st.selectbox("目標儲存庫", ["Google Drive", "local (暫存, 重開會冇)"])
+    target = st.selectbox(T("target"), ["Google Drive", "local (暫存, 重開會冇)"])
     if target == "Google Drive" and not drive_configured():
         st.warning("未設定 Apps Script (Streamlit Secrets 要加 APPS_SCRIPT_UPLOAD_URL 同 APPS_SCRIPT_UPLOAD_TOKEN), 而家儲存只會入 local 索引, 唔會寫入 Drive。")
-    title = st.text_input("標題", value="會議重點")
+    title = st.text_input(T("note_title"), value="會議重點")
     note = st.text_area("文字 Notes (直接輸入或貼上)", height=150)
-    if st.button("儲存 Note 並建立索引"):
+    if st.button(T("save_note")):
         if note.strip():
             res = save_note(title, note, level=level, target=target)
             msg = f"已建立索引 | 切片 {res['chunks']} 段 | 摘要: {res['summary']}"
@@ -402,7 +415,7 @@ with t2:
         st.info("已收到錄音。正式版會經 faster-whisper / Whisper API 轉文字, 再顯示俾你改錯字先入庫。")
 
 with t3:
-    st.subheader("訂單管理")
+    st.subheader(T("orders"))
     is_conf = st.checkbox("呢份訂單係 Confidential 檔", value=False)
     if is_conf and not is_unlocked():
         st.warning("Confidential 訂單要先喺「登入」頁解鎖, 先可以用 Mail Merge。")
@@ -536,10 +549,10 @@ with t3:
                                key="download_updated_excel")
 
 with t4:
-    st.subheader("登入 - Email + 6 位數驗證碼")
+    st.subheader(T("login"))
     email = st.text_input("Email", value=st.session_state.email or "", key="confidential_email")
     st.caption("驗證成功之後，你有權限嘅所有 Confidential 資料夾都可以用，唔使逐個揀。")
-    if st.button("寄驗證碼去 Email"):
+    if st.button(T("send_code")):
         res = request_otp(email, demo_mode=True)
         if res.get("ok"):
             st.session_state.otp_pending = True
@@ -552,15 +565,15 @@ with t4:
         else:
             st.error(res.get("error"))
     if st.session_state.session_token:
-        if st.button("登出"):
+        if st.button(T("logout")):
             logout(st.session_state.session_token)
             st.session_state.session_token = None
             st.session_state.email = None
             st.query_params.clear()
             st.rerun()
     if st.session_state.get("otp_pending"):
-        code = st.text_input("輸入 6 位數驗證碼", max_chars=6)
-        if st.button("驗證並解鎖"):
+        code = st.text_input(T("enter_code"), max_chars=6)
+        if st.button(T("unlock")):
             res = verify_otp(st.session_state.pending_email, code, st.session_state.pending_folder)
             if res.get("ok"):
                 st.session_state.session_token = res["session_token"]
@@ -585,7 +598,7 @@ with t4:
 
 if t5 is not None:
     with t5:
-        st.subheader("Admin 設定")
+        st.subheader(T("admin"))
         from access_settings import load_settings, save_settings
         settings = load_settings(force=True)
         st.caption("淨係 Confidential 入面嘅 folder 要逐個俾 access right；其他 folder（Shared、2ndBrain_Attachments_ToProcess、2nd_Brain_Master）不限，全部人都可以 access。俾咗權嘅人驗證之後問問題就可以搜尋埋嗰個 Confidential folder；冇權嘅完全唔會出現。改完撳儲存。")

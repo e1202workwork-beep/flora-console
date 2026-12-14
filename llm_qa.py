@@ -42,7 +42,7 @@ def get_api_key():
             or _get_secret("GEMINI_API_KEY"))
 
 
-def ask_llm(question, contexts, api_key=None):
+def ask_llm(question, contexts, api_key=None, lang_override=None):
     """question: 用戶問題; contexts: [{'doc': 名, 'text': 段落}, ...] (最多 10 段)。
     回傳 (answer, error): 成功就 answer, 失敗就 error 字串。"""
     parts = []
@@ -64,6 +64,8 @@ def ask_llm(question, contexts, api_key=None):
         lang = "English"
     else:
         lang = "Traditional Chinese (Hong Kong style)"
+    if lang_override:
+        lang = lang_override
     prompt = (f"今日日期: {today} (香港時間)。\n\n資料段落:\n\n" + "\n\n".join(parts)
               + f"\n\n問題: {question}\n\n請根據上面資料回答。"
               + f"\n\nIMPORTANT: Write your entire answer in {lang}. "
