@@ -578,9 +578,8 @@ if t5 is not None:
         st.subheader("Admin 設定 - 每個 folder 俾邊個 access right")
         from access_settings import load_settings, save_settings
         settings = load_settings(force=True)
-        st.caption("逐個 folder 剔邊啲 email 有權。俾咗 access right 嘅人，驗證之後問問題就可以搜尋埋嗰個 folder 入面嘅資料；冇權嘅 folder 完全唔會出現喺佢嘅搜尋結果。改完撳儲存。")
+        st.caption("淨係 Confidential 入面嘅 folder 要逐個俾 access right；其他 folder（Shared、2ndBrain_Attachments_ToProcess、2nd_Brain_Master）不限，全部人都可以 access。俾咗權嘅人驗證之後問問題就可以搜尋埋嗰個 Confidential folder；冇權嘅完全唔會出現。改完撳儲存。")
         FOLDER_LABELS = [
-            ("shared", "Shared（2nd_Brain_Master + 上載檔案）"),
             ("confidential/orders", "Confidential / orders"),
             ("confidential/contracts", "Confidential / contracts"),
         ]
@@ -590,9 +589,6 @@ if t5 is not None:
         for folder_key, folder_label in FOLDER_LABELS:
             st.markdown(f"### 📁 {folder_label}")
             for em in sorted(settings):
-                has = folder_key in granted[em] or \
-                    (folder_key == "shared" and "shared" not in granted[em]
-                     and settings[em].get("folders") is not None and False)
                 checked = st.checkbox(em, value=(folder_key in granted[em]),
                                       key=f"acc_{folder_key}_{em}")
                 if checked:
@@ -622,8 +618,7 @@ if t5 is not None:
                                     "admin": admin_flags[em]}
             if new_email.strip():
                 new_settings[new_email.strip().lower()] = {
-                    "folders": ["shared", "confidential/orders",
-                                "confidential/contracts"],
+                    "folders": ["confidential/orders", "confidential/contracts"],
                     "admin": False}
             ok, err = save_settings(new_settings)
             if ok:
