@@ -50,8 +50,25 @@ def ask_llm(question, contexts, api_key=None):
         parts.append(f"【來源: {c.get('doc', '')}】\n{c.get('text', '')[:1200]}")
     import datetime
     today = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=8))).strftime("%Y-%m-%d")
+    # 明確偵測問題語言, 用英文指令寫死回答語言 (免費模型跟中文 system prompt 會照答中文)
+    import re as _re
+    q = question or ""
+    if _re.search(r"[\u3040-\u30ff]", q):
+        lang = "Japanese"
+    elif _re.search(r"[\uac00-\ud7a3]", q):
+        lang = "Korean"
+    elif _re.search(r"[\u0e00-\u0e7f]", q):
+        lang = "Thai"
+    elif len(_re.findall(r"[A-Za-z]", q)) >= 3 and \
+            len(_re.findall(r"[A-Za-z]", q)) > len(_re.findall(r"[\u4e00-\u9fff]", q)):
+        lang = "English"
+    else:
+        lang = "Traditional Chinese (Hong Kong style)"
     prompt = (f"今日日期: {today} (香港時間)。\n\n資料段落:\n\n" + "\n\n".join(parts)
-              + f"\n\n問題: {question}\n\n請根據上面資料回答。")
+              + f"\n\n問題: {question}\n\n請根據上面資料回答。"
+              + f"\n\nIMPORTANT: Write your entire answer in {lang}. "
+                "Translate any relevant source content into that language; "
+                "keep names, emails, dates and amounts unchanged.")
     openrouter_key = api_key or _get_secret("OPENROUTER_API_KEY")
     if openrouter_key:
         return _ask_openrouter(prompt, openrouter_key)
