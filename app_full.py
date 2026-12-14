@@ -575,40 +575,59 @@ with t4:
 
 if t5 is not None:
     with t5:
-        st.subheader("Admin 設定 - 每個 verified email 嘅 access right")
+        st.subheader("Admin 設定 - 每個 folder 俾邊個 access right")
         from access_settings import load_settings, save_settings
         settings = load_settings(force=True)
-        st.caption("剔邊個資料夾，嗰個 email 驗證之後就可以用邊個；剔 Admin 嘅人解鎖之後會見到呢一頁。改完撳儲存。")
-        new_settings = {}
-        for em in sorted(settings):
-            rights = settings[em]
-            st.markdown(f"**{em}**")
-            c1, c2, c3, c4 = st.columns(4)
-            orders = c1.checkbox("confidential/orders",
-                                 value="confidential/orders" in rights.get("folders", []),
-                                 key=f"acc_orders_{em}")
-            contracts = c2.checkbox("confidential/contracts",
-                                    value="confidential/contracts" in rights.get("folders", []),
-                                    key=f"acc_contracts_{em}")
-            admin = c3.checkbox("Admin", value=bool(rights.get("admin")),
-                                key=f"acc_admin_{em}")
-            remove = c4.checkbox("刪除呢個 email", value=False, key=f"acc_remove_{em}")
-            if not remove:
-                folders = (["confidential/orders"] if orders else []) + \
-                          (["confidential/contracts"] if contracts else [])
-                new_settings[em] = {"folders": folders, "admin": admin}
+        st.caption("逐個 folder 剔邊啲 email 有權。俾咗 access right 嘅人，驗證之後問問題就可以搜尋埋嗰個 folder 入面嘅資料；冇權嘅 folder 完全唔會出現喺佢嘅搜尋結果。改完撳儲存。")
+        FOLDER_LABELS = [
+            ("shared", "Shared（2nd_Brain_Master + 上載檔案）"),
+            ("confidential/orders", "Confidential / orders"),
+            ("confidential/contracts", "Confidential / contracts"),
+        ]
+        # 由現有設定出發, 逐 folder 收集剔選
+        granted = {em: set(rights.get("folders", [])) for em, rights in settings.items()}
+        admin_flags = {em: bool(rights.get("admin")) for em, rights in settings.items()}
+        for folder_key, folder_label in FOLDER_LABELS:
+            st.markdown(f"### 📁 {folder_label}")
+            for em in sorted(settings):
+                has = folder_key in granted[em] or \
+                    (folder_key == "shared" and "shared" not in granted[em]
+                     and settings[em].get("folders") is not None and False)
+                checked = st.checkbox(em, value=(folder_key in granted[em]),
+                                      key=f"acc_{folder_key}_{em}")
+                if checked:
+                    granted[em].add(folder_key)
+                else:
+                    granted[em].discard(folder_key)
         st.divider()
-        new_email = st.text_input("新增 email", key="acc_new_email",
+        st.markdown("### 👤 Admin（解鎖之後見到呢一頁）")
+        for em in sorted(settings):
+            admin_flags[em] = st.checkbox(em, value=admin_flags[em],
+                                          key=f"acc_admin_{em}")
+        st.divider()
+        st.markdown("### ➕ 新增 / 刪除 email")
+        new_email = st.text_input("新增 email（預設俾齊所有 folder，之後再剔走唔俾嘅）",
+                                  key="acc_new_email",
                                   placeholder="例如 kamping.see@gmail.com")
+        remove_emails = []
+        for em in sorted(settings):
+            if st.checkbox(f"刪除 {em}", value=False, key=f"acc_remove_{em}"):
+                remove_emails.append(em)
         if st.button("儲存 access right 設定"):
+            new_settings = {}
+            for em in settings:
+                if em in remove_emails:
+                    continue
+                new_settings[em] = {"folders": sorted(granted[em]),
+                                    "admin": admin_flags[em]}
             if new_email.strip():
                 new_settings[new_email.strip().lower()] = {
-                    "folders": ["confidential/orders", "confidential/contracts"],
+                    "folders": ["shared", "confidential/orders",
+                                "confidential/contracts"],
                     "admin": False}
             ok, err = save_settings(new_settings)
             if ok:
-                st.success("已儲存。新 email 即刻可以喺第 4 頁索取驗證碼。")
+                st.success("已儲存。新 email 即刻可以喺第 4 頁索取驗證碼，驗證之後就可以搜尋佢有權嘅 folder。")
                 st.rerun()
             else:
-                st.error(f"儲存失敗: {err}（可能要先更新 Apps Script，見說明）")
-
+                st.error(f"儲存失敗: {err}")
