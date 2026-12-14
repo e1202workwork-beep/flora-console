@@ -272,38 +272,6 @@ with t1:
     q = st.text_input(T("question"), key="knowledge_query")
     if q:
         index_hits = search_index_entries(q)
-        if index_hits:
-            st.markdown(T("quick_results"))
-            for i, hit in enumerate(index_hits):
-                st.markdown(format_index_entry(hit["entry"]))
-                if st.button(T("detail"), key=f"detail_{i}"):
-                    st.session_state.detail_entry = hit["entry"]
-            if st.session_state.get("detail_entry"):
-                st.markdown("**詳細內容**")
-                st.write(get_detail_for_entry(st.session_state.detail_entry))
-                st.divider()
-            # 上載檔案 (note 等細檔案) 對中關鍵詞嘅都列出嚟, 同索引一樣齊
-            ql = q.lower()
-            latin_terms = [t for t in re.findall(r"[a-z0-9@._-]+", ql) if len(t) > 1]
-            cn_terms = re.findall(r"[\u4e00-\u9fff]{2,}", ql)
-            try:
-                for fn in sorted(os.listdir(KNOWLEDGE_DOCS_DIR)):
-                    if fn in ("2nd_Brain_Master_Index.txt", "2nd_Brain_Master_Full.txt",
-                              "Raw_Space_Contractor_Training.txt",
-                              "Raw_Space_Screenshot_Supplement.txt"):
-                        continue
-                    path = os.path.join(KNOWLEDGE_DOCS_DIR, fn)
-                    if os.path.getsize(path) > 3000:
-                        continue
-                    with open(path, encoding="utf-8", errors="ignore") as f:
-                        text = f.read()
-                    tl = text.lower()
-                    if (latin_terms and all(t in tl for t in latin_terms)) or \
-                       (not latin_terms and cn_terms and any(t in text for t in cn_terms)):
-                        st.markdown(f"**📄 上載檔案：{fn}**")
-                        st.write(text.strip())
-            except Exception:
-                pass
         # 顯示頭 5 個, 但送去 AI 嗰陣送頭 10 個 — 答案有時喺第 8、9 段,
         # 淨係送頭 5 段 AI 就會話搵唔到 (例如「幾時交圖」嘅日期喺第 8 段)
         results = search(q, allowed_levels=tuple(allowed_levels()), top_n=10)

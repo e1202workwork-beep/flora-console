@@ -95,6 +95,16 @@ def search(query, allowed_levels=("Shared",), top_n=5, db_path=DB_PATH):
         return []
     # 繁簡通用 + 逐字計分: 查詢先轉簡體, 再拆做單字計分 (「幾時交圖」唔會要求
     # 四個字連埋一齊出現, 只要段落有齊「交」「圖」等關鍵字就搵到; 整句命中再加分)
+    SYNONYMS = {"高度": ["height", "maximum booth height"], "展台": ["booth", "stand"],
+                "攤位": ["booth", "stand"], "搭建": ["construction", "custom-built"],
+                "電力": ["electrical", "electricity"], "電": ["electrical"],
+                "按金": ["deposit"], "截止": ["deadline", "before"],
+                "高度限制": ["maximum height"], "牆": ["wall"], "封閉牆": ["closed wall"],
+                "圖紙": ["drawing"], "交圖": ["drawing submission"]}
+    extra_terms = []
+    for k, vs in SYNONYMS.items():
+        if k in (query or ""):
+            extra_terms.extend(vs)
     simp_query = to_simp(query)
     simp_terms = [to_simp(t) for t in terms]
     query_chars = []
@@ -109,7 +119,7 @@ def search(query, allowed_levels=("Shared",), top_n=5, db_path=DB_PATH):
     for doc_name, level, chunk_text_val, summary in rows:
         chunk_simp = to_simp(chunk_text_val)
         matched = [c for c in query_chars if c in chunk_simp]
-        phrase = sum(chunk_simp.lower().count(t.lower()) for t in simp_terms)
+        phrase = sum(chunk_simp.lower().count(t.lower()) for t in simp_terms + extra_terms)
         score = len(matched) * 10 + sum(chunk_simp.count(c) for c in matched) + phrase * 20
         # 亦計 doc_name 命中
         score += sum(to_simp(doc_name).count(t) * 5 for t in simp_terms)
