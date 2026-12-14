@@ -33,6 +33,15 @@ st.title("控制台 - 知識 + 入庫 + 搵單 + Confidential")
 if "session_token" not in st.session_state:
     st.session_state.session_token = None
     st.session_state.email = None
+    # Refresh 唔好自己 log out: 由網址參數還原未過期嘅 session
+    _saved = st.query_params.get("s")
+    if _saved:
+        _chk = check_session(_saved)
+        if _chk.get("ok"):
+            st.session_state.session_token = _saved
+            st.session_state.email = _chk["email"]
+        else:
+            st.query_params.clear()
 
 
 def ensure_seed_knowledge():
@@ -548,6 +557,7 @@ with t4:
             logout(st.session_state.session_token)
             st.session_state.session_token = None
             st.session_state.email = None
+            st.query_params.clear()
             st.rerun()
     if st.session_state.get("otp_pending"):
         code = st.text_input("輸入 6 位數驗證碼", max_chars=6)
@@ -556,6 +566,7 @@ with t4:
             if res.get("ok"):
                 st.session_state.session_token = res["session_token"]
                 st.session_state.email = res["email"]
+                st.query_params["s"] = res["session_token"]
                 st.session_state.otp_pending = False
                 st.success(f"已解鎖 60 分鐘: {res['folders']}")
                 st.rerun()
