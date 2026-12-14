@@ -48,7 +48,7 @@ def ask_llm(question, contexts, api_key=None, lang_override=None):
     回傳 (answer, error): 成功就 answer, 失敗就 error 字串。"""
     parts = []
     for c in contexts[:80]:
-        parts.append(f"【來源: {c.get('doc', '')}】\n{c.get('text', '')[:1200]}")
+        parts.append(f"【來源: {c.get('doc', '')}】\n{c.get('text', '')[:16000]}")
     import datetime
     today = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=8))).strftime("%Y-%m-%d")
     # 明確偵測問題語言, 用英文指令寫死回答語言 (免費模型跟中文 system prompt 會照答中文)

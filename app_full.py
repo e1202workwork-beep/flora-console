@@ -274,7 +274,7 @@ with t1:
         index_hits = search_index_entries(q)
         # 顯示頭 5 個, 但送去 AI 嗰陣送頭 10 個 — 答案有時喺第 8、9 段,
         # 淨係送頭 5 段 AI 就會話搵唔到 (例如「幾時交圖」嘅日期喺第 8 段)
-        results = search(q, allowed_levels=tuple(allowed_levels()), top_n=10)
+        results = search(q, allowed_levels=tuple(allowed_levels()), top_n=20)
         order_matches = search_orders_for_query(q)
         if not order_matches.empty:
             st.markdown("**訂單資料** [data/sample_orders.xlsx]")
@@ -294,7 +294,7 @@ with t1:
         else:
             # AI 要睇晒所有 Doc 條目先答得齊 (例如「俾咗啲咩 Elaine」):
             # 全部索引條目 + 對中條目全文 + 關鍵字段落
-            contexts = [{"doc": doc_display_name(r["doc"]), "text": r["text"]} for r in results[:10]]
+            contexts = [{"doc": doc_display_name(r["doc"]), "text": r["text"]} for r in results[:20]]
             contexts += [{"doc": "2nd_Brain_Master (Google Doc 索引)", "text": e}
                         for e in all_index_entries()]
             contexts += [{"doc": "2nd_Brain_Master (Google Doc 全文)",
@@ -308,7 +308,7 @@ with t1:
                               "Raw_Space_Screenshot_Supplement.txt"):
                         continue
                     path = os.path.join("knowledge_docs", fn)
-                    if os.path.getsize(path) <= 3000:
+                    if os.path.getsize(path) <= 20000:
                         with open(path, encoding="utf-8", errors="ignore") as f:
                             contexts.append({"doc": fn, "text": f.read()})
             except Exception:
