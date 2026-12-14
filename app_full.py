@@ -101,7 +101,7 @@ def search_index_entries(q):
     with open(INDEX_FILE, encoding="utf-8") as f:
         entries = [e.strip() for e in f.read().split("=" * 40) if e.strip()]
     ql = (q or "").lower()
-    latin = re.findall(r"[a-z0-9@._-]+", ql)
+    latin = [t for t in re.findall(r"[a-z0-9@._-]+", ql) if len(t) > 1]
     terms = latin + re.findall(r"[\u4e00-\u9fff]", ql)
     scored = []
     for e in entries:
@@ -119,9 +119,12 @@ def search_index_entries(q):
     scored.sort(key=lambda x: x["score"], reverse=True)
     if not scored:
         return []
-    # 淨係顯示同第一名接近嘅, 差太遠嗰啲唔 show
+    # 顯示所有對中英文關鍵詞嘅條目 (最多 8 條), 唔好淨係第一名;
+    # 冇英文詞嗰陣先用分數門檻隔走太弱嘅
+    if latin:
+        return scored[:8]
     top = scored[0]["score"]
-    return [s for s in scored[:3] if s["score"] >= top * 0.6]
+    return [s for s in scored[:8] if s["score"] >= top * 0.4]
 
 
 
@@ -244,6 +247,28 @@ with t1:
                 st.markdown("**詳細內容**")
                 st.write(get_detail_for_entry(st.session_state.detail_entry))
                 st.divider()
+            # 上載檔案 (note 等細檔案) 對中關鍵詞嘅都列出嚟, 同索引一樣齊
+            ql = q.lower()
+            latin_terms = [t for t in re.findall(r"[a-z0-9@._-]+", ql) if len(t) > 1]
+            cn_terms = re.findall(r"[\u4e00-\u9fff]{2,}", ql)
+            try:
+                for fn in sorted(os.listdir(KNOWLEDGE_DOCS_DIR)):
+                    if fn in ("2nd_Brain_Master_Index.txt", "2nd_Brain_Master_Full.txt",
+                              "Raw_Space_Contractor_Training.txt",
+                              "Raw_Space_Screenshot_Supplement.txt"):
+                        continue
+                    path = os.path.join(KNOWLEDGE_DOCS_DIR, fn)
+                    if os.path.getsize(path) > 3000:
+                        continue
+                    with open(path, encoding="utf-8", errors="ignore") as f:
+                        text = f.read()
+                    tl = text.lower()
+                    if (latin_terms and all(t in tl for t in latin_terms)) or \
+                       (not latin_terms and cn_terms and any(t in text for t in cn_terms)):
+                        st.markdown(f"**📄 上載檔案：{fn}**")
+                        st.write(text.strip())
+            except Exception:
+                pass
         # 顯示頭 5 個, 但送去 AI 嗰陣送頭 10 個 — 答案有時喺第 8、9 段,
         # 淨係送頭 5 段 AI 就會話搵唔到 (例如「幾時交圖」嘅日期喺第 8 段)
         results = search(q, allowed_levels=tuple(allowed_levels()), top_n=10)
