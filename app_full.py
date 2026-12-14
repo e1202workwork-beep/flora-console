@@ -268,7 +268,7 @@ t5 = _tabs[4] if len(_tabs) > 4 else None
 
 with t1:
     st.subheader(T("search"))
-    st.caption(f"而家可搜尋範圍: {allowed_levels()}。未解鎖的 Confidential 完全唔會出現。")
+    st.caption(T("scope").format(levels=allowed_levels()))
     q = st.text_input(T("question"), key="knowledge_query")
     if q:
         index_hits = search_index_entries(q)
@@ -352,7 +352,7 @@ with t1:
                 if st.button(T("ask_again"), key=f"ai_reask_{q}"):
                     cache.pop(q + "|" + _lang, None)
                 if q + "|" + _lang not in cache:
-                    with st.spinner("AI 諗緊…"):
+                    with st.spinner(T("thinking")):
                         cache[q + "|" + _lang] = ask_llm(q, contexts, lang_override=LANGUAGES.get(_lang))
                 answer, err = cache[q + "|" + _lang]
                 if err:
@@ -367,7 +367,7 @@ with t1:
                         st.write(r["text"][:800])
                     if i < len(results[:5]) - 1:
                         st.divider()
-    st.caption("打完問題撳 Enter 就會用 AI 答。只將最相關嗰幾段 + 問題送去 AI 模型, 唔會成份 PDF 塞入去。")
+    st.caption(T("enter_hint"))
 
 with t2:
     st.subheader(T("add_knowledge"))
