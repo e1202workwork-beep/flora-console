@@ -30,7 +30,7 @@ def _whitelist():
         return {e: v.get("folders", []) for e, v in load_settings().items()}
     except Exception:
         return {"e1202.workwork@gmail.com":
-                ["confidential/orders", "confidential/contracts"]}
+                ["confidential/orders", "confidential/contracts", "confidential/whatsapp"]}
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 AUDIT_LOG = os.path.join(BASE_DIR, "audit.log.jsonl")

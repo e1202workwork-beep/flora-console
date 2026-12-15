@@ -701,6 +701,7 @@ if t5 is not None:
         FOLDER_LABELS = [
             ("confidential/orders", "Confidential / orders"),
             ("confidential/contracts", "Confidential / contracts"),
+            ("confidential/whatsapp", "Confidential / whatsapp"),
         ]
         # 由現有設定出發, 逐 folder 收集剔選
         granted = {em: set(rights.get("folders", [])) for em, rights in settings.items()}
@@ -737,7 +738,7 @@ if t5 is not None:
                                     "admin": admin_flags[em]}
             if new_email.strip():
                 new_settings[new_email.strip().lower()] = {
-                    "folders": ["confidential/orders", "confidential/contracts"],
+                    "folders": ["confidential/orders", "confidential/contracts", "confidential/whatsapp"],
                     "admin": False}
             ok, err = save_settings(new_settings)
             if ok:

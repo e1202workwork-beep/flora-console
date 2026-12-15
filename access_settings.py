@@ -6,7 +6,7 @@ import time
 
 DEFAULT_SETTINGS = {
     "e1202.workwork@gmail.com": {
-        "folders": ["confidential/orders", "confidential/contracts"], "admin": True},
+        "folders": ["confidential/orders", "confidential/contracts", "confidential/whatsapp"], "admin": True},
     "e.workwork@gmail.com": {
         "folders": ["confidential/orders", "confidential/contracts"], "admin": False},
     "eric.see1202@gmail.com": {
