@@ -191,6 +191,15 @@ def show_cited_page_images(answer, results=None, q=""):
             name = f"{base}_p{page}.png"
             if name not in seen:
                 seen.insert(0, name)
+    if not seen and results:
+        for r in results[:5]:
+            doc = re.sub(r"(_Summary|_Screenshot_Supplement)?\.txt$", "", r.get("doc", ""))
+            for pm in re.finditer(r"第\s*(\d+)\s*頁", r.get("text", "")[:200]):
+                name = f"{doc}_p{pm.group(1)}.png"
+                if name not in seen:
+                    seen.append(name)
+            if seen:
+                break
     seen = seen[:4]
     for name in seen[:6]:
         img = None
