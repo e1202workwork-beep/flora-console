@@ -570,16 +570,12 @@ with t2:
         if st.button("轉文字"):
             _text = ""
             try:
-                import tempfile as _tf
-                from faster_whisper import WhisperModel as _WM
-                @st.cache_resource
-                def _whisper():
-                    return _WM("tiny", device="cpu", compute_type="int8")
-                with _tf.NamedTemporaryFile(suffix=".wav", delete=False) as _f:
-                    _f.write(audio.getvalue())
-                    _path = _f.name
-                _segs, _info = _whisper().transcribe(_path, language="zh")
-                _text = "".join(_s.text for _s in _segs).strip()
+                import io as _io
+                import speech_recognition as _sr
+                _r = _sr.Recognizer()
+                with _sr.AudioFile(_io.BytesIO(audio.getvalue())) as _src:
+                    _data = _r.record(_src)
+                _text = _r.recognize_google(_data, language="zh-HK").strip()
             except Exception as _e:
                 st.session_state["voice_err"] = str(_e)[:200]
             if _text:
