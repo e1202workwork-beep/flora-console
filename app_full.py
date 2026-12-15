@@ -565,9 +565,44 @@ with t2:
                 st.success(msg)
         else:
             st.warning("呢個檔案格式暫時抽唔到文字 (PDF 要裝 pypdf), 請用 txt / docx / xlsx 試下。")
-    audio = st.audio_input("語音錄音 (正式接 Whisper 轉字, 原型先收錄音檔)")
+    audio = st.audio_input("語音錄音 (錄完自動轉文字)")
     if audio:
-        st.info("已收到錄音。正式版會經 faster-whisper / Whisper API 轉文字, 再顯示俾你改錯字先入庫。")
+        if st.button("轉文字"):
+            import base64 as _b64, requests as _rq
+            from llm_qa import _get_secret as _gs, OPENROUTER_FREE_MODELS as _models
+            _key = _gs("OPENROUTER_API_KEY")
+            _text = ""
+            if _key:
+                _b = _b64.b64encode(audio.getvalue()).decode()
+                for _m in _models:
+                    try:
+                        _r = _rq.post("https://openrouter.ai/api/v1/chat/completions",
+                            headers={"Authorization": f"Bearer {_key}"},
+                            json={"model": _m, "messages": [{"role": "user", "content": [
+                                {"type": "text", "text": "將呢段錄音逐字轉做繁體中文文字, 只輸出文字。"},
+                                {"type": "input_audio", "input_audio": {"data": _b, "format": "wav"}}]}]},
+                            timeout=120)
+                        if _r.ok:
+                            _text = _r.json()["choices"][0]["message"]["content"].strip()
+                            if _text:
+                                break
+                    except Exception:
+                        continue
+            if _text:
+                st.session_state["voice_text"] = _text
+            else:
+                st.warning("轉唔到文字, 試下錄長啲/清楚啲, 或者直接打字。")
+        if st.session_state.get("voice_text"):
+            _vt = st.text_area("語音轉文字 (可改錯字)", value=st.session_state["voice_text"], height=120, key="voice_text_area")
+            if st.button("將語音文字入庫"):
+                res = save_note(title, _vt, level=level, target=target)
+                msg = f"已建立索引 | 切片 {res['chunks']} 段"
+                if target == "Google Drive":
+                    import datetime as _dt
+                    fname = f"{_dt.datetime.now():%Y%m%d_%H%M%S}_{title}.txt"
+                    fid, link = upload_to_drive(fname, _vt.encode("utf-8"), level=level)
+                    msg += f" | 已寫入 Google Drive: {link}" if fid else f" | ⚠️ {link}"
+                st.success(msg)
 
 with t3:
     st.subheader(T("orders"))
