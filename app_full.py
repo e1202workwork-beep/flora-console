@@ -216,19 +216,65 @@ def show_cited_page_images(answer, results=None, q=""):
 fetch_knowledge_from_drive()
 ensure_seed_knowledge()
 
+def granted_folders():
+    """已驗證 session 有權嘅 Confidential folder, 例如 confidential/whatsapp。"""
+    if not st.session_state.session_token:
+        return []
+    chk = check_session(st.session_state.session_token)
+    if not chk.get("ok"):
+        return []
+    # 用最新設定, 唔好用登入嗰陣嘅快照: Admin 啱啱俾/收權要即刻生效
+    try:
+        from access_settings import folders_for
+        live = folders_for(chk["email"])
+    except Exception:
+        live = chk.get("folders", [])
+    return [f for f in live if f.startswith("confidential/")]
+
+
 def allowed_levels():
-    levels = ["Shared"]
-    if st.session_state.session_token:
-        chk = check_session(st.session_state.session_token)
-        if chk.get("ok"):
-            levels.append("Confidential")
-    return levels
+    # 逐 folder 過濾: 冇 whatsapp 權嘅人, 就算解鎖咗 orders 都搜尋唔到 whatsapp
+    return ["Shared"] + granted_folders()
 
 
 def is_unlocked(folder=None):
     if not st.session_state.session_token:
         return False
-    return check_session(st.session_state.session_token).get("ok", False)
+    return check_session(st.session_state.session_token, folder).get("ok", False)
+
+
+@st.cache_data(ttl=600)
+def fetch_confidential_knowledge(folder):
+    """拎一個 Confidential folder 嘅 txt/md。只可以喺確認 session 有呢個
+    folder 權之後先叫; 內容唔寫入 knowledge_docs (嗰度會當 Shared 入庫),
+    只入索引做嗰個 folder 嘅 level, 未授權嘅 session 完全搜尋唔到。"""
+    try:
+        import requests as _rq
+        from drive_upload import _secret
+        url, token = _secret("APPS_SCRIPT_UPLOAD_URL"), _secret("APPS_SCRIPT_UPLOAD_TOKEN")
+        if not url or not token:
+            return {}
+        r = _rq.post(url, json={"token": token,
+                                "action": "get_confidential_knowledge",
+                                "folder": folder}, timeout=60)
+        files = (r.json() or {}).get("files") or {}
+        return {n: t for n, t in files.items()
+                if isinstance(t, str) and "/" not in n}
+    except Exception:
+        return {}
+
+
+def confidential_contexts():
+    """授權 folder 嘅全文 (分段俾 AI, 唔好俾 16000 字截斷), 同時入索引。
+    WhatsApp 對話要成段睇先俾到意見, 唔可以淨靠關鍵字段落。"""
+    contexts = []
+    for folder in granted_folders():
+        for name, text in sorted(fetch_confidential_knowledge(folder).items()):
+            index_text(name, text, level=folder, source="drive:" + folder)
+            label = folder.replace("confidential/", "Confidential / ") + " / " + name
+            for i in range(0, min(len(text), 120000), 12000):
+                contexts.append({"doc": label, "text": text[i:i + 12000]})
+    return contexts
 
 
 INDEX_FILE = os.path.join(BASE, "knowledge_docs", "2nd_Brain_Master_Index.txt")
@@ -393,6 +439,7 @@ with t1:
     st.caption(T("scope").format(levels=allowed_levels()))
     q = st.text_input(T("question"), key="knowledge_query")
     if q:
+        conf_contexts = confidential_contexts()
         index_hits = search_index_entries(q)
         # 顯示頭 5 個, 但送去 AI 嗰陣送頭 10 個 — 答案有時喺第 8、9 段,
         # 淨係送頭 5 段 AI 就會話搵唔到 (例如「幾時交圖」嘅日期喺第 8 段)
@@ -416,7 +463,7 @@ with t1:
         else:
             # 後台摘要 memory 排最前: AI 先睇每份大文件嘅重點摘要,
             # 之後先係關鍵字段落、全部索引條目同對中條目全文 (完整性唔減)。
-            contexts = []
+            contexts = list(conf_contexts)
             small_files = []
             try:
                 for fn in sorted(os.listdir("knowledge_docs")):
@@ -471,6 +518,17 @@ with t2:
     if level == "Confidential" and not is_unlocked():
         st.warning("揀 Confidential 要先去「登入」頁用 Email + 驗證碼解鎖。")
         st.stop()
+    if level == "Confidential":
+        _folders = granted_folders()
+        if not _folders:
+            st.warning("你個 email 未獲任何 Confidential folder 權限。")
+            st.stop()
+        level = st.selectbox(
+            "Confidential folder",
+            _folders,
+            format_func=lambda f: "Confidential / " + f.split("/", 1)[1],
+            index=_folders.index("confidential/whatsapp")
+            if "confidential/whatsapp" in _folders else 0)
     target = st.selectbox(T("target"), ["Google Drive", "local (暫存, 重開會冇)"])
     if target == "Google Drive" and not drive_configured():
         st.warning("未設定 Apps Script (Streamlit Secrets 要加 APPS_SCRIPT_UPLOAD_URL 同 APPS_SCRIPT_UPLOAD_TOKEN), 而家儲存只會入 local 索引, 唔會寫入 Drive。")
@@ -722,7 +780,7 @@ if t5 is not None:
                                           key=f"acc_admin_{em}")
         st.divider()
         st.markdown("### ➕ 新增 / 刪除 email")
-        new_email = st.text_input("新增 email（預設俾齊所有 folder，之後再剔走唔俾嘅）",
+        new_email = st.text_input("新增 email（預設俾 orders + contracts，whatsapp 要另外剔）",
                                   key="acc_new_email",
                                   placeholder="例如 kamping.see@gmail.com")
         remove_emails = []
@@ -738,7 +796,7 @@ if t5 is not None:
                                     "admin": admin_flags[em]}
             if new_email.strip():
                 new_settings[new_email.strip().lower()] = {
-                    "folders": ["confidential/orders", "confidential/contracts", "confidential/whatsapp"],
+                    "folders": ["confidential/orders", "confidential/contracts"],
                     "admin": False}
             ok, err = save_settings(new_settings)
             if ok:

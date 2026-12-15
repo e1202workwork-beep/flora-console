@@ -46,6 +46,12 @@ def load_settings(force=False):
     if not data:
         data = {k: {"folders": list(v["folders"]), "admin": v["admin"]}
                 for k, v in DEFAULT_SETTINGS.items()}
+    # Admin 唔可以俾舊設定檔鎖喺新 folder (例如 whatsapp) 外面
+    for rights in data.values():
+        if rights.get("admin"):
+            rights["folders"] = sorted(set(rights.get("folders", [])) | {
+                "confidential/orders", "confidential/contracts",
+                "confidential/whatsapp"})
     _cache.update(ts=time.time(), data=data)
     return data
 

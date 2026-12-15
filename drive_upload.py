@@ -41,7 +41,7 @@ def upload_to_drive(filename, content_bytes, level="Shared", mime="text/plain"):
             url,
             json={
                 "token": token,
-                "level": "Confidential" if level == "Confidential" else "Shared",
+                "level": level if str(level).startswith("Confidential") or str(level).startswith("confidential/") else "Shared",
                 "filename": filename,
                 "mime": mime,
                 "content_b64": base64.b64encode(content_bytes).decode("ascii"),
