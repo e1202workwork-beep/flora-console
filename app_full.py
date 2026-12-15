@@ -131,7 +131,7 @@ def fetch_page_image(name):
         return None
 
 
-def show_cited_page_images(answer):
+def show_cited_page_images(answer, results=None):
     """答案引用邊頁, 就顯示嗰頁 PDF 圖。"""
     seen = []
     try:
@@ -149,6 +149,27 @@ def show_cited_page_images(answer):
                 name = f"{base}_p{p}.png"
                 if name not in seen:
                     seen.append(name)
+    # 答案冇寫頁數時, 用關鍵字搜尋段落喺原文嘅位置推返頁數
+    if not seen and results:
+        for r in results[:5]:
+            base = re.sub(r"(_Summary|_Screenshot_Supplement)$", "", r["doc"][:-4] if r["doc"].endswith(".txt") else r["doc"])
+            path = os.path.join(KNOWLEDGE_DOCS_DIR, base + ".txt")
+            snippet = (r.get("text") or "").strip()[:60]
+            if not snippet or not os.path.exists(path):
+                continue
+            try:
+                full = open(path, encoding="utf-8").read()
+            except Exception:
+                continue
+            idx = full.find(snippet[:40])
+            if idx == -1:
+                continue
+            page = full[:idx].count("\f") + 1
+            name = f"{base}_p{page}.png"
+            if name not in seen:
+                seen.append(name)
+            if len(seen) >= 3:
+                break
     for name in seen[:6]:
         img = fetch_page_image(name)
         if img:
@@ -396,7 +417,7 @@ with t1:
                     st.warning(err)
                 else:
                     st.markdown(answer)
-                    show_cited_page_images(answer)
+                    show_cited_page_images(answer, results)
         if results:
             with st.expander(f"📄 相關段落 (關鍵字搜尋, {len(results[:5])} 段)", expanded=False, key=f"kw_{q}"):
                 for i, r in enumerate(results[:5]):
