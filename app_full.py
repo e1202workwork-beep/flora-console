@@ -142,7 +142,7 @@ def show_cited_page_images(answer, results=None):
                    key=len, reverse=True)
     text = answer or ""
     for base in bases:
-        for m in re.finditer(re.escape(base) + r"[^】\n]{0,60}?(?:第\s*(\d+)(?:\s*[-–]\s*(\d+))?\s*頁|pages?\s*(\d+)(?:\s*[-–]\s*(\d+))?)", text, flags=re.I):
+        for m in re.finditer(r"(?<![A-Za-z0-9_])" + re.escape(base) + r"[^】\n]{0,60}?(?:第\s*(\d+)(?:\s*[-–]\s*(\d+))?\s*頁|pages?\s*(\d+)(?:\s*[-–]\s*(\d+))?)", text, flags=re.I):
             p1 = m.group(1) or m.group(3)
             p2 = m.group(2) or m.group(4)
             for p in range(int(p1), int(p2 or p1) + 1):
