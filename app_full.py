@@ -115,7 +115,6 @@ def fetch_knowledge_from_drive():
         return False
 
 
-@st.cache_data(ttl=3600)
 def fetch_page_image(name):
     try:
         import base64 as _b64
