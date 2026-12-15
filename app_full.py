@@ -134,12 +134,21 @@ def fetch_page_image(name):
 def show_cited_page_images(answer):
     """答案引用邊頁, 就顯示嗰頁 PDF 圖。"""
     seen = []
-    for doc, p1, p2 in re.findall(r"([A-Za-z0-9_\-]+)\.txt[^】]*?第(\d+)(?:\s*[-–]\s*(\d+))?\s*頁", answer or ""):
-        base = re.sub(r"(_Summary|_Screenshot_Supplement)$", "", doc)
-        for p in range(int(p1), int(p2 or p1) + 1):
-            name = f"{base}_p{p}.png"
-            if name not in seen:
-                seen.append(name)
+    try:
+        docs = [f[:-4] for f in os.listdir(KNOWLEDGE_DOCS_DIR) if f.endswith(".txt")]
+    except Exception:
+        docs = []
+    bases = sorted({re.sub(r"(_Summary|_Screenshot_Supplement)$", "", d) for d in docs},
+                   key=len, reverse=True)
+    text = answer or ""
+    for base in bases:
+        for m in re.finditer(re.escape(base) + r"[^】\n]{0,60}?(?:第\s*(\d+)(?:\s*[-–]\s*(\d+))?\s*頁|pages?\s*(\d+)(?:\s*[-–]\s*(\d+))?)", text, flags=re.I):
+            p1 = m.group(1) or m.group(3)
+            p2 = m.group(2) or m.group(4)
+            for p in range(int(p1), int(p2 or p1) + 1):
+                name = f"{base}_p{p}.png"
+                if name not in seen:
+                    seen.append(name)
     for name in seen[:6]:
         img = fetch_page_image(name)
         if img:
