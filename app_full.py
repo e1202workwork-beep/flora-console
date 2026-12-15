@@ -154,6 +154,15 @@ def show_cited_page_images(answer, results=None, q=""):
                 name = f"{base}_p{p}.png"
                 if name not in seen:
                     seen.append(name)
+    # 答案任何位置寫咗「第10-11頁」+ 提到文件, 就出嗰幾頁
+    if not seen:
+        mentioned_bases = [b for b in bases if b in text]
+        for pm in re.finditer(r"第\s*(\d+)(?:\s*[-–]\s*(\d+))?\s*頁", text):
+            for base in mentioned_bases[:1]:
+                for p in range(int(pm.group(1)), int(pm.group(2) or pm.group(1)) + 1):
+                    name = f"{base}_p{p}.png"
+                    if name not in seen:
+                        seen.append(name)
     # 用問題字眼喺補充/摘要入面搵最相關嘅「第N頁」段落
     if q:
         from knowledge import to_simp
