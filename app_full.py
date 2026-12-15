@@ -115,6 +115,37 @@ def fetch_knowledge_from_drive():
         return False
 
 
+@st.cache_data(ttl=3600)
+def fetch_page_image(name):
+    try:
+        import base64 as _b64
+        import requests as _rq
+        from drive_upload import _secret
+        url, token = _secret("APPS_SCRIPT_UPLOAD_URL"), _secret("APPS_SCRIPT_UPLOAD_TOKEN")
+        if not url or not token:
+            return None
+        r = _rq.post(url, json={"token": token, "action": "get_page_image", "name": name}, timeout=60)
+        data = (r.json() or {}).get("data")
+        return _b64.b64decode(data) if data else None
+    except Exception:
+        return None
+
+
+def show_cited_page_images(answer):
+    """答案引用邊頁, 就顯示嗰頁 PDF 圖。"""
+    seen = []
+    for doc, p1, p2 in re.findall(r"([A-Za-z0-9_\-]+)\.txt[^】]*?第(\d+)(?:\s*[-–]\s*(\d+))?\s*頁", answer or ""):
+        base = re.sub(r"(_Summary|_Screenshot_Supplement)$", "", doc)
+        for p in range(int(p1), int(p2 or p1) + 1):
+            name = f"{base}_p{p}.png"
+            if name not in seen:
+                seen.append(name)
+    for name in seen[:6]:
+        img = fetch_page_image(name)
+        if img:
+            st.image(img, caption=name.rsplit("_p", 1)[0].replace("_", " ") + " 第" + name.rsplit("_p", 1)[1].replace(".png", "") + "頁")
+
+
 fetch_knowledge_from_drive()
 ensure_seed_knowledge()
 
@@ -356,6 +387,7 @@ with t1:
                     st.warning(err)
                 else:
                     st.markdown(answer)
+                    show_cited_page_images(answer)
         if results:
             with st.expander(f"📄 相關段落 (關鍵字搜尋, {len(results[:5])} 段)", expanded=False, key=f"kw_{q}"):
                 for i, r in enumerate(results[:5]):
