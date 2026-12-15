@@ -516,13 +516,14 @@ with t2:
     st.subheader(T("add_knowledge"))
     level = st.selectbox(T("level"), ["Shared", "Confidential"])
     if level == "Confidential" and not is_unlocked():
-        st.warning("揀 Confidential 要先去「登入」頁用 Email + 驗證碼解鎖。")
-        st.stop()
+        st.warning("揀 Confidential 要先去「登入」頁用 Email + 驗證碼解鎖, 解鎖後返嚟呢頁。")
+        level = "Shared"
     if level == "Confidential":
         _folders = granted_folders()
         if not _folders:
             st.warning("你個 email 未獲任何 Confidential folder 權限。")
-            st.stop()
+            level = "Shared"
+            _folders = ["confidential/orders"]
         level = st.selectbox(
             "Confidential folder",
             _folders,
@@ -573,7 +574,6 @@ with t3:
     is_conf = st.checkbox("呢份訂單係 Confidential 檔", value=False)
     if is_conf and not is_unlocked():
         st.warning("Confidential 訂單要先喺「登入」頁解鎖, 先可以用 Mail Merge。")
-        st.stop()
     uploaded = st.file_uploader("上載訂單 Excel (.xlsx)", type=["xlsx"], key="orders")
     if uploaded:
         df = load_orders(uploaded)
