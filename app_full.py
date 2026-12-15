@@ -140,7 +140,7 @@ def show_cited_page_images(answer, results=None):
         docs = []
     bases = sorted({re.sub(r"(_Summary|_Screenshot_Supplement)$", "", d) for d in docs},
                    key=len, reverse=True)
-    text = answer or ""
+    text = re.sub(r"(?<=[A-Za-z0-9])-(?=[A-Za-z0-9])", "_", answer or "")
     for base in bases:
         for m in re.finditer(r"(?<![A-Za-z0-9_])" + re.escape(base) + r"[^】\n]{0,60}?(?:第\s*(\d+)(?:\s*[-–]\s*(\d+))?\s*頁|pages?\s*(\d+)(?:\s*[-–]\s*(\d+))?)", text, flags=re.I):
             p1 = m.group(1) or m.group(3)
