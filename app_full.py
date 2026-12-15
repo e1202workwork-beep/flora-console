@@ -193,7 +193,7 @@ def show_cited_page_images(answer, results=None, q=""):
                 seen.insert(0, name)
     seen = seen[:4]
     for name in seen[:6]:
-        img = fetch_page_image(name)
+        img = fetch_page_image(name.replace(".png", ".jpg")) or fetch_page_image(name)
         if img:
             st.image(img, caption=name.rsplit("_p", 1)[0].replace("_", " ") + " 第" + name.rsplit("_p", 1)[1].replace(".png", "") + "頁")
 
