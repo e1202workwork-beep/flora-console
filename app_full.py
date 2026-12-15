@@ -568,33 +568,24 @@ with t2:
     audio = st.audio_input("語音錄音 (錄完自動轉文字)")
     if audio:
         if st.button("轉文字"):
-            import base64 as _b64, requests as _rq
-            from llm_qa import _get_secret as _gs, OPENROUTER_FREE_MODELS as _models
-            _key = _gs("OPENROUTER_API_KEY")
             _text = ""
-            if _key:
-                _b = _b64.b64encode(audio.getvalue()).decode()
-                for _m in ["meta/muse-ember-1.1:free", "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free"] + _models:
-                    try:
-                        _r = _rq.post("https://openrouter.ai/api/v1/chat/completions",
-                            headers={"Authorization": f"Bearer {_key}"},
-                            json={"model": _m, "messages": [{"role": "user", "content": [
-                                {"type": "text", "text": "將呢段錄音逐字轉做繁體中文文字, 只輸出文字。"},
-                                {"type": "input_audio", "input_audio": {"data": _b, "format": "wav"}}]}]},
-                            timeout=120)
-                        if _r.ok:
-                            _text = _r.json()["choices"][0]["message"]["content"].strip()
-                            if _text:
-                                break
-                        else:
-                            st.session_state["voice_err"] = f"{_m}: {_r.status_code} {_r.text[:200]}"
-                    except Exception as _e:
-                        st.session_state["voice_err"] = f"{_m}: {_e}"
-                        continue
+            try:
+                import tempfile as _tf
+                from faster_whisper import WhisperModel as _WM
+                @st.cache_resource
+                def _whisper():
+                    return _WM("tiny", device="cpu", compute_type="int8")
+                with _tf.NamedTemporaryFile(suffix=".wav", delete=False) as _f:
+                    _f.write(audio.getvalue())
+                    _path = _f.name
+                _segs, _info = _whisper().transcribe(_path, language="zh")
+                _text = "".join(_s.text for _s in _segs).strip()
+            except Exception as _e:
+                st.session_state["voice_err"] = str(_e)[:200]
             if _text:
                 st.session_state["voice_text"] = _text
             else:
-                st.warning("轉唔到文字: " + st.session_state.get("voice_err", "未知"))
+                st.warning("轉唔到文字: " + st.session_state.get("voice_err", "錄音太短/太細聲"))
         if st.session_state.get("voice_text"):
             _vt = st.text_area("語音轉文字 (可改錯字)", value=st.session_state["voice_text"], height=120, key="voice_text_area")
             if st.button("將語音文字入庫"):

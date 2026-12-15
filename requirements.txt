@@ -8,3 +8,4 @@ google-genai>=1.0
 # docxtpl>=0.18
 google-auth>=2.0
 requests>=2.0
+faster-whisper>=1.0
