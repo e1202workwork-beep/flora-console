@@ -193,9 +193,15 @@ def show_cited_page_images(answer, results=None, q=""):
                 seen.insert(0, name)
     seen = seen[:4]
     for name in seen[:6]:
-        img = fetch_page_image(name.replace(".png", ".jpg")) or fetch_page_image(name)
+        img = None
+        for _try in range(3):
+            img = fetch_page_image(name.replace(".png", ".jpg")) or fetch_page_image(name)
+            if img:
+                break
         if img:
             st.image(img, caption=name.rsplit("_p", 1)[0].replace("_", " ") + " 第" + name.rsplit("_p", 1)[1].replace(".png", "") + "頁")
+        else:
+            st.caption("（" + name.rsplit("_p", 1)[0].replace("_", " ") + " 第" + name.rsplit("_p", 1)[1].replace(".png", "") + "頁圖載入失敗, 再問一次）")
 
 
 fetch_knowledge_from_drive()
