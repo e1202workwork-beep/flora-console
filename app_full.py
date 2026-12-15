@@ -586,12 +586,15 @@ with t2:
                             _text = _r.json()["choices"][0]["message"]["content"].strip()
                             if _text:
                                 break
-                    except Exception:
+                        else:
+                            st.session_state["voice_err"] = f"{_m}: {_r.status_code} {_r.text[:200]}"
+                    except Exception as _e:
+                        st.session_state["voice_err"] = f"{_m}: {_e}"
                         continue
             if _text:
                 st.session_state["voice_text"] = _text
             else:
-                st.warning("轉唔到文字, 試下錄長啲/清楚啲, 或者直接打字。")
+                st.warning("轉唔到文字: " + st.session_state.get("voice_err", "未知"))
         if st.session_state.get("voice_text"):
             _vt = st.text_area("語音轉文字 (可改錯字)", value=st.session_state["voice_text"], height=120, key="voice_text_area")
             if st.button("將語音文字入庫"):
