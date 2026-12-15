@@ -155,7 +155,8 @@ def show_cited_page_images(answer, results=None, q=""):
         terms = [to_simp(q[i:i+2]) for i in range(len(q) - 1)
                  if q[i:i+2].strip() and not q[i:i+2].isascii()]
         scored = []
-        for fname in docs:
+        mentioned = [d for d in docs if d in text or re.sub(r"(_Summary|_Screenshot_Supplement)$", "", d) in text]
+        for fname in (mentioned or docs):
             if not (fname.endswith("_Screenshot_Supplement") or fname.endswith("_Summary")):
                 continue
             base = re.sub(r"(_Summary|_Screenshot_Supplement)$", "", fname)
@@ -163,9 +164,12 @@ def show_cited_page_images(answer, results=None, q=""):
                 content = open(os.path.join(KNOWLEDGE_DOCS_DIR, fname + ".txt"), encoding="utf-8").read()
             except Exception:
                 continue
-            for m in re.finditer(r"第\s*(\d+)\s*頁", content):
-                section = to_simp(content[m.start():m.start() + 800])
-                score = sum(section.count(t) for t in terms)
+            marks = list(re.finditer(r"第\s*(\d+)\s*頁", content))
+            for i, m in enumerate(marks):
+                end = marks[i + 1].start() if i + 1 < len(marks) else len(content)
+                section = to_simp(content[m.start():end])
+                heading = to_simp(content[m.start():m.start() + 120])
+                score = sum(section.count(t) for t in terms) + 5 * sum(heading.count(t) for t in terms)
                 if score:
                     scored.append((score, base, int(m.group(1))))
         scored.sort(reverse=True)
