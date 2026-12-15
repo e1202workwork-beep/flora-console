@@ -131,7 +131,7 @@ def fetch_page_image(name):
         return None
 
 
-def show_cited_page_images(answer, results=None):
+def show_cited_page_images(answer, results=None, q=""):
     """答案引用邊頁, 就顯示嗰頁 PDF 圖。"""
     seen = []
     try:
@@ -149,34 +149,31 @@ def show_cited_page_images(answer, results=None):
                 name = f"{base}_p{p}.png"
                 if name not in seen:
                     seen.append(name)
-    # 答案冇寫頁數時, 用關鍵字搜尋段落喺原文嘅位置推返頁數
-    if not seen and results:
-        for r in results[:1]:
-            base = re.sub(r"(_Summary|_Screenshot_Supplement)$", "", r["doc"][:-4] if r["doc"].endswith(".txt") else r["doc"])
-            path = os.path.join(KNOWLEDGE_DOCS_DIR, base + ".txt")
-            # 補充/摘要段落本身有「第N頁」標記
-            for _pm in re.finditer(r"第\s*(\d+)\s*頁", r.get("text") or ""):
-                _name = f"{base}_p{_pm.group(1)}.png"
-                if _name not in seen:
-                    seen.append(_name)
-            if seen:
+    # 用問題字眼喺補充/摘要入面搵最相關嘅「第N頁」段落
+    if q:
+        from knowledge import to_simp
+        terms = [to_simp(q[i:i+2]) for i in range(len(q) - 1)
+                 if q[i:i+2].strip() and not q[i:i+2].isascii()]
+        scored = []
+        for fname in docs:
+            if not (fname.endswith("_Screenshot_Supplement") or fname.endswith("_Summary")):
                 continue
-            snippet = (r.get("text") or "").strip()[:60]
-            if not snippet or not os.path.exists(path):
-                continue
+            base = re.sub(r"(_Summary|_Screenshot_Supplement)$", "", fname)
             try:
-                full = open(path, encoding="utf-8").read()
+                content = open(os.path.join(KNOWLEDGE_DOCS_DIR, fname + ".txt"), encoding="utf-8").read()
             except Exception:
                 continue
-            idx = full.find(snippet[:40])
-            if idx == -1:
-                continue
-            page = full[:idx].count("\f") + 1
+            for m in re.finditer(r"第\s*(\d+)\s*頁", content):
+                section = to_simp(content[m.start():m.start() + 800])
+                score = sum(section.count(t) for t in terms)
+                if score:
+                    scored.append((score, base, int(m.group(1))))
+        scored.sort(reverse=True)
+        for score, base, page in scored[:2]:
             name = f"{base}_p{page}.png"
             if name not in seen:
-                seen.append(name)
-            if len(seen) >= 2:
-                break
+                seen.insert(0, name)
+    seen = seen[:4]
     for name in seen[:6]:
         img = fetch_page_image(name)
         if img:
@@ -424,7 +421,7 @@ with t1:
                     st.warning(err)
                 else:
                     st.markdown(answer)
-                    show_cited_page_images(answer, results)
+                    show_cited_page_images(answer, results, q)
         if results:
             with st.expander(f"📄 相關段落 (關鍵字搜尋, {len(results[:5])} 段)", expanded=False, key=f"kw_{q}"):
                 for i, r in enumerate(results[:5]):
