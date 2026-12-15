@@ -574,7 +574,7 @@ with t2:
             _text = ""
             if _key:
                 _b = _b64.b64encode(audio.getvalue()).decode()
-                for _m in _models:
+                for _m in ["meta/muse-ember-1.1:free", "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free"] + _models:
                     try:
                         _r = _rq.post("https://openrouter.ai/api/v1/chat/completions",
                             headers={"Authorization": f"Bearer {_key}"},
