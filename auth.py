@@ -143,19 +143,55 @@ def verify_otp(email, code, folder="confidential"):
         return {"ok": False, "error": f"驗證碼錯誤, 剩 {remaining} 次機會"}
 
     del _otp_store[email]
-    token = secrets.token_urlsafe(32)
     folders = _whitelist().get(email, [])
+    token = _make_token(email, now + SESSION_TTL_SECONDS)
     _sessions[token] = {"email": email, "folders": folders, "expires_at": now + SESSION_TTL_SECONDS}
     _audit("otp_verified_session_issued", email, folder, "Session 60 分鐘有效")
     return {"ok": True, "session_token": token, "email": email, "folders": folders, "expires_in_seconds": SESSION_TTL_SECONDS}
 
 
+def _signing_key():
+    try:
+        import streamlit as st
+        for n in ("APPS_SCRIPT_UPLOAD_TOKEN", "OPENROUTER_API_KEY"):
+            v = st.secrets.get(n)
+            if v:
+                return str(v).encode()
+    except Exception:
+        pass
+    return (os.environ.get("APPS_SCRIPT_UPLOAD_TOKEN") or "flora-console").encode()
+
+
+def _make_token(email, expires_at):
+    import base64
+    payload = f"{email}|{int(expires_at)}"
+    sig = hmac.new(_signing_key(), payload.encode(), hashlib.sha256).hexdigest()[:32]
+    return base64.urlsafe_b64encode(payload.encode()).decode().rstrip("=") + "." + sig
+
+
+def _parse_token(token):
+    import base64
+    try:
+        b, sig = token.split(".", 1)
+        payload = base64.urlsafe_b64decode(b + "=" * (-len(b) % 4)).decode()
+        expect = hmac.new(_signing_key(), payload.encode(), hashlib.sha256).hexdigest()[:32]
+        if not hmac.compare_digest(sig, expect):
+            return None
+        email, exp = payload.rsplit("|", 1)
+        return {"email": email, "folders": _whitelist().get(email, []),
+                "expires_at": float(exp)}
+    except Exception:
+        return None
+
+
 def check_session(token, folder=None):
-    if not token or token not in _sessions:
+    if not token:
         return {"ok": False, "error": "未登入 Confidential 區"}
-    sess = _sessions[token]
+    sess = _sessions.get(token) or _parse_token(token)
+    if not sess:
+        return {"ok": False, "error": "未登入 Confidential 區"}
     if _now() > sess["expires_at"]:
-        del _sessions[token]
+        _sessions.pop(token, None)
         return {"ok": False, "error": "Session 已過期, 請重新驗證"}
     if folder and folder not in sess["folders"]:
         return {"ok": False, "error": "無權限存取該 folder"}
