@@ -151,7 +151,7 @@ def show_cited_page_images(answer, results=None):
                     seen.append(name)
     # 答案冇寫頁數時, 用關鍵字搜尋段落喺原文嘅位置推返頁數
     if not seen and results:
-        for r in results[:5]:
+        for r in results[:1]:
             base = re.sub(r"(_Summary|_Screenshot_Supplement)$", "", r["doc"][:-4] if r["doc"].endswith(".txt") else r["doc"])
             path = os.path.join(KNOWLEDGE_DOCS_DIR, base + ".txt")
             # 補充/摘要段落本身有「第N頁」標記
@@ -175,7 +175,7 @@ def show_cited_page_images(answer, results=None):
             name = f"{base}_p{page}.png"
             if name not in seen:
                 seen.append(name)
-            if len(seen) >= 3:
+            if len(seen) >= 2:
                 break
     for name in seen[:6]:
         img = fetch_page_image(name)
