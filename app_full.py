@@ -154,6 +154,13 @@ def show_cited_page_images(answer, results=None):
         for r in results[:5]:
             base = re.sub(r"(_Summary|_Screenshot_Supplement)$", "", r["doc"][:-4] if r["doc"].endswith(".txt") else r["doc"])
             path = os.path.join(KNOWLEDGE_DOCS_DIR, base + ".txt")
+            # 補充/摘要段落本身有「第N頁」標記
+            for _pm in re.finditer(r"第\s*(\d+)\s*頁", r.get("text") or ""):
+                _name = f"{base}_p{_pm.group(1)}.png"
+                if _name not in seen:
+                    seen.append(_name)
+            if seen:
+                continue
             snippet = (r.get("text") or "").strip()[:60]
             if not snippet or not os.path.exists(path):
                 continue
