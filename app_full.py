@@ -123,9 +123,15 @@ def fetch_page_image(name):
         url, token = _secret("APPS_SCRIPT_UPLOAD_URL"), _secret("APPS_SCRIPT_UPLOAD_TOKEN")
         if not url or not token:
             return None
-        r = _rq.post(url, json={"token": token, "action": "get_page_image", "name": name}, timeout=60)
-        data = (r.json() or {}).get("data")
-        return _b64.b64decode(data) if data else None
+        for _try in range(3):
+            try:
+                r = _rq.post(url, json={"token": token, "action": "get_page_image", "name": name}, timeout=90)
+                data = (r.json() or {}).get("data")
+                if data:
+                    return _b64.b64decode(data)
+            except Exception:
+                continue
+        return None
     except Exception:
         return None
 
