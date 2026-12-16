@@ -427,14 +427,36 @@ def _is_admin_unlocked():
         return False
 
 
-_tab_labels = [T("tab1"), T("tab2"), T("tab3"), T("tab4")]
+# Admin present mode: show only one of the 3 steps at a time
+_present_step = "全部"
 if _is_admin_unlocked():
-    _tab_labels.append(T("tab5"))
-_tabs = st.tabs(_tab_labels)
-t1, t2, t3, t4 = _tabs[:4]
-t5 = _tabs[4] if len(_tabs) > 4 else None
+    _present_step = st.sidebar.radio(
+        "Present 模式 (Admin)",
+        ["全部", "第一步 查閱", "第二步 開單營運", "第三步 Dashboard"],
+        key="present_step")
+_step_tabs = {
+    "全部": [1, 2, 3, 4, 5],
+    "第一步 查閱": [1, 2, 4, 5],
+    "第二步 開單營運": [3, 4, 5],
+    "第三步 Dashboard": [6, 4, 5],
+}
+_visible = _step_tabs.get(_present_step, [1, 2, 3, 4, 5])
+if not _is_admin_unlocked():
+    _visible = [1, 2, 3, 4]
+_all_labels = {1: T("tab1"), 2: T("tab2"), 3: T("tab3"), 4: T("tab4"), 5: T("tab5"), 6: "Dashboard"}
+_tabs = st.tabs([_all_labels[i] for i in _visible])
+_tab_map = dict(zip(_visible, _tabs))
+import contextlib as _ctx
+t1 = _tab_map.get(1, _ctx.nullcontext())
+t2 = _tab_map.get(2, _ctx.nullcontext())
+t3 = _tab_map.get(3, _ctx.nullcontext())
+t4 = _tab_map.get(4, _ctx.nullcontext())
+t5 = _tab_map.get(5)
+t6 = _tab_map.get(6)
+_show = lambda n: n in _visible
 
-with t1:
+if _show(1):
+  with t1:
     st.subheader(T("search"))
     st.caption(T("scope").format(levels=allowed_levels()))
     q = st.text_input(T("question"), key="knowledge_query")
@@ -512,7 +534,8 @@ with t1:
                         st.divider()
     st.caption(T("enter_hint"))
 
-with t2:
+if _show(2):
+  with t2:
     st.subheader(T("add_knowledge"))
     level = st.selectbox(T("level"), ["Shared", "Confidential"])
     if level == "Confidential" and not is_unlocked():
@@ -621,7 +644,8 @@ with t2:
                     msg += f" | 已寫入 Google Drive: {link}" if fid else f" | ⚠️ {link}"
                 st.success(msg)
 
-with t3:
+if _show(3):
+  with t3:
     st.subheader(T("orders"))
     is_conf = st.checkbox("呢份訂單係 Confidential 檔", value=False)
     if is_conf and not is_unlocked():
@@ -754,7 +778,8 @@ with t3:
                                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                                key="download_updated_excel")
 
-with t4:
+if _show(4):
+  with t4:
     st.subheader(T("login"))
     email = st.text_input("Email", value=st.session_state.email or "", key="confidential_email")
     st.caption("驗證成功之後，你有權限嘅所有 Confidential 資料夾都可以用，唔使逐個揀。")
@@ -801,6 +826,17 @@ with t4:
         with open(log_path, encoding="utf-8") as f:
             for line in reversed(f.readlines()[-20:]):
                 st.code(line.strip(), language="json")
+
+if t6 is not None:
+    with t6:
+        st.subheader("第三步 Dashboard (示範)")
+        c1, c2, c3, c4 = st.columns(4)
+        c1.metric("本月收入", "HK$—")
+        c2.metric("未收款", "HK$—")
+        c3.metric("逾期 invoice", "— 張")
+        c4.metric("現金流 (3個月)", "—")
+        st.caption("老闆睇全公司，部門主管睇自己部門：Sales / Marketing / Finance / Procurement / HR / Admin。")
+        st.write("部門進度、邊度塞車、邊個客拖數最耐 — 之後接真數據。")
 
 if t5 is not None:
     with t5:
