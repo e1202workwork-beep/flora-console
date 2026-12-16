@@ -551,20 +551,47 @@ with t2:
         else:
             st.error("請先輸入內容。")
     st.divider()
-    up = st.file_uploader("或上載檔案 (PDF / Word / Excel / txt / csv)", type=["pdf", "docx", "xlsx", "csv", "txt"])
-    if up:
-        text = extract_text_from_upload(up)
-        if text:
-            st.text_area("抽出文字預覽 (可改錯字)", value=text[:2000], height=150, key="preview")
-            if st.button("將上載檔案入庫"):
-                res = save_note(up.name, text, level=level, target=target)
-                msg = f"已建立索引 | 切片 {res['chunks']} 段"
+    ups = st.file_uploader("或上載檔案 (可揀多個 / zip 會自動解壓; PDF / Word / Excel / txt / csv)",
+                           type=["pdf", "docx", "xlsx", "csv", "txt", "zip"],
+                           accept_multiple_files=True)
+    if ups:
+        import io as _io2, zipfile as _zf
+        _files = []
+        for _up in ups:
+            if _up.name.lower().endswith(".zip"):
+                try:
+                    with _zf.ZipFile(_io2.BytesIO(_up.getvalue())) as _z:
+                        for _n in _z.namelist():
+                            if _n.endswith("/") or "__MACOSX" in _n:
+                                continue
+                            _files.append((_n.split("/")[-1], _z.read(_n)))
+                except Exception as _e:
+                    st.warning(f"{_up.name} 解壓失敗: {_e}")
+            else:
+                _files.append((_up.name, _up.getvalue()))
+        st.write(f"共 {len(_files)} 個檔案: " + ", ".join(_n for _n, _ in _files[:20]))
+        if st.button("將上載檔案入庫"):
+            _ok, _fail = 0, []
+            for _name, _data in _files:
+                class _F:
+                    pass
+                _f = _F(); _f.name = _name
+                _f.read = lambda d=_data: d
+                _f.getvalue = lambda d=_data: d
+                _text = extract_text_from_upload(_f)
+                if _text:
+                    save_note(_name, _text, level=level, target=target)
                 if target == "Google Drive":
-                    fid, link = upload_to_drive(up.name, up.getvalue(), level=level)
-                    msg += f" | 已寫入 Google Drive: {link}" if fid else f" | ⚠️ {link}"
-                st.success(msg)
-        else:
-            st.warning("呢個檔案格式暫時抽唔到文字 (PDF 要裝 pypdf), 請用 txt / docx / xlsx 試下。")
+                    _fid, _link = upload_to_drive(_name, _data, level=level)
+                    if _fid:
+                        _ok += 1
+                    else:
+                        _fail.append(_name)
+                elif _text:
+                    _ok += 1
+                else:
+                    _fail.append(_name)
+            st.success(f"入庫完成: 成功 {_ok} 個" + (f", 失敗: {', '.join(_fail)}" if _fail else ""))
     audio = st.audio_input("語音錄音 (錄完自動轉文字)")
     if audio:
         if st.button("轉文字"):
