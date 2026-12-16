@@ -451,16 +451,7 @@ else:
     st.sidebar.caption(f"部門: {_user_dept}")
 _can_orders = _dept_view in _ORDER_DEPTS
 if _is_admin:
-    # Present 模式放主畫面頂, 左邊淨係部門; 唔顯示第幾步字眼
-    _present = st.radio("Present 模式", ["全部", "查閱", "開單營運", "Dashboard"],
-                        horizontal=True, key="present_mode")
-    _step_tabs = {
-        "全部": [1, 2, 3, 7, 6, 4, 5],
-        "查閱": [1, 2, 4, 5],
-        "開單營運": [3, 7, 4, 5],
-        "Dashboard": [6, 4, 5],
-    }
-    _visible = list(_step_tabs.get(_present, _step_tabs["全部"]))
+    _visible = [1, 2, 3, 7, 6, 4, 5]
     if not _can_orders:
         _visible = [i for i in _visible if i != 3]
 elif st.session_state.get("session_token") and check_session(st.session_state.session_token).get("ok"):
@@ -812,10 +803,10 @@ if _show(3):
             st.download_button("下載 CSV", data=st.session_state.orders_df.to_csv(index=False).encode("utf-8-sig"),
                                file_name="orders.csv", mime="text/csv", key="download_orders_csv")
         # --- 第二步部門工作台 ---
+        _df = st.session_state.orders_df.copy()
+        _df["金額"] = pd.to_numeric(_df["金額"], errors="coerce").fillna(0)
         if _dept_view in ("全部部門", "Sales"):
             st.divider(); st.subheader("Sales CRM — 每個客做咗幾多生意")
-            _df = st.session_state.orders_df.copy()
-            _df["金額"] = pd.to_numeric(_df["金額"], errors="coerce").fillna(0)
             _crm = _df.groupby("客戶名稱").agg(訂單數=("訂單編號", "count"), 生意額=("金額", "sum"),
                                                最近訂單=("日期", "max")).reset_index().sort_values("生意額", ascending=False)
             st.dataframe(_crm, use_container_width=True)
