@@ -779,6 +779,44 @@ if _show(3):
                                key="download_updated_excel")
             st.download_button("下載 CSV", data=st.session_state.orders_df.to_csv(index=False).encode("utf-8-sig"),
                                file_name="orders.csv", mime="text/csv", key="download_orders_csv")
+        # --- 第二步部門工作台 ---
+        st.divider(); st.subheader("Sales CRM — 每個客做咗幾多生意")
+        _df = st.session_state.orders_df.copy()
+        _df["金額"] = pd.to_numeric(_df["金額"], errors="coerce").fillna(0)
+        _crm = _df.groupby("客戶名稱").agg(訂單數=("訂單編號", "count"), 生意額=("金額", "sum"),
+                                           最近訂單=("日期", "max")).reset_index().sort_values("生意額", ascending=False)
+        st.dataframe(_crm, use_container_width=True)
+        st.download_button("下載 CRM Excel", data=(lambda b: (_crm.to_excel(b, index=False), b.getvalue())[1])(io.BytesIO()),
+                           file_name="crm.xlsx", mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", key="dl_crm_xlsx")
+        st.download_button("下載 CRM CSV", data=_crm.to_csv(index=False).encode("utf-8-sig"),
+                           file_name="crm.csv", mime="text/csv", key="dl_crm_csv")
+        st.subheader("Finance — Invoice 收款追蹤")
+        _rec = _df.copy()
+        _rec["日期"] = pd.to_datetime(_rec["日期"], errors="coerce")
+        _rec["已過日數"] = (pd.Timestamp.today().normalize() - _rec["日期"]).dt.days
+        _rec["收款狀態"] = _rec["狀態"].apply(lambda x: "已收" if str(x) in ("已確認", "已收款", "已完成") else "未收")
+        st.dataframe(_rec[["訂單編號", "客戶名稱", "金額", "日期", "收款狀態", "已過日數"]], use_container_width=True)
+        st.metric("未收款總額", f"HK${_rec.loc[_rec['收款狀態']=='未收','金額'].sum():,.0f}")
+        st.download_button("下載收款追蹤 CSV", data=_rec.to_csv(index=False).encode("utf-8-sig"),
+                           file_name="receivables.csv", mime="text/csv", key="dl_rec_csv")
+        st.subheader("HR / Finance — 出糧計算")
+        st.caption("HR 入考勤假期，Finance 計糧：基本薪金 + bonus + commission + special allowance − 扣減，MPF 各 5%（封頂 $1,500）。")
+        _pay = st.data_editor(pd.DataFrame([{"員工": "", "基本薪金": 0, "Bonus": 0, "Commission": 0,
+                                             "Special allowance": 0, "扣減": 0}]),
+                              num_rows="dynamic", use_container_width=True, key="payroll_editor")
+        if not _pay.empty:
+            _p = _pay.copy()
+            for _c in ["基本薪金", "Bonus", "Commission", "Special allowance", "扣減"]:
+                _p[_c] = pd.to_numeric(_p[_c], errors="coerce").fillna(0)
+            _p["總收入"] = _p[["基本薪金", "Bonus", "Commission", "Special allowance"]].sum(axis=1)
+            _p["僱員MPF"] = _p["總收入"].apply(lambda x: 0 if x < 7100 else min(x * 0.05, 1500))
+            _p["僱主MPF"] = _p["總收入"].apply(lambda x: min(x * 0.05, 1500))
+            _p["實收"] = _p["總收入"] - _p["扣減"] - _p["僱員MPF"]
+            st.dataframe(_p, use_container_width=True)
+            st.download_button("下載出糧 Excel", data=(lambda b: (_p.to_excel(b, index=False), b.getvalue())[1])(io.BytesIO()),
+                               file_name="payroll.xlsx", mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", key="dl_pay_xlsx")
+            st.download_button("下載出糧 CSV", data=_p.to_csv(index=False).encode("utf-8-sig"),
+                               file_name="payroll.csv", mime="text/csv", key="dl_pay_csv")
 
 if _show(4):
   with t4:
@@ -833,7 +871,7 @@ if t6 is not None:
     with t6:
         st.subheader("第三步 Dashboard (示範)")
         c1, c2, c3, c4 = st.columns(4)
-        c1.metric("本月收入", "HK$—")
+        c1.metric("訂單總額", f"HK${st.session_state.orders_df['金額'].sum():,.0f}" if "orders_df" in st.session_state else "HK$—")
         c2.metric("未收款", "HK$—")
         c3.metric("逾期 invoice", "— 張")
         c4.metric("現金流 (3個月)", "—")
