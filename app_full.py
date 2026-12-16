@@ -429,11 +429,13 @@ def _is_admin_unlocked():
 
 # Admin present mode: show only one of the 3 steps at a time
 _present_step = "全部"
+# 左邊唔出第幾步；睇多過一個部門先出部門揀選
+_dept_view = "全部部門"
 if _is_admin_unlocked():
-    _present_step = st.sidebar.radio(
-        "Present 模式 (Admin)",
-        ["全部", "第一步 查閱", "第二步 開單營運", "第三步 Dashboard"],
-        key="present_step")
+    _dept_view = st.sidebar.radio(
+        "部門",
+        ["全部部門", "Sales", "Marketing", "Finance", "Procurement", "HR", "Admin"],
+        key="dept_view")
 _step_tabs = {
     "全部": [1, 2, 3, 4, 5],
     "第一步 查閱": [1, 2, 4, 5],
@@ -887,11 +889,11 @@ if t6 is not None:
         c2.metric("未收款", "HK$—")
         c3.metric("逾期 invoice", "— 張")
         c4.metric("現金流 (3個月)", "—")
-        st.caption("老闆睇全公司，部門主管睇自己部門：Sales / Marketing / Finance / Procurement / HR / Admin。")
+        st.caption(f"而家睇緊：{_dept_view}。老闆睇全部部門，部門主管淨係睇自己部門。")
         st.write("部門進度、邊度塞車、邊個客拖數最耐 — 之後接真數據。")
         import pandas as _pd
         _dash = _pd.DataFrame([{"部門": d, "收入": "", "未收款": "", "逾期": "", "進度": ""}
-                               for d in ["Sales", "Marketing", "Finance", "Procurement", "HR", "Admin"]])
+                               for d in (["Sales", "Marketing", "Finance", "Procurement", "HR", "Admin"] if _dept_view == "全部部門" else [_dept_view])])
         st.dataframe(_dash, use_container_width=True)
         _buf = io.BytesIO(); _dash.to_excel(_buf, index=False)
         st.download_button("下載 Dashboard Excel", data=_buf.getvalue(), file_name="dashboard.xlsx",
