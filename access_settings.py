@@ -6,11 +6,11 @@ import time
 
 DEFAULT_SETTINGS = {
     "e1202.workwork@gmail.com": {
-        "folders": ["confidential/orders", "confidential/contracts", "confidential/whatsapp"], "admin": True},
+        "folders": ["confidential/orders", "confidential/contracts", "confidential/whatsapp"], "admin": True, "steps": [1,2,3], "dept": "全部"},
     "e.workwork@gmail.com": {
-        "folders": ["confidential/orders", "confidential/contracts"], "admin": False},
+        "folders": ["confidential/orders", "confidential/contracts"], "admin": False, "steps": [1], "dept": "全部"},
     "eric.see1202@gmail.com": {
-        "folders": ["confidential/orders"], "admin": False},
+        "folders": ["confidential/orders"], "admin": False, "steps": [1], "dept": "全部"},
 }
 
 _cache = {"ts": 0, "data": None}
@@ -44,7 +44,7 @@ def load_settings(force=False):
         except Exception:
             data = None
     if not data:
-        data = {k: {"folders": list(v["folders"]), "admin": v["admin"]}
+        data = {k: {"folders": list(v["folders"]), "admin": v["admin"], "steps": v.get("steps",[1,2,3]), "dept": v.get("dept","全部")}
                 for k, v in DEFAULT_SETTINGS.items()}
     # Admin 唔可以俾舊設定檔鎖喺新 folder (例如 whatsapp) 外面
     for rights in data.values():
@@ -80,3 +80,19 @@ def folders_for(email):
 
 def is_admin(email):
     return bool(load_settings().get((email or "").strip().lower(), {}).get("admin"))
+
+
+DEPARTMENTS = ["全部", "Sales", "Marketing", "Finance", "Procurement", "HR", "Admin"]
+
+def rights_for(email):
+    return load_settings().get((email or "").strip().lower(), {})
+
+def steps_for(email):
+    r = rights_for(email)
+    if r.get("admin"):
+        return [1, 2, 3]
+    return r.get("steps", [1])
+
+def dept_for(email):
+    r = rights_for(email)
+    return "全部" if r.get("admin") else r.get("dept", "全部")

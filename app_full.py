@@ -443,6 +443,18 @@ _step_tabs = {
 _visible = _step_tabs.get(_present_step, [1, 2, 3, 4, 5])
 if not _is_admin_unlocked():
     _visible = [1, 2, 3, 4]
+    # 登入咗嘅 email 按 Admin 設定嘅 steps + 部門限制
+    if st.session_state.get("session_token"):
+        _chk = check_session(st.session_state.session_token)
+        if _chk.get("ok"):
+            from access_settings import steps_for, dept_for
+            _steps = steps_for(_chk["email"])
+            _allowed = [4]
+            if 1 in _steps: _allowed += [1, 2]
+            if 2 in _steps: _allowed += [3]
+            if 3 in _steps: _allowed += [6]
+            _visible = sorted(set(_allowed))
+            st.sidebar.caption(f"部門: {dept_for(_chk['email'])} | 可用步驟: {_steps}")
 _all_labels = {1: T("tab1"), 2: T("tab2"), 3: T("tab3"), 4: T("tab4"), 5: T("tab5"), 6: "Dashboard"}
 _tabs = st.tabs([_all_labels[i] for i in _visible])
 _tab_map = dict(zip(_visible, _tabs))
@@ -911,6 +923,22 @@ if t5 is not None:
                 else:
                     granted[em].discard(folder_key)
         st.divider()
+        st.markdown("### 🪜 步驟 + 部門（每個 email）")
+        st.caption("Step 1 查閱 / Step 1+2 / Step 1+2+3 / 全部（Admin）。部門揀「全部」即係所有部門，揀指定部門即係淨係嗰個部門。")
+        from access_settings import DEPARTMENTS
+        step_choices, dept_choices = {}, {}
+        for em in sorted(settings):
+            _cur = settings[em].get("steps", [1, 2, 3] if settings[em].get("admin") else [1])
+            _label = { (1,): "Step 1", (1,2): "Step 1+2", (1,2,3): "Step 1+2+3"}.get(tuple(_cur), "Step 1")
+            c1, c2 = st.columns(2)
+            step_choices[em] = c1.selectbox(em, ["Step 1", "Step 1+2", "Step 1+2+3"],
+                                            index=["Step 1", "Step 1+2", "Step 1+2+3"].index(_label),
+                                            key=f"acc_steps_{em}")
+            _d = settings[em].get("dept", "全部")
+            dept_choices[em] = c2.selectbox("部門", DEPARTMENTS,
+                                            index=DEPARTMENTS.index(_d) if _d in DEPARTMENTS else 0,
+                                            key=f"acc_dept_{em}")
+        st.divider()
         st.markdown("### 👤 Admin（解鎖之後見到呢一頁）")
         for em in sorted(settings):
             admin_flags[em] = st.checkbox(em, value=admin_flags[em],
@@ -930,11 +958,13 @@ if t5 is not None:
                 if em in remove_emails:
                     continue
                 new_settings[em] = {"folders": sorted(granted[em]),
-                                    "admin": admin_flags[em]}
+                                    "admin": admin_flags[em],
+                                    "steps": {"Step 1": [1], "Step 1+2": [1, 2], "Step 1+2+3": [1, 2, 3]}[step_choices[em]],
+                                    "dept": dept_choices[em]}
             if new_email.strip():
                 new_settings[new_email.strip().lower()] = {
                     "folders": ["confidential/orders", "confidential/contracts"],
-                    "admin": False}
+                    "admin": False, "steps": [1], "dept": "全部"}
             ok, err = save_settings(new_settings)
             if ok:
                 st.success("已儲存。新 email 即刻可以喺「登入」頁索取驗證碼，驗證之後就可以搜尋佢有權嘅 folder。")
