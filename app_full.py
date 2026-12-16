@@ -443,6 +443,8 @@ _step_tabs = {
     "第三步 Dashboard": [6, 4, 5],
 }
 _visible = _step_tabs.get(_present_step, [1, 2, 3, 4, 5])
+if _dept_view not in ("全部部門", "Sales", "Finance"):
+    _visible = [i for i in _visible if i != 3]
 if not _is_admin_unlocked():
     _visible = [1, 2, 3, 4]
     # 登入咗嘅 email 按 Admin 設定嘅 steps + 部門限制
@@ -885,12 +887,12 @@ if _show(4):
 if t7 is not None:
     with t7:
         _dept_pages = {
-            "Sales": ("Sales 工作台", ["客戶", "聯絡人", "生意額", "最近跟進", "下一步", "Commission"]),
-            "Marketing": ("Marketing 工作台", ["宣傳活動", "日期", "名單來源", "查詢數", "成交數", "備註"]),
-            "Finance": ("Finance 工作台", ["日期", "項目", "收入", "支出", "Invoice", "收款狀態", "備註"]),
-            "Procurement": ("Procurement 工作台", ["供應商", "項目", "報價", "採購單", "交貨日期", "付款狀態"]),
-            "HR": ("HR 工作台", ["員工", "部門", "出勤日數", "假期", "加班時數", "通知會計出糧"]),
-            "Admin": ("Admin 工作台", ["事項", "到期日", "負責人", "狀態", "提醒", "備註"]),
+            "Sales": ("Sales 工作台 — CRM / 商機 / 報價", ["客戶", "聯絡人", "商機階段", "報價金額", "生意額", "最近跟進", "下一步", "Commission", "信用額"]),
+            "Marketing": ("Marketing 工作台 — 活動 / 名單 / 成效", ["宣傳活動", "日期", "渠道", "名單來源", "查詢數", "成交數", "成本", "備註"]),
+            "Finance": ("Finance 工作台 — 應收應付 / 對帳 / 出糧", ["日期", "項目", "收入", "支出", "Invoice", "收款狀態", "到期日", "備註"]),
+            "Procurement": ("Procurement 工作台 — 供應商 / 採購 / 收貨", ["供應商", "項目", "報價", "採購單", "收貨狀態", "交貨日期", "付款狀態"]),
+            "HR": ("HR 工作台 — 員工 / 考勤 / 假期 / MPF", ["員工", "部門", "出勤日數", "假期", "加班時數", "MPF", "通知會計出糧"]),
+            "Admin": ("Admin 工作台 — 合約 / 審批 / 到期提醒", ["事項", "類別", "到期日", "負責人", "狀態", "提醒", "備註"]),
         }
         _show_depts = list(_dept_pages) if _dept_view == "全部部門" else [_dept_view]
         for _d in _show_depts:
