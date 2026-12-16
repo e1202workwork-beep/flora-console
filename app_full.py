@@ -777,6 +777,8 @@ if _show(3):
                                file_name="sample_orders_updated.xlsx",
                                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                                key="download_updated_excel")
+            st.download_button("下載 CSV", data=st.session_state.orders_df.to_csv(index=False).encode("utf-8-sig"),
+                               file_name="orders.csv", mime="text/csv", key="download_orders_csv")
 
 if _show(4):
   with t4:
@@ -837,6 +839,15 @@ if t6 is not None:
         c4.metric("現金流 (3個月)", "—")
         st.caption("老闆睇全公司，部門主管睇自己部門：Sales / Marketing / Finance / Procurement / HR / Admin。")
         st.write("部門進度、邊度塞車、邊個客拖數最耐 — 之後接真數據。")
+        import pandas as _pd
+        _dash = _pd.DataFrame([{"部門": d, "收入": "", "未收款": "", "逾期": "", "進度": ""}
+                               for d in ["Sales", "Marketing", "Finance", "Procurement", "HR", "Admin"]])
+        st.dataframe(_dash, use_container_width=True)
+        _buf = io.BytesIO(); _dash.to_excel(_buf, index=False)
+        st.download_button("下載 Dashboard Excel", data=_buf.getvalue(), file_name="dashboard.xlsx",
+                           mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", key="dl_dash_xlsx")
+        st.download_button("下載 Dashboard CSV", data=_dash.to_csv(index=False).encode("utf-8-sig"),
+                           file_name="dashboard.csv", mime="text/csv", key="dl_dash_csv")
 
 if t5 is not None:
     with t5:
