@@ -437,7 +437,7 @@ if _is_admin_unlocked():
         ["全部部門", "Sales", "Marketing", "Finance", "Procurement", "HR", "Admin"],
         key="dept_view")
 _step_tabs = {
-    "全部": [1, 2, 3, 4, 5],
+    "全部": [1, 2, 3, 7, 4, 5],
     "第一步 查閱": [1, 2, 4, 5],
     "第二步 開單營運": [3, 4, 5],
     "第三步 Dashboard": [6, 4, 5],
@@ -453,11 +453,11 @@ if not _is_admin_unlocked():
             _steps = steps_for(_chk["email"])
             _allowed = [4]
             if 1 in _steps: _allowed += [1, 2]
-            if 2 in _steps: _allowed += [3]
+            if 2 in _steps: _allowed += [3, 7]
             if 3 in _steps: _allowed += [6]
             _visible = sorted(set(_allowed))
             st.sidebar.caption(f"部門: {dept_for(_chk['email'])} | 可用步驟: {_steps}")
-_all_labels = {1: T("tab1"), 2: T("tab2"), 3: T("tab3"), 4: T("tab4"), 5: T("tab5"), 6: "Dashboard"}
+_all_labels = {1: T("tab1"), 2: T("tab2"), 3: T("tab3"), 4: T("tab4"), 5: T("tab5"), 6: "Dashboard", 7: "部門工作台"}
 _tabs = st.tabs([_all_labels[i] for i in _visible])
 _tab_map = dict(zip(_visible, _tabs))
 import contextlib as _ctx
@@ -467,6 +467,7 @@ t3 = _tab_map.get(3, _ctx.nullcontext())
 t4 = _tab_map.get(4, _ctx.nullcontext())
 t5 = _tab_map.get(5)
 t6 = _tab_map.get(6)
+t7 = _tab_map.get(7)
 _show = lambda n: n in _visible
 
 if _show(1):
@@ -880,6 +881,35 @@ if _show(4):
         with open(log_path, encoding="utf-8") as f:
             for line in reversed(f.readlines()[-20:]):
                 st.code(line.strip(), language="json")
+
+if t7 is not None:
+    with t7:
+        _dept_pages = {
+            "Sales": ("Sales 工作台", ["客戶", "聯絡人", "生意額", "最近跟進", "下一步", "Commission"]),
+            "Marketing": ("Marketing 工作台", ["宣傳活動", "日期", "名單來源", "查詢數", "成交數", "備註"]),
+            "Finance": ("Finance 工作台", ["日期", "項目", "收入", "支出", "Invoice", "收款狀態", "備註"]),
+            "Procurement": ("Procurement 工作台", ["供應商", "項目", "報價", "採購單", "交貨日期", "付款狀態"]),
+            "HR": ("HR 工作台", ["員工", "部門", "出勤日數", "假期", "加班時數", "通知會計出糧"]),
+            "Admin": ("Admin 工作台", ["事項", "到期日", "負責人", "狀態", "提醒", "備註"]),
+        }
+        _show_depts = list(_dept_pages) if _dept_view == "全部部門" else [_dept_view]
+        for _d in _show_depts:
+            _title, _cols = _dept_pages[_d]
+            st.subheader(_title)
+            _key = f"dept_{_d}"
+            if _key not in st.session_state:
+                st.session_state[_key] = pd.DataFrame([{c: "" for c in _cols}])
+            _edited = st.data_editor(st.session_state[_key], num_rows="dynamic",
+                                     use_container_width=True, key=f"editor_{_d}")
+            st.session_state[_key] = _edited
+            st.download_button(f"下載 {_d} Excel",
+                               data=(lambda b, df=_edited: (df.to_excel(b, index=False), b.getvalue())[1])(io.BytesIO()),
+                               file_name=f"{_d}.xlsx",
+                               mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                               key=f"dl_{_d}_xlsx")
+            st.download_button(f"下載 {_d} CSV", data=_edited.to_csv(index=False).encode("utf-8-sig"),
+                               file_name=f"{_d}.csv", mime="text/csv", key=f"dl_{_d}_csv")
+            st.divider()
 
 if t6 is not None:
     with t6:
