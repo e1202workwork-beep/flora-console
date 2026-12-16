@@ -474,7 +474,7 @@ elif st.session_state.get("session_token") and check_session(st.session_state.se
 else:
     # 未登入收起訂單管理 (Flora 2026-12-16 揀)
     _visible = [1, 2, 4]
-_all_labels = {1: T("tab1"), 2: T("tab2"), 3: T("tab3"), 4: T("tab4"), 5: T("tab5"), 6: "Dashboard", 7: "部門工作台"}
+_all_labels = {1: T("tab1"), 2: T("tab2"), 3: T("tab3"), 4: T("tab4"), 5: T("tab5"), 6: "Dashboard", 7: T("workbench")}
 _tabs = st.tabs([_all_labels[i] for i in _visible])
 _tab_map = dict(zip(_visible, _tabs))
 import contextlib as _ctx
@@ -919,15 +919,23 @@ if t7 is not None:
             _key = f"dept_{_d}"
             if _key not in st.session_state:
                 st.session_state[_key] = pd.DataFrame([{c: "" for c in _cols}])
+            _up = st.file_uploader(f"{_d} {T('upload_excel')}", type=["xlsx", "csv"], key=f"upload_{_d}")
+            if _up is not None:
+                try:
+                    _new = pd.read_csv(_up) if _up.name.lower().endswith(".csv") else pd.read_excel(_up)
+                    st.session_state[_key] = _new
+                    st.success(f"{_up.name}: {len(_new)} rows")
+                except Exception as _e:
+                    st.error(str(_e))
             _edited = st.data_editor(st.session_state[_key], num_rows="dynamic",
                                      use_container_width=True, key=f"editor_{_d}")
             st.session_state[_key] = _edited
-            st.download_button(f"下載 {_d} Excel",
+            st.download_button(f"{_d} {T('download_excel')}",
                                data=(lambda b, df=_edited: (df.to_excel(b, index=False), b.getvalue())[1])(io.BytesIO()),
                                file_name=f"{_d}.xlsx",
                                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                                key=f"dl_{_d}_xlsx")
-            st.download_button(f"下載 {_d} CSV", data=_edited.to_csv(index=False).encode("utf-8-sig"),
+            st.download_button(f"{_d} {T('download_csv')}", data=_edited.to_csv(index=False).encode("utf-8-sig"),
                                file_name=f"{_d}.csv", mime="text/csv", key=f"dl_{_d}_csv")
             st.divider()
 
