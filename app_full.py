@@ -941,7 +941,7 @@ if t7 is not None:
             if _mv3.button("後移 ➡", key=f"mvright_{_d}", use_container_width=True):
                 _move(1); st.rerun()
             _att1, _att2 = st.columns([1, 3])
-            _att_row = _att1.number_input("Attachment 行號", min_value=1, max_value=max(len(st.session_state[_key]),1), value=1, key=f"attrow_{_d}")
+            _att_row = _att1.number_input("Attachment 行號", min_value=1, value=1, key=f"attrow_{_d}")
             _att_files = _att2.file_uploader("加 Attachment（可多份，咩 file 都得）", accept_multiple_files=True, key=f"attup_{_d}_{int(_att_row)}")
             if _att_files:
                 _store = st.session_state.setdefault(f"attachments_{_d}", {})
