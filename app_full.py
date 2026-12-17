@@ -880,8 +880,7 @@ if t7 is not None:
             _top1, _top2, _top3 = st.columns(3)
             _up = _top1.file_uploader("Upload CSV", type=["csv"], key=f"upload_{_d}")
             _top2.markdown("Download CSV")
-            _top2.markdown("<div style='height:12px'></div>", unsafe_allow_html=True)
-            _top2.download_button("Download CSV", data=st.session_state[_key].to_csv(index=False).encode("utf-8-sig"),
+            _top2.download_button("⬇ Download CSV", use_container_width=True, data=st.session_state[_key].to_csv(index=False).encode("utf-8-sig"),
                                   file_name=f"{_d}.csv", mime="text/csv", key=f"dl_top_{_d}")
             _bank_top = _top3.file_uploader("Upload bank statement (PDF)", type=["pdf"], key=f"bank_top_{_d}") if _d == "Finance" else None
             if _bank_top is not None and st.session_state.get("bank_seen") != (_bank_top.name, _bank_top.size):
@@ -926,6 +925,18 @@ if t7 is not None:
             _all_cols = list(st.session_state[_key].columns)
             _show_cols = st.multiselect("顯示欄位 Show columns / 显示列", _all_cols,
                                         default=_all_cols, key=f"showcols_{_d}")
+            _mv1, _mv2, _mv3 = st.columns([2, 1, 1])
+            _mv_col = _mv1.selectbox("移動欄位 Move column", _show_cols or _all_cols, key=f"mvcol_{_d}")
+            def _move(_dir):
+                _cols = list(st.session_state[_key].columns)
+                _i = _cols.index(_mv_col); _j = _i + _dir
+                if 0 <= _j < len(_cols):
+                    _cols[_i], _cols[_j] = _cols[_j], _cols[_i]
+                    st.session_state[_key] = st.session_state[_key][_cols]
+            if _mv2.button("⬅ 前移", key=f"mvleft_{_d}"):
+                _move(-1); st.rerun()
+            if _mv3.button("後移 ➡", key=f"mvright_{_d}"):
+                _move(1); st.rerun()
             _edited = st.data_editor(st.session_state[_key][_show_cols] if _show_cols else st.session_state[_key],
                                      num_rows="dynamic", use_container_width=True, key=f"editor_{_d}")
             for _c in _edited.columns:
