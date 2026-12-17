@@ -82,3 +82,28 @@ def map_bank_statement(raw):
             "Invoice": "", "收款狀態": "", "到期日": "", "備註": "",
         })
     return pd.DataFrame(out, columns=FINANCE_COLS)
+
+
+def parse_bank_statement_pdf(data):
+    """PDF bank statement: extract text lines with date + amount into Finance rows."""
+    import io, re
+    from pypdf import PdfReader
+    reader = PdfReader(io.BytesIO(data))
+    rows = []
+    date_re = re.compile(r"(\d{4}[-/]\d{1,2}[-/]\d{1,2}|\d{1,2}[-/]\d{1,2}[-/]\d{2,4})")
+    amt_re = re.compile(r"-?[\d,]+\.\d{2}")
+    for page in reader.pages:
+        for line in (page.extract_text() or "").splitlines():
+            dm = date_re.search(line)
+            amts = amt_re.findall(line)
+            if not dm or not amts:
+                continue
+            amt = float(amts[0].replace(",", ""))
+            desc = line.replace(dm.group(0), "").strip()
+            for a in amts:
+                desc = desc.replace(a, "").strip()
+            rows.append({"日期": dm.group(0), "項目": desc,
+                         "收入": amt if amt >= 0 else 0,
+                         "支出": -amt if amt < 0 else 0,
+                         "Invoice": "", "收款狀態": "", "到期日": "", "備註": "bank statement PDF"})
+    return pd.DataFrame(rows, columns=FINANCE_COLS)

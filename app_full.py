@@ -901,12 +901,17 @@ if t7 is not None:
             if _d == "Finance":
                 from finance_tools import receivables as _receivables, payroll as _payroll_calc
                 from finance_tools import balance_summary as _balance_summary, map_bank_statement as _map_bank
-                _bank = st.file_uploader(T("bank_statement"), type=["csv"], key="upload_bank_statement")
+                _bank = st.file_uploader(T("bank_statement") + " (PDF/CSV)", type=["pdf", "csv"], key="upload_bank_statement")
                 if _bank is not None and st.session_state.get("bank_seen") != (_bank.name, _bank.size):
                     st.session_state.bank_seen = (_bank.name, _bank.size)
                     try:
-                        _raw = pd.read_csv(_bank) if _bank.name.lower().endswith(".csv") else pd.read_excel(_bank)
-                        st.session_state[_key] = _map_bank(_raw)
+                        if _bank.name.lower().endswith(".pdf"):
+                            from finance_tools import parse_bank_statement_pdf
+                            _raw = parse_bank_statement_pdf(_bank.getvalue())
+                            st.session_state[_key] = _raw
+                        else:
+                            _raw = pd.read_csv(_bank)
+                            st.session_state[_key] = _map_bank(_raw)
                         st.success(f"{_bank.name}: {len(_raw)} rows")
                         st.rerun()
                     except Exception as _e:

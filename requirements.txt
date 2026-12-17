@@ -9,3 +9,4 @@ google-genai>=1.0
 google-auth>=2.0
 requests>=2.0
 SpeechRecognition>=3.10
+pypdf
