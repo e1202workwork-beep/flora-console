@@ -940,6 +940,14 @@ if t7 is not None:
             _mv3.markdown("　")
             if _mv3.button("後移 ➡", key=f"mvright_{_d}", use_container_width=True):
                 _move(1); st.rerun()
+            _att1, _att2 = st.columns([1, 3])
+            _att_row = _att1.number_input("Attachment 行號", min_value=1, max_value=max(len(st.session_state[_key]),1), value=1, key=f"attrow_{_d}")
+            _att_files = _att2.file_uploader("加 Attachment（可多份，咩 file 都得）", accept_multiple_files=True, key=f"attup_{_d}_{int(_att_row)}")
+            if _att_files:
+                _names = "; ".join(f.name for f in _att_files)
+                if st.session_state[_key].iloc[int(_att_row)-1]["Attachment"] != _names:
+                    st.session_state[_key].iloc[int(_att_row)-1, st.session_state[_key].columns.get_loc("Attachment")] = _names
+                    st.success(f"第 {int(_att_row)} 行 Attachment: {_names}")
             _edited = st.data_editor(st.session_state[_key][_show_cols] if _show_cols else st.session_state[_key],
                                      num_rows="dynamic", use_container_width=True, key=f"editor_{_d}")
             for _c in _edited.columns:
