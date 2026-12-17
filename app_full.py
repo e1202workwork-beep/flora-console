@@ -439,12 +439,12 @@ if st.session_state.get("session_token"):
         from access_settings import steps_for, dept_for
         _user_steps = steps_for(_chk0["email"])
         _user_dept = dept_for(_chk0["email"])
-_dept_view = "全部部門"
+_dept_view = "Finance"
 if _is_admin or _user_dept == "全部":
     if _is_admin or st.session_state.get("session_token"):
         _dept_view = st.sidebar.radio(
             T("dept"),
-            ["全部部門", "Sales", "Marketing", "Finance", "Procurement", "HR", "Admin"],
+            ["Sales", "Marketing", "Finance", "Procurement", "HR", "Admin"],
             format_func=lambda x: T("all_depts") if x == "全部部門" else x,
             key="dept_view")
 else:
@@ -870,7 +870,7 @@ if t7 is not None:
             "HR": ("HR 工作台 — 員工 / 考勤 / 假期 / MPF", ["員工", "部門", "出勤日數", "假期", "加班時數", "MPF", "通知會計出糧"]),
             "Admin": ("Admin 工作台 — 合約 / 審批 / 到期提醒", ["事項", "類別", "到期日", "負責人", "狀態", "提醒", "備註"]),
         }
-        _show_depts = list(_dept_pages) if _dept_view == "全部部門" else [_dept_view]
+        _show_depts = [_dept_view]
         for _d in _show_depts:
             _title, _cols = _dept_pages[_d]
             st.subheader(_title)
