@@ -899,13 +899,14 @@ if t7 is not None:
                     st.success(f"{_up.name}: {len(_new)} rows")
                 except Exception as _e:
                     st.error(str(_e))
-            _c1, _c2 = st.columns([2, 1])
-            _new_col = _c1.text_input("新增欄位 Add column / 新增列", key=f"newcol_{_d}",
-                                      placeholder="欄位名")
-            if _c2.button("＋ 加欄", key=f"addcol_{_d}") and _new_col.strip():
-                if _new_col.strip() not in st.session_state[_key].columns:
-                    st.session_state[_key][_new_col.strip()] = ""
-                st.rerun()
+            with st.form(key=f"addcol_form_{_d}"):
+                _new_col = st.text_input("新增欄位 Add column", placeholder="欄位名")
+                if st.form_submit_button("＋ 加欄") and _new_col.strip():
+                    if _new_col.strip() not in st.session_state[_key].columns:
+                        _df_new = st.session_state[_key].copy()
+                        _df_new[_new_col.strip()] = ""
+                        st.session_state[_key] = _df_new
+                    st.rerun()
             for _extra in ["No.", "Attachment"]:
                 if _extra not in st.session_state[_key].columns:
                     st.session_state[_key][_extra] = ""
@@ -924,7 +925,7 @@ if t7 is not None:
                     st.error(str(_e))
             _all_cols = list(st.session_state[_key].columns)
             _show_cols = st.multiselect("顯示欄位 Show columns / 显示列", _all_cols,
-                                        default=_all_cols, key=f"showcols_{_d}")
+                                        default=_all_cols, key=f"showcols_{_d}_{len(_all_cols)}")
             _mv1, _mv2, _mv3 = st.columns([2, 1, 1])
             _mv_col = _mv1.selectbox("移動欄位 Move column", _show_cols or _all_cols, key=f"mvcol_{_d}")
             def _move(_dir):
@@ -933,9 +934,11 @@ if t7 is not None:
                 if 0 <= _j < len(_cols):
                     _cols[_i], _cols[_j] = _cols[_j], _cols[_i]
                     st.session_state[_key] = st.session_state[_key][_cols]
-            if _mv2.button("⬅ 前移", key=f"mvleft_{_d}"):
+            _mv2.markdown("　")
+            if _mv2.button("⬅ 前移", key=f"mvleft_{_d}", use_container_width=True):
                 _move(-1); st.rerun()
-            if _mv3.button("後移 ➡", key=f"mvright_{_d}"):
+            _mv3.markdown("　")
+            if _mv3.button("後移 ➡", key=f"mvright_{_d}", use_container_width=True):
                 _move(1); st.rerun()
             _edited = st.data_editor(st.session_state[_key][_show_cols] if _show_cols else st.session_state[_key],
                                      num_rows="dynamic", use_container_width=True, key=f"editor_{_d}")
@@ -966,7 +969,7 @@ if t7 is not None:
                 _vals = {}
                 for _c in _edited.columns:
                     _vals[_c] = st.text_input(str(_c), value=str(_edited.iloc[int(_row_idx)][_c]), key=f"vedit_{_d}_{_c}")
-                _sup = st.file_uploader("附加 Supporting（可多份 PDF/Word/Excel）", type=["pdf","docx","xlsx","csv","jpg","png"], accept_multiple_files=True,
+                _sup = st.file_uploader("附加 Supporting（可多份 PDF/Word/Excel）", accept_multiple_files=True,
                                         key=f"support_{_d}_{int(_row_idx)}")
                 if _sup:
                     st.session_state[_key].iloc[int(_row_idx), st.session_state[_key].columns.get_loc("Attachment")] = "; ".join(f.name for f in _sup)
