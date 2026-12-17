@@ -911,6 +911,8 @@ if t7 is not None:
                 if _extra not in st.session_state[_key].columns:
                     st.session_state[_key][_extra] = ""
             st.session_state[_key]["No."] = range(1, len(st.session_state[_key]) + 1)
+            _cols_order = ["No."] + [c for c in st.session_state[_key].columns if c != "No."]
+            st.session_state[_key] = st.session_state[_key][_cols_order]
             _f1, _f2, _f3 = st.columns([1, 2, 1])
             _fcol = _f1.selectbox("Formula 欄", list(st.session_state[_key].columns), key=f"fcol_{_d}")
             _fexpr = _f2.text_input("Formula（例：Bank Saving HKD * -1）", key=f"fexpr_{_d}")
@@ -953,7 +955,12 @@ if t7 is not None:
             if int(_att_row) in _store:
                 st.caption(f"第 {int(_att_row)} 行附件（查閱/下載）：")
                 for _fn, _fb in _store[int(_att_row)]:
-                    st.download_button(_fn, data=_fb, file_name=_fn, key=f"attdl_{_d}_{int(_att_row)}_{_fn}")
+                    _dc1, _dc2 = st.columns([3, 1])
+                    _dc1.download_button(_fn, data=_fb, file_name=_fn, key=f"attdl_{_d}_{int(_att_row)}_{_fn}")
+                    if _dc2.button("刪除", key=f"attdel_{_d}_{int(_att_row)}_{_fn}"):
+                        _store[int(_att_row)] = [(n, b) for n, b in _store[int(_att_row)] if n != _fn]
+                        st.session_state[_key].iloc[int(_att_row)-1, st.session_state[_key].columns.get_loc("Attachment")] = "; ".join(n for n, b in _store[int(_att_row)])
+                        st.rerun()
             _edited = st.data_editor(st.session_state[_key][_show_cols] if _show_cols else st.session_state[_key],
                                      num_rows="dynamic", use_container_width=True, key=f"editor_{_d}")
             for _c in _edited.columns:
