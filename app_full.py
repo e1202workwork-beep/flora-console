@@ -877,7 +877,19 @@ if t7 is not None:
             _key = f"dept_{_d}"
             if _key not in st.session_state:
                 st.session_state[_key] = pd.DataFrame([{c: "" for c in _cols}])
-            _up = st.file_uploader(f"{_d} {T('upload_excel')}", type=["csv"], key=f"upload_{_d}")
+            _top1, _top2, _top3 = st.columns(3)
+            _up = _top1.file_uploader("Upload CSV", type=["csv"], key=f"upload_{_d}")
+            _top2.download_button("Download CSV", data=st.session_state[_key].to_csv(index=False).encode("utf-8-sig"),
+                                  file_name=f"{_d}.csv", mime="text/csv", key=f"dl_top_{_d}")
+            _bank_top = _top3.file_uploader("Upload bank statement (PDF)", type=["pdf"], key=f"bank_top_{_d}") if _d == "Finance" else None
+            if _bank_top is not None and st.session_state.get("bank_seen") != (_bank_top.name, _bank_top.size):
+                st.session_state.bank_seen = (_bank_top.name, _bank_top.size)
+                try:
+                    from finance_tools import parse_bank_statement_pdf
+                    st.session_state[_key] = parse_bank_statement_pdf(_bank_top.getvalue())
+                    st.success(f"{_bank_top.name}: {len(st.session_state[_key])} rows"); st.rerun()
+                except Exception as _e:
+                    st.error(str(_e))
             if _up is not None and st.session_state.get(f"upload_seen_{_d}") != (_up.name, _up.size):
                 st.session_state[f"upload_seen_{_d}"] = (_up.name, _up.size)
                 try:
