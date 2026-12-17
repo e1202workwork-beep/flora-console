@@ -683,10 +683,10 @@ if _show(3):
     is_conf = st.checkbox("呢份訂單係 Confidential 檔", value=False)
     if is_conf and not is_unlocked():
         st.warning("Confidential 訂單要先喺「登入」頁解鎖, 先可以用 Mail Merge。")
-    uploaded = st.file_uploader("上載訂單 Excel (.xlsx)", type=["xlsx"], key="orders")
+    uploaded = st.file_uploader("上載訂單 CSV", type=["csv"], key="orders")
     if uploaded and st.session_state.get("orders_upload_seen") != (uploaded.name, uploaded.size):
         st.session_state.orders_upload_seen = (uploaded.name, uploaded.size)
-        df = load_orders(uploaded)
+        df = pd.read_csv(uploaded, dtype={"訂單編號": str})
         st.session_state.orders_df = df
     elif "orders_df" in st.session_state and not st.session_state.orders_df.empty:
         df = st.session_state.orders_df
@@ -745,7 +745,7 @@ if _show(3):
     if not is_unlocked():
         st.warning("改單 / 加單要先去「登入」頁用 Email + 驗證碼解鎖，先會出修改掣。「查詢」頁同上面搵單 / 出件唔使解鎖，齋睇得。")
     else:
-        st.caption("改完即時更新上面張表同「查詢」頁搜尋，但只係今次開 app 嗰陣有效；要永久保存，請撳「下載已更新嘅 Excel」，再上載去 GitHub 取代舊檔。")
+        st.caption("改完即時更新上面張表同「查詢」頁搜尋，但只係今次開 app 嗰陣有效；要永久保存，請撳「下載 CSV」，再上載去 GitHub 取代舊檔。")
         if "edit_order_no" not in st.session_state or st.session_state.edit_order_no not in df["訂單編號"].astype(str).tolist():
             st.session_state.edit_order_no = str(df["訂單編號"].iloc[0]) if not df.empty else ""
         status_options = ["待處理", "已確認", "已完成", "已取消"]
@@ -807,7 +807,7 @@ if _show(3):
         if "orders_df" in st.session_state:
             buf = io.BytesIO()
             st.session_state.orders_df.to_excel(buf, index=False)
-            st.download_button("下載已更新嘅 Excel", data=buf.getvalue(),
+            st.download_button("下載 CSV", data=buf.getvalue(),
                                file_name="sample_orders_updated.xlsx",
                                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                                key="download_updated_excel")
@@ -821,8 +821,6 @@ if _show(3):
             _crm = _df.groupby("客戶名稱").agg(訂單數=("訂單編號", "count"), 生意額=("金額", "sum"),
                                                最近訂單=("日期", "max")).reset_index().sort_values("生意額", ascending=False)
             st.dataframe(_crm, use_container_width=True)
-            st.download_button("下載 CRM Excel", data=(lambda b: (_crm.to_excel(b, index=False), b.getvalue())[1])(io.BytesIO()),
-                               file_name="crm.xlsx", mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", key="dl_crm_xlsx")
             st.download_button("下載 CRM CSV", data=_crm.to_csv(index=False).encode("utf-8-sig"),
                                file_name="crm.csv", mime="text/csv", key="dl_crm_csv")
 
@@ -892,7 +890,7 @@ if t7 is not None:
             _key = f"dept_{_d}"
             if _key not in st.session_state:
                 st.session_state[_key] = pd.DataFrame([{c: "" for c in _cols}])
-            _up = st.file_uploader(f"{_d} {T('upload_excel')}", type=["xlsx", "csv"], key=f"upload_{_d}")
+            _up = st.file_uploader(f"{_d} {T('upload_excel')}", type=["csv"], key=f"upload_{_d}")
             if _up is not None and st.session_state.get(f"upload_seen_{_d}") != (_up.name, _up.size):
                 st.session_state[f"upload_seen_{_d}"] = (_up.name, _up.size)
                 try:
@@ -904,17 +902,12 @@ if t7 is not None:
             _edited = st.data_editor(st.session_state[_key], num_rows="dynamic",
                                      use_container_width=True, key=f"editor_{_d}")
             st.session_state[_key] = _edited
-            st.download_button(f"{_d} {T('download_excel')}",
-                               data=(lambda b, df=_edited: (df.to_excel(b, index=False), b.getvalue())[1])(io.BytesIO()),
-                               file_name=f"{_d}.xlsx",
-                               mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                               key=f"dl_{_d}_xlsx")
             st.download_button(f"{_d} {T('download_csv')}", data=_edited.to_csv(index=False).encode("utf-8-sig"),
                                file_name=f"{_d}.csv", mime="text/csv", key=f"dl_{_d}_csv")
             if _d == "Finance":
                 from finance_tools import receivables as _receivables, payroll as _payroll_calc
                 from finance_tools import balance_summary as _balance_summary, map_bank_statement as _map_bank
-                _bank = st.file_uploader(T("bank_statement"), type=["xlsx", "csv"], key="upload_bank_statement")
+                _bank = st.file_uploader(T("bank_statement"), type=["csv"], key="upload_bank_statement")
                 if _bank is not None and st.session_state.get("bank_seen") != (_bank.name, _bank.size):
                     st.session_state.bank_seen = (_bank.name, _bank.size)
                     try:
@@ -934,11 +927,6 @@ if t7 is not None:
                 _m2.metric(T("expense"), f"HK${_sum['支出']:,.0f}")
                 _m3.metric(T("balance"), f"HK${_sum['結餘']:,.0f}")
                 st.dataframe(_bs, use_container_width=True)
-                st.download_button(f"Balance Sheet {T('download_excel')}",
-                                   data=(lambda b: (_bs.to_excel(b, index=False), b.getvalue())[1])(io.BytesIO()),
-                                   file_name="balance_sheet.xlsx",
-                                   mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                                   key="dl_bs_xlsx")
                 st.download_button(f"Balance Sheet {T('download_csv')}",
                                    data=_bs.to_csv(index=False).encode("utf-8-sig"),
                                    file_name="balance_sheet.csv", mime="text/csv", key="dl_bs_csv")
@@ -962,11 +950,6 @@ if t7 is not None:
                 if not _pay.empty:
                     _p = _payroll_calc(_pay)
                     st.dataframe(_p, use_container_width=True)
-                    st.download_button(f"{T('payroll')} {T('download_excel')}",
-                                       data=(lambda b: (_p.to_excel(b, index=False), b.getvalue())[1])(io.BytesIO()),
-                                       file_name="payroll.xlsx",
-                                       mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                                       key="dl_pay_xlsx")
                     st.download_button(f"{T('payroll')} {T('download_csv')}",
                                        data=_p.to_csv(index=False).encode("utf-8-sig"),
                                        file_name="payroll.csv", mime="text/csv", key="dl_pay_csv")
@@ -987,8 +970,6 @@ if t6 is not None:
                                for d in (["Sales", "Marketing", "Finance", "Procurement", "HR", "Admin"] if _dept_view == "全部部門" else [_dept_view])])
         st.dataframe(_dash, use_container_width=True)
         _buf = io.BytesIO(); _dash.to_excel(_buf, index=False)
-        st.download_button("下載 Dashboard Excel", data=_buf.getvalue(), file_name="dashboard.xlsx",
-                           mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", key="dl_dash_xlsx")
         st.download_button("下載 Dashboard CSV", data=_dash.to_csv(index=False).encode("utf-8-sig"),
                            file_name="dashboard.csv", mime="text/csv", key="dl_dash_csv")
 
