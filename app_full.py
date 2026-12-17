@@ -805,12 +805,6 @@ if _show(3):
                 st.success(f"已新增 {len(to_add)} 張單。")
                 st.rerun()
         if "orders_df" in st.session_state:
-            buf = io.BytesIO()
-            st.session_state.orders_df.to_excel(buf, index=False)
-            st.download_button("下載 CSV", data=buf.getvalue(),
-                               file_name="sample_orders_updated.xlsx",
-                               mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                               key="download_updated_excel")
             st.download_button("下載 CSV", data=st.session_state.orders_df.to_csv(index=False).encode("utf-8-sig"),
                                file_name="orders.csv", mime="text/csv", key="download_orders_csv")
         # --- 第二步部門工作台 ---
