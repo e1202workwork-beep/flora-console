@@ -859,13 +859,6 @@ if _show(4):
         chk = check_session(st.session_state.session_token)
         if chk.get("ok"):
             st.success(f"已登入: {chk['email']} | 剩 {chk['seconds_left'] // 60} 分鐘")
-    st.divider()
-    st.subheader("Audit Log (最近 20 行)")
-    log_path = os.path.join(BASE, "audit.log.jsonl")
-    if os.path.exists(log_path):
-        with open(log_path, encoding="utf-8") as f:
-            for line in reversed(f.readlines()[-20:]):
-                st.code(line.strip(), language="json")
 
 if t7 is not None:
     with t7:
