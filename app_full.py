@@ -880,7 +880,7 @@ if t7 is not None:
             _top1, _top2, _top3 = st.columns(3)
             _up = _top1.file_uploader("Upload CSV", type=["csv"], key=f"upload_{_d}")
             _top2.markdown("Download CSV")
-            _top2.markdown("<div style='height:38px'></div>", unsafe_allow_html=True)
+            _top2.markdown("<div style='height:12px'></div>", unsafe_allow_html=True)
             _top2.download_button("Download CSV", data=st.session_state[_key].to_csv(index=False).encode("utf-8-sig"),
                                   file_name=f"{_d}.csv", mime="text/csv", key=f"dl_top_{_d}")
             _bank_top = _top3.file_uploader("Upload bank statement (PDF)", type=["pdf"], key=f"bank_top_{_d}") if _d == "Finance" else None
@@ -933,6 +933,22 @@ if t7 is not None:
             _edited = st.session_state[_key]
             st.download_button(f"{_d} {T('download_csv')}", data=_edited.to_csv(index=False).encode("utf-8-sig"),
                                file_name=f"{_d}.csv", mime="text/csv", key=f"dl_{_d}_csv")
+            _s1, _s2 = st.columns(2)
+            _sort_col = _s1.selectbox("排序 Sort by", list(_edited.columns), key=f"sort_{_d}")
+            if _s2.button("排序", key=f"sortbtn_{_d}"):
+                st.session_state[_key] = _edited.sort_values(_sort_col, na_position="last").reset_index(drop=True)
+                st.rerun()
+            if st.button("Save（加入原本 record 之後）", key=f"saveappend_{_d}"):
+                _saved_key = f"saved_{_d}"
+                if _saved_key in st.session_state:
+                    st.session_state[_saved_key] = pd.concat([st.session_state[_saved_key], _edited], ignore_index=True)
+                else:
+                    st.session_state[_saved_key] = _edited.copy()
+                st.success(f"已 save，共 {len(st.session_state[_saved_key])} 行")
+            if f"saved_{_d}" in st.session_state:
+                st.download_button("Download saved CSV", data=st.session_state[f"saved_{_d}"].to_csv(index=False).encode("utf-8-sig"),
+                                   file_name=f"{_d}_saved.csv", mime="text/csv", key=f"dlsaved_{_d}")
+            st.caption("顯示欄位：撳 x 收起，想再顯示撳下拉揀返；拖拉標籤可調前後次序。")
             st.markdown("**修改一列（垂直填寫）Edit row**")
             _row_idx = st.number_input("第幾列 Row", min_value=0, max_value=max(len(_edited)-1,0), value=0, key=f"editrow_{_d}")
             if len(_edited):
