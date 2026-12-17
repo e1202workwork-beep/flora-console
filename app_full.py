@@ -879,6 +879,8 @@ if t7 is not None:
                 st.session_state[_key] = pd.DataFrame([{c: "" for c in _cols}])
             _top1, _top2, _top3 = st.columns(3)
             _up = _top1.file_uploader("Upload CSV", type=["csv"], key=f"upload_{_d}")
+            _top2.markdown("Download CSV")
+            _top2.markdown("<div style='height:38px'></div>", unsafe_allow_html=True)
             _top2.download_button("Download CSV", data=st.session_state[_key].to_csv(index=False).encode("utf-8-sig"),
                                   file_name=f"{_d}.csv", mime="text/csv", key=f"dl_top_{_d}")
             _bank_top = _top3.file_uploader("Upload bank statement (PDF)", type=["pdf"], key=f"bank_top_{_d}") if _d == "Finance" else None
