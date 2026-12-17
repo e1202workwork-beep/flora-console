@@ -893,9 +893,21 @@ if t7 is not None:
                     st.success(f"{_up.name}: {len(_new)} rows")
                 except Exception as _e:
                     st.error(str(_e))
-            _edited = st.data_editor(st.session_state[_key], num_rows="dynamic",
-                                     use_container_width=True, key=f"editor_{_d}")
-            st.session_state[_key] = _edited
+            _c1, _c2 = st.columns([2, 1])
+            _new_col = _c1.text_input("新增欄位 Add column / 新增列", key=f"newcol_{_d}",
+                                      placeholder="欄位名")
+            if _c2.button("＋ 加欄", key=f"addcol_{_d}") and _new_col.strip():
+                if _new_col.strip() not in st.session_state[_key].columns:
+                    st.session_state[_key][_new_col.strip()] = ""
+                st.rerun()
+            _all_cols = list(st.session_state[_key].columns)
+            _show_cols = st.multiselect("顯示欄位 Show columns / 显示列", _all_cols,
+                                        default=_all_cols, key=f"showcols_{_d}")
+            _edited = st.data_editor(st.session_state[_key][_show_cols] if _show_cols else st.session_state[_key],
+                                     num_rows="dynamic", use_container_width=True, key=f"editor_{_d}")
+            for _c in _edited.columns:
+                st.session_state[_key][_c] = _edited[_c]
+            _edited = st.session_state[_key]
             st.download_button(f"{_d} {T('download_csv')}", data=_edited.to_csv(index=False).encode("utf-8-sig"),
                                file_name=f"{_d}.csv", mime="text/csv", key=f"dl_{_d}_csv")
             if _d == "Finance":
