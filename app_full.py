@@ -443,15 +443,25 @@ _dept_view = "全部部門"
 if _is_admin or _user_dept == "全部":
     if _is_admin or st.session_state.get("session_token"):
         _dept_view = st.sidebar.radio(
-            "部門",
+            T("dept"),
             ["全部部門", "Sales", "Marketing", "Finance", "Procurement", "HR", "Admin"],
+            format_func=lambda x: T("all_depts") if x == "全部部門" else x,
             key="dept_view")
 else:
     _dept_view = _user_dept
     st.sidebar.caption(f"部門: {_user_dept}")
 _can_orders = _dept_view in _ORDER_DEPTS
 if _is_admin:
-    _visible = [1, 2, 3, 7, 6, 4, 5]
+    # Present 模式放左邊欄部門下面, 主畫面淨係頁籤, 唔好同啲頁混亂
+    st.sidebar.divider()
+    _present = st.sidebar.selectbox(
+        T("present_mode"),
+        ["all", "search", "ops", "dashboard"],
+        format_func=lambda x: {"all": T("present_all"), "search": T("present_search"),
+                               "ops": T("present_ops"), "dashboard": "Dashboard"}[x],
+        key="present_mode")
+    _visible = {"all": [1, 2, 3, 7, 6, 4, 5], "search": [1, 2, 4, 5],
+                "ops": [3, 7, 4, 5], "dashboard": [6, 4, 5]}[_present]
     if not _can_orders:
         _visible = [i for i in _visible if i != 3]
 elif st.session_state.get("session_token") and check_session(st.session_state.session_token).get("ok"):
@@ -674,7 +684,8 @@ if _show(3):
     if is_conf and not is_unlocked():
         st.warning("Confidential 訂單要先喺「登入」頁解鎖, 先可以用 Mail Merge。")
     uploaded = st.file_uploader("上載訂單 Excel (.xlsx)", type=["xlsx"], key="orders")
-    if uploaded:
+    if uploaded and st.session_state.get("orders_upload_seen") != (uploaded.name, uploaded.size):
+        st.session_state.orders_upload_seen = (uploaded.name, uploaded.size)
         df = load_orders(uploaded)
         st.session_state.orders_df = df
     elif "orders_df" in st.session_state and not st.session_state.orders_df.empty:
@@ -814,35 +825,6 @@ if _show(3):
                                file_name="crm.xlsx", mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", key="dl_crm_xlsx")
             st.download_button("下載 CRM CSV", data=_crm.to_csv(index=False).encode("utf-8-sig"),
                                file_name="crm.csv", mime="text/csv", key="dl_crm_csv")
-        if _dept_view in ("全部部門", "Finance"):
-            st.subheader("Finance — Invoice 收款追蹤")
-            _rec = _df.copy()
-            _rec["日期"] = pd.to_datetime(_rec["日期"], errors="coerce")
-            _rec["已過日數"] = (pd.Timestamp.today().normalize() - _rec["日期"]).dt.days
-            _rec["收款狀態"] = _rec["狀態"].apply(lambda x: "已收" if str(x) in ("已確認", "已收款", "已完成") else "未收")
-            st.dataframe(_rec[["訂單編號", "客戶名稱", "金額", "日期", "收款狀態", "已過日數"]], use_container_width=True)
-            st.metric("未收款總額", f"HK${_rec.loc[_rec['收款狀態']=='未收','金額'].sum():,.0f}")
-            st.download_button("下載收款追蹤 CSV", data=_rec.to_csv(index=False).encode("utf-8-sig"),
-                               file_name="receivables.csv", mime="text/csv", key="dl_rec_csv")
-        if _dept_view in ("全部部門", "Finance"):
-            st.subheader("HR / Finance — 出糧計算")
-            st.caption("HR 入考勤假期，Finance 計糧：基本薪金 + bonus + commission + special allowance − 扣減，MPF 各 5%（封頂 $1,500）。")
-            _pay = st.data_editor(pd.DataFrame([{"員工": "", "基本薪金": 0, "Bonus": 0, "Commission": 0,
-                                                 "Special allowance": 0, "扣減": 0}]),
-                                  num_rows="dynamic", use_container_width=True, key="payroll_editor")
-            if not _pay.empty:
-                _p = _pay.copy()
-                for _c in ["基本薪金", "Bonus", "Commission", "Special allowance", "扣減"]:
-                    _p[_c] = pd.to_numeric(_p[_c], errors="coerce").fillna(0)
-                _p["總收入"] = _p[["基本薪金", "Bonus", "Commission", "Special allowance"]].sum(axis=1)
-                _p["僱員MPF"] = _p["總收入"].apply(lambda x: 0 if x < 7100 else min(x * 0.05, 1500))
-                _p["僱主MPF"] = _p["總收入"].apply(lambda x: min(x * 0.05, 1500))
-                _p["實收"] = _p["總收入"] - _p["扣減"] - _p["僱員MPF"]
-                st.dataframe(_p, use_container_width=True)
-                st.download_button("下載出糧 Excel", data=(lambda b: (_p.to_excel(b, index=False), b.getvalue())[1])(io.BytesIO()),
-                                   file_name="payroll.xlsx", mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", key="dl_pay_xlsx")
-                st.download_button("下載出糧 CSV", data=_p.to_csv(index=False).encode("utf-8-sig"),
-                                   file_name="payroll.csv", mime="text/csv", key="dl_pay_csv")
 
 if _show(4):
   with t4:
@@ -911,7 +893,8 @@ if t7 is not None:
             if _key not in st.session_state:
                 st.session_state[_key] = pd.DataFrame([{c: "" for c in _cols}])
             _up = st.file_uploader(f"{_d} {T('upload_excel')}", type=["xlsx", "csv"], key=f"upload_{_d}")
-            if _up is not None:
+            if _up is not None and st.session_state.get(f"upload_seen_{_d}") != (_up.name, _up.size):
+                st.session_state[f"upload_seen_{_d}"] = (_up.name, _up.size)
                 try:
                     _new = pd.read_csv(_up) if _up.name.lower().endswith(".csv") else pd.read_excel(_up)
                     st.session_state[_key] = _new
@@ -928,6 +911,65 @@ if t7 is not None:
                                key=f"dl_{_d}_xlsx")
             st.download_button(f"{_d} {T('download_csv')}", data=_edited.to_csv(index=False).encode("utf-8-sig"),
                                file_name=f"{_d}.csv", mime="text/csv", key=f"dl_{_d}_csv")
+            if _d == "Finance":
+                from finance_tools import receivables as _receivables, payroll as _payroll_calc
+                from finance_tools import balance_summary as _balance_summary, map_bank_statement as _map_bank
+                _bank = st.file_uploader(T("bank_statement"), type=["xlsx", "csv"], key="upload_bank_statement")
+                if _bank is not None and st.session_state.get("bank_seen") != (_bank.name, _bank.size):
+                    st.session_state.bank_seen = (_bank.name, _bank.size)
+                    try:
+                        _raw = pd.read_csv(_bank) if _bank.name.lower().endswith(".csv") else pd.read_excel(_bank)
+                        st.session_state[_key] = _map_bank(_raw)
+                        st.success(f"{_bank.name}: {len(_raw)} rows")
+                        st.rerun()
+                    except Exception as _e:
+                        st.error(str(_e))
+                st.subheader(T("balance_sheet"))
+                _c1, _c2 = st.columns(2)
+                _from = _c1.date_input(T("from_date"), value=None, key="bs_from")
+                _to = _c2.date_input(T("to_date"), value=None, key="bs_to")
+                _bs, _sum = _balance_summary(_edited, _from, _to)
+                _m1, _m2, _m3 = st.columns(3)
+                _m1.metric(T("income"), f"HK${_sum['收入']:,.0f}")
+                _m2.metric(T("expense"), f"HK${_sum['支出']:,.0f}")
+                _m3.metric(T("balance"), f"HK${_sum['結餘']:,.0f}")
+                st.dataframe(_bs, use_container_width=True)
+                st.download_button(f"Balance Sheet {T('download_excel')}",
+                                   data=(lambda b: (_bs.to_excel(b, index=False), b.getvalue())[1])(io.BytesIO()),
+                                   file_name="balance_sheet.xlsx",
+                                   mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                                   key="dl_bs_xlsx")
+                st.download_button(f"Balance Sheet {T('download_csv')}",
+                                   data=_bs.to_csv(index=False).encode("utf-8-sig"),
+                                   file_name="balance_sheet.csv", mime="text/csv", key="dl_bs_csv")
+                st.subheader(T("receivables"))
+                _orders_src = st.session_state.get("orders_df")
+                if _orders_src is None or _orders_src.empty:
+                    _orders_src = load_orders(SAMPLE_EXCEL)
+                _rec = _receivables(_orders_src)
+                st.dataframe(_rec[["訂單編號", "客戶名稱", "金額", "日期", "收款狀態", "已過日數"]],
+                             use_container_width=True)
+                st.metric(T("unpaid_total"),
+                          f"HK${_rec.loc[_rec['收款狀態'] == '未收', '金額'].sum():,.0f}")
+                st.download_button(f"{T('receivables')} {T('download_csv')}",
+                                   data=_rec.to_csv(index=False).encode("utf-8-sig"),
+                                   file_name="receivables.csv", mime="text/csv", key="dl_rec_csv")
+                st.subheader(T("payroll"))
+                st.caption(T("payroll_note"))
+                _pay = st.data_editor(pd.DataFrame([{"員工": "", "基本薪金": 0, "Bonus": 0, "Commission": 0,
+                                                     "Special allowance": 0, "扣減": 0}]),
+                                      num_rows="dynamic", use_container_width=True, key="payroll_editor")
+                if not _pay.empty:
+                    _p = _payroll_calc(_pay)
+                    st.dataframe(_p, use_container_width=True)
+                    st.download_button(f"{T('payroll')} {T('download_excel')}",
+                                       data=(lambda b: (_p.to_excel(b, index=False), b.getvalue())[1])(io.BytesIO()),
+                                       file_name="payroll.xlsx",
+                                       mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                                       key="dl_pay_xlsx")
+                    st.download_button(f"{T('payroll')} {T('download_csv')}",
+                                       data=_p.to_csv(index=False).encode("utf-8-sig"),
+                                       file_name="payroll.csv", mime="text/csv", key="dl_pay_csv")
             st.divider()
 
 if t6 is not None:
