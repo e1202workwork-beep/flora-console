@@ -2,7 +2,7 @@
 純 pandas, 唔靠 Streamlit, 可以獨立測試。"""
 import pandas as pd
 
-FINANCE_COLS = ["日期", "項目", "收入", "支出", "Invoice", "收款狀態", "到期日", "備註"]
+FINANCE_COLS = ['yy', 'mm', 'dd', 'p/r', 'balance', 'company name', 'description', 'invoice no.', 'supplier invoice no.', 'cheque no.', 'Director RMB', 'Director HKD', 'Director USD', 'Staff account', 'Cash HKD', 'Cash RMB', 'Bank Saving/Current JPY', 'Bank Saving/Current USD', 'Bank Saving/Current RMB', 'Bank Saving HKD', 'Bank Saving/Current AUD', 'Bank Saving/Current GBP', 'Bank Saving/Current CAD', 'Bank Saving/Current EUR', 'Bank Current HKD', 'Bank Time USD', 'currency adjustment', 'Accomodation', 'Meal', 'Transportation', 'Entertainment (incl. gifts)', 'IT / Tel / Comm', 'Office Equipment', 'Rent', 'Medical', 'Bank charge / interest', 'salary', 'MPF', 'Mis', 'Project Name', 'Project Income', 'Expenses - participation fee', 'Expenses - temp staff', 'Expenses - Accomodation', 'Expenses - Meal', 'Expenses - Transport', 'Expenses - Telecom', 'Expenses - Gifts', 'Expenses - Others', 'Production']
 
 
 def receivables(orders, today=None):
@@ -85,25 +85,34 @@ def map_bank_statement(raw):
 
 
 def parse_bank_statement_pdf(data):
-    """PDF bank statement: extract text lines with date + amount into Finance rows."""
     import io, re
     from pypdf import PdfReader
     reader = PdfReader(io.BytesIO(data))
-    rows = []
-    date_re = re.compile(r"(\d{4}[-/]\d{1,2}[-/]\d{1,2}|\d{1,2}[-/]\d{1,2}[-/]\d{2,4})")
-    amt_re = re.compile(r"-?[\d,]+\.\d{2}")
-    for page in reader.pages:
-        for line in (page.extract_text() or "").splitlines():
-            dm = date_re.search(line)
-            amts = amt_re.findall(line)
-            if not dm or not amts:
-                continue
-            amt = float(amts[0].replace(",", ""))
-            desc = line.replace(dm.group(0), "").strip()
-            for a in amts:
-                desc = desc.replace(a, "").strip()
-            rows.append({"日期": dm.group(0), "項目": desc,
-                         "收入": amt if amt >= 0 else 0,
-                         "支出": -amt if amt < 0 else 0,
-                         "Invoice": "", "收款狀態": "", "到期日": "", "備註": "bank statement PDF"})
-    return pd.DataFrame(rows, columns=FINANCE_COLS)
+    text = "\n".join((p.extract_text() or "") for p in reader.pages)
+    rows, cur = [], None
+    date_re = re.compile(r"^\s*(\d{1,2})\s+(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\b\s*(.*)")
+    amt_re = re.compile(r"[\d,]+\.\d{2}")
+    for line in text.splitlines():
+        m = date_re.match(line)
+        if m:
+            if cur: rows.append(cur)
+            cur = {"dd": int(m.group(1)), "mm": m.group(2), "desc": m.group(3).strip(), "amts": amt_re.findall(line)}
+        elif cur is not None:
+            cur["amts"] += amt_re.findall(line)
+            t = line.strip()
+            if t and not amt_re.fullmatch(t):
+                cur["desc"] = (cur["desc"] + " " + t).strip()
+    if cur: rows.append(cur)
+    out, prev = [], None
+    for r in rows:
+        if not r["amts"]: continue
+        balance = float(r["amts"][-1].replace(",", ""))
+        if "B/F" in r["desc"] or "C/F" in r["desc"]:
+            prev = balance; continue
+        amt = balance - prev if prev is not None else 0
+        prev = balance
+        row = {c: "" for c in FINANCE_COLS}
+        row.update({"mm": r["mm"], "dd": r["dd"], "p/r": "r" if amt >= 0 else "p",
+                    "balance": balance, "description": r["desc"], "Bank Saving HKD": round(amt,2)})
+        out.append(row)
+    return pd.DataFrame(out, columns=FINANCE_COLS)

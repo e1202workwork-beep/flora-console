@@ -872,7 +872,7 @@ if t7 is not None:
         _dept_pages = {
             "Sales": ("Sales 工作台 — CRM / 商機 / 報價", ["客戶", "聯絡人", "商機階段", "報價金額", "生意額", "最近跟進", "下一步", "Commission", "信用額"]),
             "Marketing": ("Marketing 工作台 — 活動 / 名單 / 成效", ["宣傳活動", "日期", "渠道", "名單來源", "查詢數", "成交數", "成本", "備註"]),
-            "Finance": ("Finance 工作台 — 應收應付 / 對帳 / 出糧", ["日期", "項目", "收入", "支出", "Invoice", "收款狀態", "到期日", "備註"]),
+            "Finance": ("Finance 工作台 — Balance Sheet", __import__("finance_tools").FINANCE_COLS),
             "Procurement": ("Procurement 工作台 — 供應商 / 採購 / 收貨", ["供應商", "項目", "報價", "採購單", "收貨狀態", "交貨日期", "付款狀態"]),
             "HR": ("HR 工作台 — 員工 / 考勤 / 假期 / MPF", ["員工", "部門", "出勤日數", "假期", "加班時數", "MPF", "通知會計出糧"]),
             "Admin": ("Admin 工作台 — 合約 / 審批 / 到期提醒", ["事項", "類別", "到期日", "負責人", "狀態", "提醒", "備註"]),
@@ -910,6 +910,16 @@ if t7 is not None:
             _edited = st.session_state[_key]
             st.download_button(f"{_d} {T('download_csv')}", data=_edited.to_csv(index=False).encode("utf-8-sig"),
                                file_name=f"{_d}.csv", mime="text/csv", key=f"dl_{_d}_csv")
+            st.markdown("**修改一列（垂直填寫）Edit row**")
+            _row_idx = st.number_input("第幾列 Row", min_value=0, max_value=max(len(_edited)-1,0), value=0, key=f"editrow_{_d}")
+            if len(_edited):
+                _vals = {}
+                for _c in _edited.columns:
+                    _vals[_c] = st.text_input(str(_c), value=str(_edited.iloc[int(_row_idx)][_c]), key=f"vedit_{_d}_{_c}")
+                if st.button("儲存修改 Save", key=f"vsave_{_d}"):
+                    for _c, _v in _vals.items():
+                        st.session_state[_key].iloc[int(_row_idx), st.session_state[_key].columns.get_loc(_c)] = _v
+                    st.success("已儲存"); st.rerun()
             if _d == "Finance":
                 from finance_tools import receivables as _receivables, payroll as _payroll_calc
                 from finance_tools import balance_summary as _balance_summary, map_bank_statement as _map_bank
