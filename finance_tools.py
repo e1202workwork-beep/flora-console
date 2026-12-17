@@ -30,21 +30,21 @@ def payroll(rows):
 
 
 def balance_summary(finance, start=None, end=None):
-    """由 Finance 表 (日期/收入/支出) 計期間收入、支出、結餘; 回傳 (明細, 摘要 dict)。"""
     df = finance.copy()
     for c in FINANCE_COLS:
         if c not in df:
             df[c] = ""
-    df["日期"] = pd.to_datetime(df["日期"], errors="coerce")
-    for c in ["收入", "支出"]:
-        df[c] = pd.to_numeric(df[c], errors="coerce").fillna(0)
+    months = {m: i+1 for i, m in enumerate(["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"])}
+    mm = df["mm"].apply(lambda x: months.get(str(x).strip()[:3], pd.to_numeric(pd.Series([x]), errors="coerce").iloc[0]))
+    df["_date"] = pd.to_datetime(dict(year=pd.to_numeric(df["yy"], errors="coerce").fillna(2026),
+                                      month=mm, day=pd.to_numeric(df["dd"], errors="coerce")), errors="coerce")
     if start is not None:
-        df = df[df["日期"] >= pd.Timestamp(start)]
+        df = df[df["_date"] >= pd.Timestamp(start)]
     if end is not None:
-        df = df[df["日期"] <= pd.Timestamp(end)]
-    income = float(df["收入"].sum())
-    expense = float(df["支出"].sum())
-    return df, {"收入": income, "支出": expense, "結餘": income - expense, "筆數": len(df)}
+        df = df[df["_date"] <= pd.Timestamp(end)]
+    amt = pd.to_numeric(df["Bank Saving HKD"], errors="coerce").fillna(0)
+    income = float(amt[amt > 0].sum()); expense = float(-amt[amt < 0].sum())
+    return df.drop(columns=["_date"]), {"收入": income, "支出": expense, "結餘": income - expense, "筆數": len(df)}
 
 
 def _find_col(cols, keywords):
