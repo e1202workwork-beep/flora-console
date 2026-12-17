@@ -8,7 +8,7 @@ LANGUAGES = {
 }
 
 STRINGS = {
-    "workbench": {"繁體中文": "部門工作台", "简体中文": "部门工作台", "English": "Department Workbench", "日本語": "部門ワークベンチ", "한국어": "부서 워크벤치"},
+    "workbench": {"繁體中文": "Balance Sheet", "简体中文": "Balance Sheet", "English": "Balance Sheet", "日本語": "部門ワークベンチ", "한국어": "부서 워크벤치"},
     "upload_excel": {"繁體中文": "上載 Excel / CSV", "简体中文": "上传 Excel / CSV", "English": "Upload Excel / CSV", "日本語": "Excel / CSV アップロード", "한국어": "Excel / CSV 업로드"},
     "download_excel": {"繁體中文": "下載 Excel", "简体中文": "下载 Excel", "English": "Download Excel", "日本語": "Excel ダウンロード", "한국어": "Excel 다운로드"},
     "download_csv": {"繁體中文": "下載 CSV", "简体中文": "下载 CSV", "English": "Download CSV", "日本語": "CSV ダウンロード", "한국어": "CSV 다운로드"},
