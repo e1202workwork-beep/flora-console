@@ -944,10 +944,16 @@ if t7 is not None:
             _att_row = _att1.number_input("Attachment 行號", min_value=1, max_value=max(len(st.session_state[_key]),1), value=1, key=f"attrow_{_d}")
             _att_files = _att2.file_uploader("加 Attachment（可多份，咩 file 都得）", accept_multiple_files=True, key=f"attup_{_d}_{int(_att_row)}")
             if _att_files:
+                _store = st.session_state.setdefault(f"attachments_{_d}", {})
+                _store[int(_att_row)] = [(f.name, f.getvalue()) for f in _att_files]
                 _names = "; ".join(f.name for f in _att_files)
-                if st.session_state[_key].iloc[int(_att_row)-1]["Attachment"] != _names:
-                    st.session_state[_key].iloc[int(_att_row)-1, st.session_state[_key].columns.get_loc("Attachment")] = _names
-                    st.success(f"第 {int(_att_row)} 行 Attachment: {_names}")
+                st.session_state[_key].iloc[int(_att_row)-1, st.session_state[_key].columns.get_loc("Attachment")] = _names
+                st.success(f"第 {int(_att_row)} 行已加 {len(_att_files)} 份附件")
+            _store = st.session_state.get(f"attachments_{_d}", {})
+            if int(_att_row) in _store:
+                st.caption(f"第 {int(_att_row)} 行附件（查閱/下載）：")
+                for _fn, _fb in _store[int(_att_row)]:
+                    st.download_button(_fn, data=_fb, file_name=_fn, key=f"attdl_{_d}_{int(_att_row)}_{_fn}")
             _edited = st.data_editor(st.session_state[_key][_show_cols] if _show_cols else st.session_state[_key],
                                      num_rows="dynamic", use_container_width=True, key=f"editor_{_d}")
             for _c in _edited.columns:
