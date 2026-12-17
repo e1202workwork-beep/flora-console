@@ -103,6 +103,13 @@ STRINGS = {
     "balance": {"繁體中文": "結餘", "简体中文": "结余", "English": "Balance", "日本語": "残高", "한국어": "잔액"},
     "from_date": {"繁體中文": "由", "简体中文": "由", "English": "From", "日本語": "開始", "한국어": "시작"},
     "to_date": {"繁體中文": "至", "简体中文": "至", "English": "To", "日本語": "終了", "한국어": "종료"},
+    "tx_attachments": {"繁體中文": "每筆 transaction 嘅附件（invoice / receipt / agreement）", "简体中文": "每笔 transaction 的附件（invoice / receipt / agreement）", "English": "Attachments for this transaction (invoice / receipt / agreement)", "日本語": "この取引の添付（invoice / receipt / agreement）", "한국어": "이 거래의 첨부 (invoice / receipt / agreement)"},
+    "tx_attachments_note": {"繁體中文": "同上面 bank statement upload 分開：bank statement 入成批 transaction，呢度係逐筆加 supporting，方便日後查閱。附件而家只存喺今次 session，refresh／重新登入會冇咗，要永久保存要駁 Drive。", "简体中文": "与上面的 bank statement upload 分开：bank statement 导入整批 transaction，这里逐笔加 supporting，方便日后查阅。附件现在只存在本次 session，refresh／重新登录会消失，要永久保存要接 Drive。", "English": "Separate from the bank statement upload above: that imports a batch of transactions; here you attach supporting files to one transaction for later lookup. Attachments currently live only in this session and are lost on refresh/re-login; permanent storage needs Drive.", "日本語": "上の bank statement upload とは別です。添付はこのセッションのみで、refresh で消えます。", "한국어": "위의 bank statement upload와 별개입니다. 첨부는 이 세션에만 저장됩니다."},
+    "tx_row": {"繁體中文": "邊一筆（No.）", "简体中文": "哪一笔（No.）", "English": "Which row (No.)", "日本語": "行（No.）", "한국어": "행 (No.)"},
+    "tx_add_attachment": {"繁體中文": "加附件到呢筆（可多份，咩 file 都得）", "简体中文": "加附件到这笔（可多份，什么 file 都行）", "English": "Add attachments to this transaction (multiple, any file type)", "日本語": "この取引に添付を追加（複数可）", "한국어": "이 거래에 첨부 추가 (여러 개 가능)"},
+    "tx_attachment_list": {"繁體中文": "No. {row} 嘅附件（撳檔名下載查閱）：", "简体中文": "No. {row} 的附件（点文件名下载查阅）：", "English": "Attachments on No. {row} (click a filename to download):", "日本語": "No. {row} の添付：", "한국어": "No. {row} 첨부:"},
+    "tx_add_attachment_hint": {"繁體中文": "要加附件，去返上面「每筆 transaction 嘅附件」揀呢一行加，唔好同 bank statement upload 搞亂。", "简体中文": "要加附件，回到上面「每笔 transaction 的附件」选这一行加，不要与 bank statement upload 混淆。", "English": "To add attachments, use the transaction attachments section above for this row — not the bank statement upload.", "日本語": "添付は上の取引添付欄から追加してください。", "한국어": "첨부는 위의 거래 첨부欄에서 추가하세요."},
+    "remove": {"繁體中文": "移除", "简体中文": "移除", "English": "Remove", "日本語": "削除", "한국어": "제거"},
     "thinking": {"繁體中文": "AI 諗緊…", "简体中文": "AI 思考中…", "English": "AI is thinking…",
                  "日本語": "AIが考え中…", "한국어": "AI가 생각 중…"},
 }

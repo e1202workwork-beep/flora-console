@@ -21,6 +21,7 @@ from knowledge import DB_PATH, index_text, search
 from llm_qa import ask_llm, get_api_key
 from drive_upload import upload_to_drive, drive_configured
 from mail_merge import batch_merge, filter_orders, load_orders, parse_bulk_orders, row_to_context, validate_orders
+from workbench_tools import ATTACHMENT, MANAGED_COLS, TX_ID, append_saved, attachment_names, ensure_workbench, file_key, merge_attachments, pad_rows, sync_editor
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 SAMPLE_EXCEL = os.path.join(BASE, "data", "sample_orders.xlsx")
@@ -877,6 +878,7 @@ if t7 is not None:
             _key = f"dept_{_d}"
             if _key not in st.session_state:
                 st.session_state[_key] = pd.DataFrame([{c: "" for c in _cols}])
+            st.session_state[_key] = ensure_workbench(st.session_state[_key])
             _top1, _top2, _top3 = st.columns(3)
             _up = _top1.file_uploader("Upload CSV", type=["csv"], key=f"upload_{_d}")
             _top2.markdown("Download CSV")
@@ -887,15 +889,15 @@ if t7 is not None:
                 st.session_state.bank_seen = (_bank_top.name, _bank_top.size)
                 try:
                     from finance_tools import parse_bank_statement_pdf
-                    st.session_state[_key] = parse_bank_statement_pdf(_bank_top.getvalue())
+                    st.session_state[_key] = ensure_workbench(parse_bank_statement_pdf(_bank_top.getvalue()))
                     st.success(f"{_bank_top.name}: {len(st.session_state[_key])} rows"); st.rerun()
                 except Exception as _e:
                     st.error(str(_e))
             if _up is not None and st.session_state.get(f"upload_seen_{_d}") != (_up.name, _up.size):
                 st.session_state[f"upload_seen_{_d}"] = (_up.name, _up.size)
                 try:
-                    _new = pd.read_csv(_up) if _up.name.lower().endswith(".csv") else pd.read_excel(_up)
-                    st.session_state[_key] = _new
+                    _new = pd.read_csv(_up, dtype={TX_ID: str}) if _up.name.lower().endswith(".csv") else pd.read_excel(_up)
+                    st.session_state[_key] = ensure_workbench(_new)
                     st.success(f"{_up.name}: {len(_new)} rows")
                 except Exception as _e:
                     st.error(str(_e))
@@ -907,10 +909,7 @@ if t7 is not None:
                         _df_new[_new_col.strip()] = ""
                         st.session_state[_key] = _df_new
                     st.rerun()
-            for _extra in ["No.", "Attachment"]:
-                if _extra not in st.session_state[_key].columns:
-                    st.session_state[_key][_extra] = ""
-            st.session_state[_key]["No."] = range(1, len(st.session_state[_key]) + 1)
+            st.session_state[_key] = ensure_workbench(st.session_state[_key])
             _cols_order = ["No."] + [c for c in st.session_state[_key].columns if c != "No."]
             st.session_state[_key] = st.session_state[_key][_cols_order]
             _f1, _f2, _f3 = st.columns([1, 2, 1])
@@ -942,29 +941,47 @@ if t7 is not None:
             _mv3.markdown("　")
             if _mv3.button("後移 ➡", key=f"mvright_{_d}", use_container_width=True):
                 _move(1); st.rerun()
+            st.markdown("**" + T("tx_attachments") + "**")
+            st.caption(T("tx_attachments_note"))
             _att1, _att2 = st.columns([1, 3])
-            _att_row = _att1.number_input("Attachment 行號", min_value=1, value=1, key=f"attrow_{_d}")
-            _att_files = _att2.file_uploader("加 Attachment（可多份，咩 file 都得）", accept_multiple_files=True, key=f"attup_{_d}_{int(_att_row)}")
+            _att_row = _att1.number_input(T("tx_row"), min_value=1, value=1, key=f"attrow_{_d}")
+            if int(_att_row) > len(st.session_state[_key]):
+                st.session_state[_key] = pad_rows(st.session_state[_key], int(_att_row))
+            _att_pos = int(_att_row) - 1
+            _tx_id = str(st.session_state[_key].iloc[_att_pos][TX_ID])
+            _store = st.session_state.setdefault(f"attachments_{_d}", {})
+            _seen_key = f"att_seen_{_d}_{_tx_id}"
+            _att_files = _att2.file_uploader(T("tx_add_attachment"), accept_multiple_files=True, key=f"attup_{_d}_{_tx_id}")
             if _att_files:
-                _store = st.session_state.setdefault(f"attachments_{_d}", {})
-                _store[int(_att_row)] = [(f.name, f.getvalue()) for f in _att_files]
-                _names = "; ".join(f.name for f in _att_files)
-                st.session_state[_key].iloc[int(_att_row)-1, st.session_state[_key].columns.get_loc("Attachment")] = _names
-                st.success(f"第 {int(_att_row)} 行已加 {len(_att_files)} 份附件")
-            _store = st.session_state.get(f"attachments_{_d}", {})
-            if int(_att_row) in _store:
-                st.caption(f"第 {int(_att_row)} 行附件（查閱/下載）：")
-                for _fn, _fb in _store[int(_att_row)]:
-                    _dc1, _dc2 = st.columns([3, 1])
-                    _dc1.download_button(_fn, data=_fb, file_name=_fn, key=f"attdl_{_d}_{int(_att_row)}_{_fn}")
-                    if _dc2.button("刪除", key=f"attdel_{_d}_{int(_att_row)}_{_fn}"):
-                        _store[int(_att_row)] = [(n, b) for n, b in _store[int(_att_row)] if n != _fn]
-                        st.session_state[_key].iloc[int(_att_row)-1, st.session_state[_key].columns.get_loc("Attachment")] = "; ".join(n for n, b in _store[int(_att_row)])
+                _seen = st.session_state.setdefault(_seen_key, set())
+                _fresh = [(f.name, f.getvalue()) for f in _att_files if file_key(f.name, f.getvalue()) not in _seen]
+                for _fn, _fb in _fresh:
+                    _seen.add(file_key(_fn, _fb))
+                if _fresh:
+                    _store[_tx_id], _added = merge_attachments(_store.get(_tx_id, []), _fresh)
+                    _df_att = st.session_state[_key].copy()
+                    _df_att.iloc[_att_pos, _df_att.columns.get_loc(ATTACHMENT)] = attachment_names(_store[_tx_id])
+                    st.session_state[_key] = _df_att
+                    st.success(f"No. {int(_att_row)}: +{_added}")
+            else:
+                st.session_state.pop(_seen_key, None)
+            if _store.get(_tx_id):
+                st.caption(T("tx_attachment_list").format(row=int(_att_row)))
+                for _fn, _fb in list(_store[_tx_id]):
+                    _dl_col, _rm_col = st.columns([5, 1])
+                    _dl_col.download_button(_fn, data=_fb, file_name=_fn, key=f"attdl_{_d}_{_tx_id}_{file_key(_fn, _fb)[:12]}")
+                    if _rm_col.button(T("remove"), key=f"attrm_{_d}_{_tx_id}_{file_key(_fn, _fb)[:12]}"):
+                        _store[_tx_id] = [(n, b) for n, b in _store[_tx_id] if file_key(n, b) != file_key(_fn, _fb)]
+                        _df_att = st.session_state[_key].copy()
+                        _df_att.iloc[_att_pos, _df_att.columns.get_loc(ATTACHMENT)] = attachment_names(_store[_tx_id])
+                        st.session_state[_key] = _df_att
                         st.rerun()
-            _edited = st.data_editor(st.session_state[_key][_show_cols] if _show_cols else st.session_state[_key],
-                                     num_rows="dynamic", use_container_width=True, key=f"editor_{_d}")
-            for _c in _edited.columns:
-                st.session_state[_key][_c] = _edited[_c]
+            _editor_df = st.session_state[_key][_show_cols] if _show_cols else st.session_state[_key]
+            _edited_raw = st.data_editor(_editor_df, num_rows="dynamic", use_container_width=True,
+                                         key=f"editor_{_d}",
+                                         column_config={c: st.column_config.TextColumn(c, disabled=True)
+                                                        for c in MANAGED_COLS if c in _editor_df.columns})
+            st.session_state[_key] = sync_editor(st.session_state[_key], _edited_raw)
             _edited = st.session_state[_key]
             st.download_button(f"{_d} {T('download_csv')}", data=_edited.to_csv(index=False).encode("utf-8-sig"),
                                file_name=f"{_d}.csv", mime="text/csv", key=f"dl_{_d}_csv")
@@ -975,11 +992,9 @@ if t7 is not None:
                 st.rerun()
             if st.button("Save（加入原本 record 之後）", key=f"saveappend_{_d}"):
                 _saved_key = f"saved_{_d}"
-                if _saved_key in st.session_state:
-                    st.session_state[_saved_key] = pd.concat([st.session_state[_saved_key], _edited], ignore_index=True)
-                else:
-                    st.session_state[_saved_key] = _edited.copy()
-                st.success(f"已 save，共 {len(st.session_state[_saved_key])} 行")
+                st.session_state[_saved_key], _added_n, _skipped_n = append_saved(
+                    st.session_state.get(_saved_key), _edited)
+                st.success(f"已 save，共 {len(st.session_state[_saved_key])} 行（新增 {_added_n}，已存在跳過 {_skipped_n}）")
             if f"saved_{_d}" in st.session_state:
                 st.download_button("Download saved CSV", data=st.session_state[f"saved_{_d}"].to_csv(index=False).encode("utf-8-sig"),
                                    file_name=f"{_d}_saved.csv", mime="text/csv", key=f"dlsaved_{_d}")
@@ -988,35 +1003,23 @@ if t7 is not None:
             _row_idx = st.number_input("第幾列 Row", min_value=0, max_value=max(len(_edited)-1,0), value=0, key=f"editrow_{_d}")
             if len(_edited):
                 _vals = {}
-                for _c in _edited.columns:
+                for _c in [c for c in _edited.columns if c not in MANAGED_COLS]:
                     _vals[_c] = st.text_input(str(_c), value=str(_edited.iloc[int(_row_idx)][_c]), key=f"vedit_{_d}_{_c}")
-                _sup = st.file_uploader("附加 Supporting（可多份 PDF/Word/Excel）", accept_multiple_files=True,
-                                        key=f"support_{_d}_{int(_row_idx)}")
-                if _sup:
-                    st.session_state[_key].iloc[int(_row_idx), st.session_state[_key].columns.get_loc("Attachment")] = "; ".join(f.name for f in _sup)
-                    st.caption("Supporting: " + ", ".join(f.name for f in _sup))
+                _row_tx = str(_edited.iloc[int(_row_idx)][TX_ID])
+                _row_files = st.session_state.get(f"attachments_{_d}", {}).get(_row_tx, [])
+                if _row_files:
+                    st.caption(T("tx_attachment_list").format(row=int(_row_idx) + 1))
+                    for _fn, _fb in _row_files:
+                        st.download_button(_fn, data=_fb, file_name=_fn,
+                                           key=f"vedit_attdl_{_d}_{_row_tx}_{file_key(_fn, _fb)[:12]}")
+                st.caption(T("tx_add_attachment_hint"))
                 if st.button("儲存修改 Save", key=f"vsave_{_d}"):
                     for _c, _v in _vals.items():
                         st.session_state[_key].iloc[int(_row_idx), st.session_state[_key].columns.get_loc(_c)] = _v
                     st.success("已儲存"); st.rerun()
             if _d == "Finance":
                 from finance_tools import receivables as _receivables, payroll as _payroll_calc
-                from finance_tools import balance_summary as _balance_summary, map_bank_statement as _map_bank
-                _bank = st.file_uploader(T("bank_statement") + " (PDF/CSV)", type=["pdf", "csv"], key="upload_bank_statement")
-                if _bank is not None and st.session_state.get("bank_seen") != (_bank.name, _bank.size):
-                    st.session_state.bank_seen = (_bank.name, _bank.size)
-                    try:
-                        if _bank.name.lower().endswith(".pdf"):
-                            from finance_tools import parse_bank_statement_pdf
-                            _raw = parse_bank_statement_pdf(_bank.getvalue())
-                            st.session_state[_key] = _raw
-                        else:
-                            _raw = pd.read_csv(_bank)
-                            st.session_state[_key] = _map_bank(_raw)
-                        st.success(f"{_bank.name}: {len(_raw)} rows")
-                        st.rerun()
-                    except Exception as _e:
-                        st.error(str(_e))
+                from finance_tools import balance_summary as _balance_summary
                 st.subheader(T("balance_sheet"))
                 _c1, _c2 = st.columns(2)
                 _from = _c1.date_input(T("from_date"), value=None, key="bs_from")
