@@ -907,6 +907,22 @@ if t7 is not None:
                 if _new_col.strip() not in st.session_state[_key].columns:
                     st.session_state[_key][_new_col.strip()] = ""
                 st.rerun()
+            for _extra in ["No.", "Attachment"]:
+                if _extra not in st.session_state[_key].columns:
+                    st.session_state[_key][_extra] = ""
+            st.session_state[_key]["No."] = range(1, len(st.session_state[_key]) + 1)
+            _f1, _f2, _f3 = st.columns([1, 2, 1])
+            _fcol = _f1.selectbox("Formula 欄", list(st.session_state[_key].columns), key=f"fcol_{_d}")
+            _fexpr = _f2.text_input("Formula（例：Bank Saving HKD * -1）", key=f"fexpr_{_d}")
+            if _f3.button("套用 Formula", key=f"fapply_{_d}") and _fexpr.strip():
+                try:
+                    _dfx = st.session_state[_key].copy()
+                    for _c in _dfx.columns:
+                        _dfx[_c] = pd.to_numeric(_dfx[_c], errors="ignore")
+                    st.session_state[_key][_fcol] = _dfx.eval(_fexpr)
+                    st.success("Formula 已套用"); st.rerun()
+                except Exception as _e:
+                    st.error(str(_e))
             _all_cols = list(st.session_state[_key].columns)
             _show_cols = st.multiselect("顯示欄位 Show columns / 显示列", _all_cols,
                                         default=_all_cols, key=f"showcols_{_d}")
@@ -923,9 +939,10 @@ if t7 is not None:
                 _vals = {}
                 for _c in _edited.columns:
                     _vals[_c] = st.text_input(str(_c), value=str(_edited.iloc[int(_row_idx)][_c]), key=f"vedit_{_d}_{_c}")
-                _sup = st.file_uploader("附加 Supporting（可多份）", accept_multiple_files=True,
+                _sup = st.file_uploader("附加 Supporting（可多份 PDF/Word/Excel）", type=["pdf","docx","xlsx","csv","jpg","png"], accept_multiple_files=True,
                                         key=f"support_{_d}_{int(_row_idx)}")
                 if _sup:
+                    st.session_state[_key].iloc[int(_row_idx), st.session_state[_key].columns.get_loc("Attachment")] = "; ".join(f.name for f in _sup)
                     st.caption("Supporting: " + ", ".join(f.name for f in _sup))
                 if st.button("儲存修改 Save", key=f"vsave_{_d}"):
                     for _c, _v in _vals.items():

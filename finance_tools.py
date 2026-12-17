@@ -89,6 +89,8 @@ def parse_bank_statement_pdf(data):
     from pypdf import PdfReader
     reader = PdfReader(io.BytesIO(data))
     text = "\n".join((p.extract_text() or "") for p in reader.pages)
+    _ym = re.search(r"Statement Date\s+\d{1,2}\s+\w+\s+(\d{4})", text)
+    _year = int(_ym.group(1)) if _ym else 2026
     rows, cur = [], None
     date_re = re.compile(r"^\s*(\d{1,2})\s+(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\b\s*(.*)")
     amt_re = re.compile(r"[\d,]+\.\d{2}")
@@ -112,7 +114,7 @@ def parse_bank_statement_pdf(data):
         amt = balance - prev if prev is not None else 0
         prev = balance
         row = {c: "" for c in FINANCE_COLS}
-        row.update({"mm": r["mm"], "dd": r["dd"], "p/r": "r" if amt >= 0 else "p",
+        row.update({"yy": _year, "mm": {"Jan":1,"Feb":2,"Mar":3,"Apr":4,"May":5,"Jun":6,"Jul":7,"Aug":8,"Sep":9,"Oct":10,"Nov":11,"Dec":12}[r["mm"]], "dd": r["dd"], "p/r": "r" if amt >= 0 else "p",
                     "balance": balance, "description": r["desc"], "Bank Saving HKD": round(amt,2)})
         out.append(row)
     return pd.DataFrame(out, columns=FINANCE_COLS)
