@@ -1094,8 +1094,12 @@ if t7 is not None:
                 _doc_row = st.number_input("生成文件行號", min_value=1, value=1, key=f"docrow_{_d}")
                 _r = _edited.iloc[min(int(_doc_row)-1, len(_edited)-1)]
                 _lines = "".join(f"<tr><td>{c}</td><td>{_r[c]}</td></tr>" for c in _edited.columns)
-                _inv_html = f"<h1>INVOICE</h1><table border=1>{_lines}</table>"
-                _del_html = f"<h1>Delivery Note 送貨單</h1><table border=1>{_lines}</table>"
+                _cust = _r.get("Customer", _r.get("客戶", ""))
+                _invno = _r.get("Invoice No.", "")
+                _date = _r.get("Invoice Date", _r.get("訂購日期", ""))
+                _head = f"<p>Customer: {_cust}<br>Date: {_date}<br>INV#: {_invno}</p>"
+                _inv_html = f"<h1>INVOICE</h1>{_head}<table border=1 cellspacing=0 cellpadding=6>{_lines}</table><p>Payment Terms: as agreed</p>"
+                _del_html = f"<h1>Delivery Note 送貨單</h1>{_head}<table border=1 cellspacing=0 cellpadding=6>{_lines}</table><p>Received by: __________ Date: __________</p>"
                 st.markdown(_inv_html, unsafe_allow_html=True)
                 _dc1, _dc2 = st.columns(2)
                 _dc1.download_button("Download Invoice", data=_inv_html.encode(), file_name="invoice.html", mime="text/html", key=f"dlinv_{_d}")
