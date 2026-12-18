@@ -286,6 +286,19 @@ def fetch_knowledge_from_drive():
         return False
 
 
+def _drive_worksheet(action, name, csv_text=None):
+    try:
+        import requests as _rq
+        from drive_upload import _secret
+        url, token = _secret("APPS_SCRIPT_UPLOAD_URL"), _secret("APPS_SCRIPT_UPLOAD_TOKEN")
+        if not url or not token: return None
+        payload={"token":token,"action":action,"name":name}
+        if csv_text is not None: payload["csv"]=csv_text
+        r=_rq.post(url,json=payload,timeout=60)
+        return r.json()
+    except Exception:
+        return None
+
 def fetch_page_image(name):
     try:
         import base64 as _b64
@@ -1080,7 +1093,12 @@ if t7 is not None:
             st.subheader(_title)
             _key = f"dept_{_d}"
             if _key not in st.session_state:
-                st.session_state[_key] = pd.DataFrame([{c: "" for c in _cols}])
+                _drive = _drive_worksheet("get_worksheet", _d)
+                if _drive and _drive.get("csv"):
+                    import io as _io
+                    st.session_state[_key] = pd.read_csv(_io.StringIO(_drive["csv"]), dtype=str).fillna("")
+                else:
+                    st.session_state[_key] = pd.DataFrame([{c: "" for c in _cols}])
             st.session_state[_key] = ensure_workbench(st.session_state[_key])
             _top1, _top2, _top3 = st.columns(3)
             _up = _top1.file_uploader("上載 CSV", type=["csv"], key=f"upload_{_d}")
@@ -1263,6 +1281,7 @@ if t7 is not None:
             if _sv1.button("儲存此工作頁", key=f"savepage_{_d}", use_container_width=True):
                 _saved_key = f"saved_{_d}"
                 st.session_state[_saved_key], _blank_n = save_snapshot(_edited)
+                _drive_worksheet("save_worksheet", _d, st.session_state[_saved_key].to_csv(index=False))
                 _log_action(f"{_d} 儲存此工作頁",
                             f"共 {len(st.session_state[_saved_key])} 行 | 空白行剔走 {_blank_n}")
                 st.success(f"已儲存此工作頁，共 {len(st.session_state[_saved_key])} 行"
