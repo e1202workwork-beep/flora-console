@@ -1277,8 +1277,8 @@ if t7 is not None:
                                    on_click=_log_action, args=(f"下載 {_d} CSV", f"{_d}.csv"))
             # 每個工作頁做完都有儲存：儲存此工作頁 = 以而家張表為準（修改/刪除都反映）；
             # 加入已儲存紀錄之後 = 新行順序加入、舊行更新（import bank statement 用）
-            _sv1, _sv2 = st.columns(2)
-            if _sv1.button("儲存此工作頁", key=f"savepage_{_d}", use_container_width=True):
+            _sv1 = st.container()
+            if _sv1.button("儲存", key=f"savepage_{_d}", use_container_width=True):
                 _saved_key = f"saved_{_d}"
                 st.session_state[_saved_key], _blank_n = save_snapshot(_edited)
                 _drive_worksheet("save_worksheet", _d, st.session_state[_saved_key].to_csv(index=False))
@@ -1286,19 +1286,6 @@ if t7 is not None:
                             f"共 {len(st.session_state[_saved_key])} 行 | 空白行剔走 {_blank_n}")
                 st.success(f"已儲存此工作頁，共 {len(st.session_state[_saved_key])} 行"
                            + (f"（空白行剔走 {_blank_n}）" if _blank_n else ""))
-            if _sv2.button("加入已儲存紀錄之後", key=f"saveappend_{_d}", use_container_width=True):
-                _saved_key = f"saved_{_d}"
-                (st.session_state[_saved_key], _added_n,
-                 _updated_n, _blank_n) = upsert_saved(
-                    st.session_state.get(_saved_key), _edited)
-                _log_action(f"{_d} 加入已儲存紀錄",
-                            f"共 {len(st.session_state[_saved_key])} 行 | 新增 {_added_n} | 更新 {_updated_n}")
-                st.success(f"已儲存，共 {len(st.session_state[_saved_key])} 行"
-                           f"（新增 {_added_n}，更新 {_updated_n}）")
-            if f"saved_{_d}" in st.session_state:
-                st.download_button("下載已儲存 CSV", data=st.session_state[f"saved_{_d}"].to_csv(index=False).encode("utf-8-sig"),
-                                   file_name=f"{_d}_saved.csv", mime="text/csv", key=f"dlsaved_{_d}",
-                                   on_click=_log_action, args=(f"下載 {_d} 已儲存 CSV", f"{_d}_saved.csv"))
                 st.caption("已儲存版本暫存喺今次使用期間；要長遠保留，請下載已儲存 CSV，"
                            "下次上載返。未駁 Drive 永久保存，重新整理頁面會冇。")
             _s1, _s2 = st.columns(2)
