@@ -1090,6 +1090,16 @@ if t7 is not None:
                         st.session_state[_key].iloc[int(_row_idx), st.session_state[_key].columns.get_loc(_c)] = _v
                     _log_action(f"{_d} 修改一列", f"第 {int(_row_idx) + 1} 列")
                     st.success("已儲存"); st.rerun()
+            if _d in ("Sales", "Sales棺材") and len(_edited):
+                _doc_row = st.number_input("生成文件行號", min_value=1, value=1, key=f"docrow_{_d}")
+                _r = _edited.iloc[min(int(_doc_row)-1, len(_edited)-1)]
+                _lines = "".join(f"<tr><td>{c}</td><td>{_r[c]}</td></tr>" for c in _edited.columns)
+                _inv_html = f"<h1>INVOICE</h1><table border=1>{_lines}</table>"
+                _del_html = f"<h1>Delivery Note 送貨單</h1><table border=1>{_lines}</table>"
+                st.markdown(_inv_html, unsafe_allow_html=True)
+                _dc1, _dc2 = st.columns(2)
+                _dc1.download_button("Download Invoice", data=_inv_html.encode(), file_name="invoice.html", mime="text/html", key=f"dlinv_{_d}")
+                _dc2.download_button("Download 送貨單", data=_del_html.encode(), file_name="delivery_note.html", mime="text/html", key=f"dldel_{_d}")
             if _d == "Finance":
                 from finance_tools import receivables as _receivables, payroll as _payroll_calc
                 from finance_tools import balance_summary as _balance_summary
