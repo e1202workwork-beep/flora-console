@@ -58,6 +58,23 @@ if "session_token" not in st.session_state:
             st.query_params.clear()
 
 
+
+def _log_action(action, detail=""):
+    import json, datetime
+    email = "未登入"
+    try:
+        if st.session_state.get("session_token"):
+            email = check_session(st.session_state.session_token).get("email", email)
+    except Exception:
+        pass
+    rec = {"time": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"), "email": email, "action": action, "detail": detail}
+    st.session_state.setdefault("action_log", []).append(rec)
+    try:
+        with open(os.path.join(BASE, "action.log.jsonl"), "a", encoding="utf-8") as f:
+            f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+    except Exception:
+        pass
+
 def ensure_seed_knowledge():
     """開 app 自動入庫: 逐份檢查 knowledge_docs/ 嘅文件, 未入庫先入庫。
     舊版只係睇「退貨」搵唔搵到, 庫入面有舊文件就以為入晒, 新加嘅文件永遠唔會入庫 —
@@ -863,6 +880,12 @@ if _show(4):
 
 if t7 is not None:
     with t7:
+        st.subheader("操作紀錄 Action Log（邊個做咗咩）")
+        _logs = st.session_state.get("action_log", [])
+        if _logs:
+            st.dataframe(pd.DataFrame(_logs[::-1]), use_container_width=True)
+        else:
+            st.caption("未有紀錄")
         _dept_pages = {
             "Sales": ("Sales 工作台 — CRM / 商機 / 報價", ["客戶", "聯絡人", "商機階段", "報價金額", "生意額", "最近跟進", "下一步", "Commission", "信用額"]),
             "Marketing": ("Marketing 工作台 — 活動 / 名單 / 成效", ["宣傳活動", "日期", "渠道", "名單來源", "查詢數", "成交數", "成本", "備註"]),
