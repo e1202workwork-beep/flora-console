@@ -21,6 +21,7 @@ from knowledge import DB_PATH, index_text, search
 from llm_qa import ask_llm, get_api_key
 from drive_upload import upload_to_drive, drive_configured
 from mail_merge import batch_merge, filter_orders, load_orders, parse_bulk_orders, row_to_context, validate_orders
+from action_log import append_record, count_cell_changes, make_record, read_records
 from workbench_tools import ATTACHMENT, MANAGED_COLS, TX_ID, append_saved, attachment_names, ensure_workbench, file_key, merge_attachments, pad_rows, sync_editor
 
 BASE = os.path.dirname(os.path.abspath(__file__))
@@ -59,21 +60,28 @@ if "session_token" not in st.session_state:
 
 
 
-def _log_action(action, detail=""):
-    import json, datetime
-    email = "未登入"
+ACTION_LOG_PATH = os.path.join(BASE, "action.log.jsonl")
+
+
+def _current_email():
     try:
         if st.session_state.get("session_token"):
-            email = check_session(st.session_state.session_token).get("email", email)
+            email = check_session(st.session_state.session_token).get("email")
+            if email:
+                return email
     except Exception:
         pass
-    rec = {"time": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"), "email": email, "action": action, "detail": detail}
-    st.session_state.setdefault("action_log", []).append(rec)
+    return st.session_state.get("email") or "未登入"
+
+
+def _log_action(action, detail="", email=None):
+    """記錄邊個做咗咩。寫入伺服器檔案, Admin 喺 Admin 設定頁睇返全部人。
+    Streamlit restart/redeploy 會清空, 未駁 Drive 永久保存。"""
     try:
-        with open(os.path.join(BASE, "action.log.jsonl"), "a", encoding="utf-8") as f:
-            f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+        return append_record(ACTION_LOG_PATH,
+                             make_record(email or _current_email(), action, detail))
     except Exception:
-        pass
+        return None
 
 def ensure_seed_knowledge():
     """開 app 自動入庫: 逐份檢查 knowledge_docs/ 嘅文件, 未入庫先入庫。
@@ -511,6 +519,9 @@ if _show(1):
     st.subheader(T("search"))
     st.caption(T("scope").format(levels=allowed_levels()))
     q = st.text_input(T("question"), key="knowledge_query")
+    if q and st.session_state.get("_last_logged_query") != q:
+        st.session_state["_last_logged_query"] = q
+        _log_action("查詢", q)
     if q:
         conf_contexts = confidential_contexts()
         index_hits = search_index_entries(q)
@@ -621,6 +632,7 @@ if _show(2):
                     msg += f" | 已寫入 Google Drive: {link}"
                 else:
                     msg += f" | ⚠️ {link}"
+            _log_action("增加知識（文字）", f"{title} | {level} | {target}")
             st.success(msg)
         else:
             st.error("請先輸入內容。")
@@ -665,6 +677,9 @@ if _show(2):
                     _ok += 1
                 else:
                     _fail.append(_name)
+            _log_action("增加知識（上載檔案）",
+                        f"{level} | 成功 {_ok} 個: " + ", ".join(_n for _n, _ in _files[:20])
+                        + (f" | 失敗: {', '.join(_fail)}" if _fail else ""))
             st.success(f"入庫完成: 成功 {_ok} 個" + (f", 失敗: {', '.join(_fail)}" if _fail else ""))
     audio = st.audio_input("語音錄音 (錄完自動轉文字)")
     if audio:
@@ -693,6 +708,7 @@ if _show(2):
                     fname = f"{_dt.datetime.now():%Y%m%d_%H%M%S}_{title}.txt"
                     fid, link = upload_to_drive(fname, _vt.encode("utf-8"), level=level)
                     msg += f" | 已寫入 Google Drive: {link}" if fid else f" | ⚠️ {link}"
+                _log_action("增加知識（語音）", f"{title} | {level} | {target}")
                 st.success(msg)
 
 if _show(3):
@@ -706,6 +722,7 @@ if _show(3):
         st.session_state.orders_upload_seen = (uploaded.name, uploaded.size)
         df = pd.read_csv(uploaded, dtype={"訂單編號": str})
         st.session_state.orders_df = df
+        _log_action("上載訂單 CSV", f"{uploaded.name} | {len(df)} 行")
     elif "orders_df" in st.session_state and not st.session_state.orders_df.empty:
         df = st.session_state.orders_df
     else:
@@ -755,9 +772,11 @@ if _show(3):
         sel_idx = st.multiselect("勾選要出件嘅列", options=list(filtered.index), default=list(filtered.index))
         if st.button("批量產生 .docx 並打包 .zip"):
             files, zip_path = batch_merge(filtered.loc[sel_idx], SAMPLE_TEMPLATE, os.path.join(BASE, "output"))
+            _log_action("批量產生訂單文件", f"{len(files)} 份 .docx / {os.path.basename(zip_path)}")
             st.success(f"已產生 {len(files)} 份: {os.path.basename(zip_path)}")
             with open(zip_path, "rb") as f:
-                st.download_button("下載 .zip", f, file_name=os.path.basename(zip_path))
+                st.download_button("下載 .zip", f, file_name=os.path.basename(zip_path),
+                                   on_click=_log_action, args=("下載訂單文件 zip", os.path.basename(zip_path)))
     st.divider()
     st.subheader("修改 / 新增訂單資料")
     if not is_unlocked():
@@ -793,6 +812,7 @@ if _show(3):
                 st.session_state.orders_df.loc[edit_rows.index, "Email"] = new_email
                 st.session_state.orders_df.loc[edit_rows.index, "金額"] = new_amount
                 st.session_state.orders_df.loc[edit_rows.index, "狀態"] = new_status
+                _log_action("修改訂單", f"{edit_no} | {new_customer} | 金額 {new_amount:,.2f} | {new_status}")
                 st.success(f"已更新 {edit_no}：客戶 {new_customer}，金額 ${new_amount:,.2f}，狀態 {new_status}")
                 st.rerun()
         st.divider()
@@ -820,11 +840,14 @@ if _show(3):
                 st.session_state.bulk_preview = pd.DataFrame()
                 if dups:
                     st.warning(f"已跳過重複單號：{dups}")
+                _log_action("新增訂單（批量）",
+                            f"新增 {len(to_add)} 張" + (f" | 跳過重複: {dups}" if dups else ""))
                 st.success(f"已新增 {len(to_add)} 張單。")
                 st.rerun()
         if "orders_df" in st.session_state:
             st.download_button("下載 CSV", data=st.session_state.orders_df.to_csv(index=False).encode("utf-8-sig"),
-                               file_name="orders.csv", mime="text/csv", key="download_orders_csv")
+                               file_name="orders.csv", mime="text/csv", key="download_orders_csv",
+                               on_click=_log_action, args=("下載訂單 CSV", "orders.csv"))
         # --- 第二步部門工作台 ---
         _df = st.session_state.orders_df.copy()
         _df["金額"] = pd.to_numeric(_df["金額"], errors="coerce").fillna(0)
@@ -834,7 +857,8 @@ if _show(3):
                                                最近訂單=("日期", "max")).reset_index().sort_values("生意額", ascending=False)
             st.dataframe(_crm, use_container_width=True)
             st.download_button("下載 CRM CSV", data=_crm.to_csv(index=False).encode("utf-8-sig"),
-                               file_name="crm.csv", mime="text/csv", key="dl_crm_csv")
+                               file_name="crm.csv", mime="text/csv", key="dl_crm_csv",
+                               on_click=_log_action, args=("下載 CRM CSV", "crm.csv"))
 
 if _show(4):
   with t4:
@@ -843,6 +867,8 @@ if _show(4):
     st.caption("驗證成功之後，你有權限嘅所有 Confidential 資料夾都可以用，唔使逐個揀。")
     if st.button(T("send_code")):
         res = request_otp(email, demo_mode=True)
+        _log_action("索取登入驗證碼" if res.get("ok") else "索取驗證碼失敗",
+                    "", email=email.strip().lower() or None)
         if res.get("ok"):
             st.session_state.otp_pending = True
             st.session_state.pending_email = email
@@ -855,6 +881,7 @@ if _show(4):
             st.error(res.get("error"))
     if st.session_state.session_token:
         if st.button(T("logout")):
+            _log_action("登出")
             logout(st.session_state.session_token)
             st.session_state.session_token = None
             st.session_state.email = None
@@ -865,6 +892,7 @@ if _show(4):
         if st.button(T("unlock")):
             res = verify_otp(st.session_state.pending_email, code, st.session_state.pending_folder)
             if res.get("ok"):
+                _log_action("登入成功", "解鎖 60 分鐘", email=res["email"])
                 st.session_state.session_token = res["session_token"]
                 st.session_state.email = res["email"]
                 st.query_params["s"] = res["session_token"]
@@ -872,6 +900,8 @@ if _show(4):
                 st.success(f"已解鎖 60 分鐘: {res['folders']}")
                 st.rerun()
             else:
+                _log_action("登入失敗", res.get("error", ""),
+                            email=(st.session_state.pending_email or "").strip().lower() or None)
                 st.error(res.get("error"))
     if st.session_state.session_token:
         chk = check_session(st.session_state.session_token)
@@ -880,12 +910,6 @@ if _show(4):
 
 if t7 is not None:
     with t7:
-        st.subheader("操作紀錄 Action Log（邊個做咗咩）")
-        _logs = st.session_state.get("action_log", [])
-        if _logs:
-            st.dataframe(pd.DataFrame(_logs[::-1]), use_container_width=True)
-        else:
-            st.caption("未有紀錄")
         _dept_pages = {
             "Sales": ("Sales 工作台 — CRM / 商機 / 報價", ["客戶", "聯絡人", "商機階段", "報價金額", "生意額", "最近跟進", "下一步", "Commission", "信用額"]),
             "Marketing": ("Marketing 工作台 — 活動 / 名單 / 成效", ["宣傳活動", "日期", "渠道", "名單來源", "查詢數", "成交數", "成本", "備註"]),
@@ -906,13 +930,16 @@ if t7 is not None:
             _up = _top1.file_uploader("Upload CSV", type=["csv"], key=f"upload_{_d}")
             _top2.markdown("Download CSV")
             _top2.download_button("⬇ Download CSV", use_container_width=True, data=st.session_state[_key].to_csv(index=False).encode("utf-8-sig"),
-                                  file_name=f"{_d}.csv", mime="text/csv", key=f"dl_top_{_d}")
+                                  file_name=f"{_d}.csv", mime="text/csv", key=f"dl_top_{_d}",
+                                  on_click=_log_action, args=(f"下載 {_d} CSV", f"{_d}.csv"))
             _bank_top = _top3.file_uploader("Upload bank statement (PDF)", type=["pdf"], key=f"bank_top_{_d}") if _d == "Finance" else None
             if _bank_top is not None and st.session_state.get("bank_seen") != (_bank_top.name, _bank_top.size):
                 st.session_state.bank_seen = (_bank_top.name, _bank_top.size)
                 try:
                     from finance_tools import parse_bank_statement_pdf
                     st.session_state[_key] = ensure_workbench(parse_bank_statement_pdf(_bank_top.getvalue()))
+                    _log_action("上載 bank statement PDF",
+                                f"{_bank_top.name} | {len(st.session_state[_key])} 行")
                     st.success(f"{_bank_top.name}: {len(st.session_state[_key])} rows"); st.rerun()
                 except Exception as _e:
                     st.error(str(_e))
@@ -921,6 +948,7 @@ if t7 is not None:
                 try:
                     _new = pd.read_csv(_up, dtype={TX_ID: str}) if _up.name.lower().endswith(".csv") else pd.read_excel(_up)
                     st.session_state[_key] = ensure_workbench(_new)
+                    _log_action(f"上載 {_d} CSV", f"{_up.name} | {len(_new)} 行")
                     st.success(f"{_up.name}: {len(_new)} rows")
                 except Exception as _e:
                     st.error(str(_e))
@@ -931,6 +959,7 @@ if t7 is not None:
                         _df_new = st.session_state[_key].copy()
                         _df_new[_new_col.strip()] = ""
                         st.session_state[_key] = _df_new
+                        _log_action(f"{_d} 新增欄位", _new_col.strip())
                     st.rerun()
             st.session_state[_key] = ensure_workbench(st.session_state[_key])
             _cols_order = ["No."] + [c for c in st.session_state[_key].columns if c != "No."]
@@ -944,6 +973,7 @@ if t7 is not None:
                     for _c in _dfx.columns:
                         _dfx[_c] = pd.to_numeric(_dfx[_c], errors="ignore")
                     st.session_state[_key][_fcol] = _dfx.eval(_fexpr)
+                    _log_action(f"{_d} 套用 Formula", f"{_fcol} = {_fexpr}")
                     st.success("Formula 已套用"); st.rerun()
                 except Exception as _e:
                     st.error(str(_e))
@@ -958,6 +988,7 @@ if t7 is not None:
                 if 0 <= _j < len(_cols):
                     _cols[_i], _cols[_j] = _cols[_j], _cols[_i]
                     st.session_state[_key] = st.session_state[_key][_cols]
+                    _log_action(f"{_d} 移動欄位", f"{_mv_col} {'前移' if _dir < 0 else '後移'}")
             _mv2.markdown("　")
             if _mv2.button("⬅ 前移", key=f"mvleft_{_d}", use_container_width=True):
                 _move(-1); st.rerun()
@@ -985,6 +1016,8 @@ if t7 is not None:
                     _df_att = st.session_state[_key].copy()
                     _df_att.iloc[_att_pos, _df_att.columns.get_loc(ATTACHMENT)] = attachment_names(_store[_tx_id])
                     st.session_state[_key] = _df_att
+                    _log_action(f"{_d} 加 transaction 附件",
+                                f"No. {int(_att_row)} | " + ", ".join(_fn for _fn, _ in _fresh))
                     st.success(f"No. {int(_att_row)}: +{_added}")
             else:
                 st.session_state.pop(_seen_key, None)
@@ -992,35 +1025,48 @@ if t7 is not None:
                 st.caption(T("tx_attachment_list").format(row=int(_att_row)))
                 for _fn, _fb in list(_store[_tx_id]):
                     _dl_col, _rm_col = st.columns([5, 1])
-                    _dl_col.download_button(_fn, data=_fb, file_name=_fn, key=f"attdl_{_d}_{_tx_id}_{file_key(_fn, _fb)[:12]}")
+                    _dl_col.download_button(_fn, data=_fb, file_name=_fn, key=f"attdl_{_d}_{_tx_id}_{file_key(_fn, _fb)[:12]}",
+                                            on_click=_log_action,
+                                            args=(f"下載 {_d} transaction 附件", f"No. {int(_att_row)} | {_fn}"))
                     if _rm_col.button(T("remove"), key=f"attrm_{_d}_{_tx_id}_{file_key(_fn, _fb)[:12]}"):
                         _store[_tx_id] = [(n, b) for n, b in _store[_tx_id] if file_key(n, b) != file_key(_fn, _fb)]
                         _df_att = st.session_state[_key].copy()
                         _df_att.iloc[_att_pos, _df_att.columns.get_loc(ATTACHMENT)] = attachment_names(_store[_tx_id])
                         st.session_state[_key] = _df_att
+                        _log_action(f"{_d} 刪除 transaction 附件", f"No. {int(_att_row)} | {_fn}")
                         st.rerun()
             _editor_df = st.session_state[_key][_show_cols] if _show_cols else st.session_state[_key]
             _edited_raw = st.data_editor(_editor_df, num_rows="dynamic", use_container_width=True,
                                          key=f"editor_{_d}",
                                          column_config={c: st.column_config.TextColumn(c, disabled=True)
                                                         for c in MANAGED_COLS if c in _editor_df.columns})
+            _cell_changes = count_cell_changes(
+                _editor_df.fillna("").astype(str).values.tolist(),
+                _edited_raw.fillna("").astype(str).values.tolist())
+            if _cell_changes:
+                _log_action(f"{_d} 表格修改", f"改咗 {_cell_changes} 格")
             st.session_state[_key] = sync_editor(st.session_state[_key], _edited_raw)
             _edited = st.session_state[_key]
             st.download_button(f"{_d} {T('download_csv')}", data=_edited.to_csv(index=False).encode("utf-8-sig"),
-                               file_name=f"{_d}.csv", mime="text/csv", key=f"dl_{_d}_csv")
+                               file_name=f"{_d}.csv", mime="text/csv", key=f"dl_{_d}_csv",
+                               on_click=_log_action, args=(f"下載 {_d} CSV", f"{_d}.csv"))
             _s1, _s2 = st.columns(2)
             _sort_col = _s1.selectbox("排序 Sort by", list(_edited.columns), key=f"sort_{_d}")
             if _s2.button("排序", key=f"sortbtn_{_d}"):
                 st.session_state[_key] = _edited.sort_values(_sort_col, na_position="last").reset_index(drop=True)
+                _log_action(f"{_d} 排序", _sort_col)
                 st.rerun()
             if st.button("Save（加入原本 record 之後）", key=f"saveappend_{_d}"):
                 _saved_key = f"saved_{_d}"
                 st.session_state[_saved_key], _added_n, _skipped_n = append_saved(
                     st.session_state.get(_saved_key), _edited)
+                _log_action(f"{_d} Save record",
+                            f"共 {len(st.session_state[_saved_key])} 行 | 新增 {_added_n} | 跳過 {_skipped_n}")
                 st.success(f"已 save，共 {len(st.session_state[_saved_key])} 行（新增 {_added_n}，已存在跳過 {_skipped_n}）")
             if f"saved_{_d}" in st.session_state:
                 st.download_button("Download saved CSV", data=st.session_state[f"saved_{_d}"].to_csv(index=False).encode("utf-8-sig"),
-                                   file_name=f"{_d}_saved.csv", mime="text/csv", key=f"dlsaved_{_d}")
+                                   file_name=f"{_d}_saved.csv", mime="text/csv", key=f"dlsaved_{_d}",
+                                   on_click=_log_action, args=(f"下載 {_d} saved CSV", f"{_d}_saved.csv"))
             st.caption("顯示欄位：撳 x 收起，想再顯示撳下拉揀返；拖拉標籤可調前後次序。")
             st.markdown("**修改一列（垂直填寫）Edit row**")
             _row_idx = st.number_input("第幾列 Row", min_value=0, max_value=max(len(_edited)-1,0), value=0, key=f"editrow_{_d}")
@@ -1034,11 +1080,14 @@ if t7 is not None:
                     st.caption(T("tx_attachment_list").format(row=int(_row_idx) + 1))
                     for _fn, _fb in _row_files:
                         st.download_button(_fn, data=_fb, file_name=_fn,
-                                           key=f"vedit_attdl_{_d}_{_row_tx}_{file_key(_fn, _fb)[:12]}")
+                                           key=f"vedit_attdl_{_d}_{_row_tx}_{file_key(_fn, _fb)[:12]}",
+                                           on_click=_log_action,
+                                           args=(f"下載 {_d} transaction 附件", _fn))
                 st.caption(T("tx_add_attachment_hint"))
                 if st.button("儲存修改 Save", key=f"vsave_{_d}"):
                     for _c, _v in _vals.items():
                         st.session_state[_key].iloc[int(_row_idx), st.session_state[_key].columns.get_loc(_c)] = _v
+                    _log_action(f"{_d} 修改一列", f"第 {int(_row_idx) + 1} 列")
                     st.success("已儲存"); st.rerun()
             if _d == "Finance":
                 from finance_tools import receivables as _receivables, payroll as _payroll_calc
@@ -1055,7 +1104,8 @@ if t7 is not None:
                 st.dataframe(_bs, use_container_width=True)
                 st.download_button(f"Balance Sheet {T('download_csv')}",
                                    data=_bs.to_csv(index=False).encode("utf-8-sig"),
-                                   file_name="balance_sheet.csv", mime="text/csv", key="dl_bs_csv")
+                                   file_name="balance_sheet.csv", mime="text/csv", key="dl_bs_csv",
+                                   on_click=_log_action, args=("下載 Balance Sheet CSV", "balance_sheet.csv"))
                 st.subheader(T("receivables"))
                 _orders_src = st.session_state.get("orders_df")
                 if _orders_src is None or _orders_src.empty:
@@ -1067,7 +1117,8 @@ if t7 is not None:
                           f"HK${_rec.loc[_rec['收款狀態'] == '未收', '金額'].sum():,.0f}")
                 st.download_button(f"{T('receivables')} {T('download_csv')}",
                                    data=_rec.to_csv(index=False).encode("utf-8-sig"),
-                                   file_name="receivables.csv", mime="text/csv", key="dl_rec_csv")
+                                   file_name="receivables.csv", mime="text/csv", key="dl_rec_csv",
+                                   on_click=_log_action, args=("下載應收 CSV", "receivables.csv"))
                 st.subheader(T("payroll"))
                 st.caption(T("payroll_note"))
                 _pay = st.data_editor(pd.DataFrame([{"員工": "", "基本薪金": 0, "Bonus": 0, "Commission": 0,
@@ -1078,7 +1129,8 @@ if t7 is not None:
                     st.dataframe(_p, use_container_width=True)
                     st.download_button(f"{T('payroll')} {T('download_csv')}",
                                        data=_p.to_csv(index=False).encode("utf-8-sig"),
-                                       file_name="payroll.csv", mime="text/csv", key="dl_pay_csv")
+                                       file_name="payroll.csv", mime="text/csv", key="dl_pay_csv",
+                                       on_click=_log_action, args=("下載出糧 CSV", "payroll.csv"))
             st.divider()
 
 if t6 is not None:
@@ -1097,11 +1149,28 @@ if t6 is not None:
         st.dataframe(_dash, use_container_width=True)
         _buf = io.BytesIO(); _dash.to_excel(_buf, index=False)
         st.download_button("下載 Dashboard CSV", data=_dash.to_csv(index=False).encode("utf-8-sig"),
-                           file_name="dashboard.csv", mime="text/csv", key="dl_dash_csv")
+                           file_name="dashboard.csv", mime="text/csv", key="dl_dash_csv",
+                           on_click=_log_action, args=("下載 Dashboard CSV", "dashboard.csv"))
 
 if t5 is not None:
     with t5:
         st.subheader(T("admin"))
+        st.markdown("### 🧾 操作紀錄（邊個做咗咩）")
+        st.caption("記錄每個人嘅登入、查詢、上載、修改、save 同下載。淨係 Admin 睇到。"
+                   "紀錄暫存喺伺服器，app restart / redeploy 之後會清空，未駁 Drive 永久保存。")
+        _all_logs = read_records(ACTION_LOG_PATH, limit=2000)
+        _log_emails = sorted({r["email"] for r in _all_logs})
+        _log_who = st.selectbox("邊個人", ["全部人"] + _log_emails, key="action_log_who")
+        _shown_logs = [r for r in _all_logs if _log_who == "全部人" or r["email"] == _log_who][:500]
+        if _shown_logs:
+            st.dataframe(pd.DataFrame(_shown_logs), use_container_width=True)
+            st.download_button("⬇ 下載操作紀錄 CSV",
+                               data=pd.DataFrame(_shown_logs).to_csv(index=False).encode("utf-8-sig"),
+                               file_name="action_log.csv", mime="text/csv", key="dl_action_log",
+                               on_click=_log_action, args=("下載操作紀錄 CSV", _log_who))
+        else:
+            st.caption("未有紀錄")
+        st.divider()
         from access_settings import load_settings, save_settings
         settings = load_settings(force=True)
         st.caption("淨係 Confidential 入面嘅 folder 要逐個俾 access right；其他 folder（Shared、2ndBrain_Attachments_ToProcess、2nd_Brain_Master）不限，全部人都可以 access。俾咗權嘅人驗證之後問問題就可以搜尋埋嗰個 Confidential folder；冇權嘅完全唔會出現。改完撳儲存。")
@@ -1166,6 +1235,11 @@ if t5 is not None:
                     "folders": ["confidential/orders", "confidential/contracts"],
                     "admin": False, "steps": [1], "dept": "全部"}
             ok, err = save_settings(new_settings)
+            _log_action("儲存 access right 設定" if ok else "儲存 access right 失敗",
+                        f"共 {len(new_settings)} 個 email"
+                        + (f" | 新增 {new_email.strip().lower()}" if new_email.strip() else "")
+                        + (f" | 刪除 {', '.join(remove_emails)}" if remove_emails else "")
+                        + ("" if ok else f" | {err}"))
             if ok:
                 st.success("已儲存。新 email 即刻可以喺「登入」頁索取驗證碼，驗證之後就可以搜尋佢有權嘅 folder。")
                 st.rerun()
