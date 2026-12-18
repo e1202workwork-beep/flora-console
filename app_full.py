@@ -1098,6 +1098,13 @@ if t7 is not None:
                 if _drive and _drive.get("csv"):
                     import io as _io
                     st.session_state[_key] = pd.read_csv(_io.StringIO(_drive["csv"]), dtype=str).fillna("")
+                elif _d == "價格表":
+                    _rows=[]
+                    for _cat,_opts in [("款式",STYLE_PRICE),("箱形",BOX_PRICE),("尺寸",SIZE_PRICE),("瞻仰鏡架",MIRROR_PRICE),("棺材保護套",COVER_PRICE)]:
+                        for _item,_price in _opts.items(): _rows.append({"類別":_cat,"項目":_item,"價錢":_price})
+                    _rows += [{"類別":"名牌","項目":"要","價錢":150},{"類別":"名牌","項目":"不要","價錢":0},{"類別":"把手","項目":"要","價錢":0},{"類別":"把手","項目":"不要","價錢":0}]
+                    _rows += [{"類別":"襯布","項目":c,"價錢":0} for c in ["白色","香檳色","黃色","白色 / 香檳色"]]
+                    st.session_state[_key] = pd.DataFrame(_rows)
                 else:
                     st.session_state[_key] = pd.DataFrame([{c: "" for c in _cols}])
             st.session_state[_key] = ensure_workbench(st.session_state[_key])
