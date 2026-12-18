@@ -1119,7 +1119,7 @@ if t7 is not None:
                 st.session_state[_key] = _edited.sort_values(_sort_col, na_position="last").reset_index(drop=True)
                 _log_action(f"{_d} 排序", _sort_col)
                 st.rerun()
-            if st.button("Save（加入原本 record 之後）", key=f"saveappend_{_d}"):
+            if st.button("儲存（加入原本紀錄之後）", key=f"saveappend_{_d}"):
                 _saved_key = f"saved_{_d}"
                 st.session_state[_saved_key], _added_n, _skipped_n = append_saved(
                     st.session_state.get(_saved_key), _edited)
