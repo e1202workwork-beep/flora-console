@@ -165,7 +165,7 @@ def upsert_saved(saved, current):
                           ignore_index=True)
     return ensure_workbench(saved), added, updated, blank
 
-from sales_docs import (casket_invoice_html, casket_production_html, casket_total,
+from sales_docs import (BOX_PRICE, COVER_PRICE, MIRROR_PRICE, SIZE_PRICE, STYLE_PRICE, casket_invoice_html, casket_production_html, casket_total,
                         service_delivery_html, service_invoice_html)
 from crm_tools import CRM_COLS, apply_customer, customer_options
 
@@ -1253,6 +1253,7 @@ if t7 is not None:
                     _newrow=st.session_state[_key].iloc[[int(_cp_row)-1]].copy()
                     st.session_state[_key]=pd.concat([st.session_state[_key],_newrow],ignore_index=True)
                     st.rerun()
+            _filt = st.text_input("篩選 Filter", key=f"filter_{_d}", placeholder="輸入關鍵字篩選")
             _editor_df = (st.session_state[_key][_show_cols] if _show_cols else st.session_state[_key]).copy()
             for _c in _editor_df.columns:
                 if any(k in str(_c).lower() for k in ("date","日期","due")):
@@ -1260,7 +1261,8 @@ if t7 is not None:
             _edited_raw = st.data_editor(_editor_df, num_rows="dynamic", use_container_width=True,
                                          key=f"editor_{_d}",
                                          column_config={**{c: st.column_config.TextColumn(c, disabled=True) for c in MANAGED_COLS if c in _editor_df.columns},
-                                                        **{c: st.column_config.DateColumn(c, format="YYYY-MM-DD") for c in _editor_df.columns if any(k in str(c).lower() for k in ("date","日期","due"))}})
+                                                        **{c: st.column_config.DateColumn(c, format="YYYY-MM-DD") for c in _editor_df.columns if any(k in str(c).lower() for k in ("date","日期","due"))},
+                                                        **({c: st.column_config.SelectboxColumn(c, options=list(opts)) for c, opts in {"款式":STYLE_PRICE,"箱形":BOX_PRICE,"尺寸":SIZE_PRICE,"瞻仰鏡架":MIRROR_PRICE,"棺材保護套":COVER_PRICE,"名牌":["要","不要"],"把手":["要","不要"],"襯布":["要","不要"]}.items() if c in _editor_df.columns} if _d=="Sales棺材" else {})})
             _cell_changes = count_cell_changes(
                 _editor_df.fillna("").astype(str).values.tolist(),
                 _edited_raw.fillna("").astype(str).values.tolist())
