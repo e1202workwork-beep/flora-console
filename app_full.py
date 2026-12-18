@@ -1278,10 +1278,11 @@ if t7 is not None:
                            + (f"（空白行剔走 {_blank_n}）" if _blank_n else ""))
                 st.caption("已儲存版本暫存喺今次使用期間；要長遠保留，請下載已儲存 CSV，"
                            "下次上載返。未駁 Drive 永久保存，重新整理頁面會冇。")
-            _s1, _s2 = st.columns(2)
-            _sort_col = _s1.selectbox("排序", list(_edited.columns), key=f"sort_{_d}")
-            if _s2.button("排序", key=f"sortbtn_{_d}"):
-                st.session_state[_key] = _edited.sort_values(_sort_col, na_position="last").reset_index(drop=True)
+            _s1, _s2, _s3 = st.columns(3)
+            _sort_col = _s1.selectbox("排序 Sorting", list(_edited.columns), key=f"sort_{_d}")
+            _sort_dir = _s2.selectbox("升 / 降", ["升序 Asc", "降序 Desc"], key=f"sortdir_{_d}")
+            if _s3.button("排序", key=f"sortbtn_{_d}"):
+                st.session_state[_key] = _edited.sort_values(_sort_col, ascending=_sort_dir.startswith("升"), na_position="last").reset_index(drop=True)
                 _log_action(f"{_d} 排序", _sort_col)
                 st.rerun()
             st.caption("顯示欄位：點擊 x 隱藏，如需再次顯示請於下拉選單選擇；拖曳標籤可調整次序。")
