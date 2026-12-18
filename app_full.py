@@ -938,6 +938,11 @@ if t7 is not None:
             if _key not in st.session_state:
                 st.session_state[_key] = pd.DataFrame([{c: "" for c in _cols}])
             st.session_state[_key] = ensure_workbench(st.session_state[_key])
+            if _d in ("Sales", "Sales棺材") and "dept_CRM" in st.session_state and len(st.session_state["dept_CRM"]):
+                _crm = st.session_state["dept_CRM"]
+                _cust_name = st.selectbox("揀客戶（自動填資料）", [""] + list(_crm.iloc[:,0].astype(str)), key=f"custsel_{_d}")
+                if _cust_name:
+                    st.caption("客戶資料：" + " | ".join(str(v) for v in _crm[_crm.iloc[:,0].astype(str)==_cust_name].iloc[0].values))
             _top1, _top2, _top3 = st.columns(3)
             _up = _top1.file_uploader("上載 CSV", type=["csv"], key=f"upload_{_d}")
             _top2.markdown("下載 CSV")
