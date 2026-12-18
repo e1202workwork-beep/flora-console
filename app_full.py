@@ -1129,7 +1129,12 @@ if t7 is not None:
                 st.session_state[f"upload_seen_{_d}"] = (_up.name, _up.size)
                 try:
                     _new = pd.read_csv(_up, dtype={TX_ID: str}) if _up.name.lower().endswith(".csv") else pd.read_excel(_up)
-                    st.session_state[_key] = ensure_workbench(_new)
+                    _new = ensure_workbench(_new)
+                    _existing_ids = set(st.session_state[_key][TX_ID].astype(str)) if TX_ID in st.session_state[_key].columns else set()
+                    _dup = [i for i in _new[TX_ID].astype(str) if i in _existing_ids]
+                    if _dup: st.warning(f"重複 Transaction ID（{len(_dup)} 個），已跳過重複行：{', '.join(_dup[:5])}")
+                    _new = _new[~_new[TX_ID].astype(str).isin(_existing_ids)]
+                    st.session_state[_key] = ensure_workbench(pd.concat([st.session_state[_key], _new], ignore_index=True))
                     _drive_worksheet("save_worksheet", _d, st.session_state[_key].to_csv(index=False))
                     _log_action(f"上載 {_d} CSV", f"{_up.name} | {len(_new)} 行")
                     st.success(f"{_up.name}: {len(_new)} rows")
@@ -1145,7 +1150,7 @@ if t7 is not None:
                         _log_action(f"{_d} 新增欄位", _new_col.strip())
                     st.rerun()
             st.session_state[_key] = ensure_workbench(st.session_state[_key])
-            _cols_order = ["No."] + [c for c in st.session_state[_key].columns if c != "No."]
+            _cols_order = ["No.", TX_ID] + [c for c in st.session_state[_key].columns if c not in ("No.", TX_ID)]
             st.session_state[_key] = st.session_state[_key][_cols_order]
             if _d == "Sales棺材":
                 # 舊欄名遷移 + price list 自動計單價/總額 (唔使人手填)
@@ -1180,7 +1185,7 @@ if t7 is not None:
             _all_cols = list(st.session_state[_key].columns)
             _show_cols = st.multiselect("顯示欄位", _all_cols,
                                         default=_all_cols, key=f"showcols_{_d}_{len(_all_cols)}")
-            if _d not in ("CRM","Sales","Sales棺材","月結"):
+            if _d not in ("CRM","月結","價格表"):
                 st.markdown("**" + T("tx_attachments") + "**")
                 st.caption(T("tx_attachments_note"))
                 _att1, _att2 = st.columns([1, 3])
