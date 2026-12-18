@@ -917,7 +917,7 @@ if t7 is not None:
             "Sales": ("Sales — 其他產品 / 服務", ["Invoice Date","Customer","Address","Address 2","Country","Tel","Email","Attn","Invoice No.","Delivery Note No.","PO No.","General description","Item","Description","Unit Price","Qty","Amt","Currency","Payment due","Paid date","Paid Amount","Status"]),
             # 棺材: 欄位跟棺checklist, 單價/總額由 price list 公式自動計
             "Sales棺材": ("Sales — 棺材", ["訂購日期","客戶","聯絡人","電話","款式","數量","箱形","尺寸","把手","瞻仰鏡架","名牌","襯布","棺材保護套","先人名字","轉運站/送貨","送貨日期","時間","送貨地址","提貨日期","Date of INV","INV NO.","單價(自動)","總額(自動)","生產單編號","Remarks","Paid"]),
-            "CRM": ("CRM 客戶", ["Customer","Address","Country","Tel.","Email","Attention","公司名稱","聯絡人","聯絡電話","送貨地址","Short form"]),
+            "CRM": ("客戶資料", ["客戶名稱","地址","國家/地區","電話","電郵","聯絡人","送貨地址","簡稱","付款條款","備註"]),
             "月結": ("月結表", ["客戶","發票單號","訂單日期","發票日期","貨幣","金額","發貨日期","已付/未付","備註"]),
             "Marketing": ("Marketing 工作台 — 活動 / 名單 / 成效", ["宣傳活動", "日期", "渠道", "名單來源", "查詢數", "成交數", "成本", "備註"]),
             "Finance": ("開訂單", __import__("finance_tools").FINANCE_COLS),
