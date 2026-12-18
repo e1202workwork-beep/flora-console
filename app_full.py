@@ -22,13 +22,6 @@ from llm_qa import ask_llm, get_api_key
 from drive_upload import upload_to_drive, drive_configured
 from mail_merge import batch_merge, filter_orders, load_orders, parse_bulk_orders, row_to_context, validate_orders
 from action_log import append_record, count_cell_changes, make_record, read_records
-"""部門工作台純邏輯: 每筆 transaction 穩定 ID + 附件綁定。
-
-附件唔可以用行號做 key: 排序、save-append、重新 import 之後行號會變,
-invoice/receipt 會掛去另一筆 transaction。改用 Transaction ID 綁定,
-排序/移動欄/隱藏欄都唔影響。CSV 保留 Transaction ID, 之後駁 Drive
-持久化嗰陣可以靠 ID 搵返附件。
-"""
 import hashlib
 import uuid
 
