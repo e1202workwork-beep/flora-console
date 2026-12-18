@@ -10,7 +10,7 @@ DEFAULT_SETTINGS = {
     "e.workwork@gmail.com": {
         "folders": ["confidential/orders", "confidential/contracts"], "admin": False, "steps": [1], "dept": "全部"},
     "eric.see1202@gmail.com": {
-        "folders": ["confidential/orders"], "admin": False, "steps": [1], "dept": "全部"},
+        "folders": ["confidential/orders", "confidential/contracts", "confidential/whatsapp"], "admin": True, "steps": [1,2,3], "dept": "全部"},
 }
 
 _cache = {"ts": 0, "data": None}
