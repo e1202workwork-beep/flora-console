@@ -633,14 +633,14 @@ if _is_admin:
         key="present_mode")
     _visible = {"all": [1, 2, 3, 7, 6, 4, 5], "search": [1, 2, 4, 5],
                 "ops": [3, 7, 4, 5], "dashboard": [6, 4, 5]}[_present]
-    if not _can_orders:
+    if not _can_orders or _dept_view == "Sales":
         _visible = [i for i in _visible if i != 3]
 elif st.session_state.get("session_token") and check_session(st.session_state.session_token).get("ok"):
     _allowed = [4]
     if 1 in _user_steps: _allowed += [1, 2]
     if 2 in _user_steps:
         _allowed += [7]
-        if _can_orders: _allowed += [3]
+        if _can_orders and _dept_view != "Sales": _allowed += [3]
     if 3 in _user_steps: _allowed += [6]
     _visible = sorted(set(_allowed))
 else:
@@ -1252,9 +1252,10 @@ if t7 is not None:
                 _log_action(f"{_d} 表格修改", f"改咗 {_cell_changes} 格")
             st.session_state[_key] = sync_editor(st.session_state[_key], _edited_raw)
             _edited = st.session_state[_key]
-            st.download_button(f"{_d} {T('download_csv')}", data=_edited.to_csv(index=False).encode("utf-8-sig"),
-                               file_name=f"{_d}.csv", mime="text/csv", key=f"dl_{_d}_csv",
-                               on_click=_log_action, args=(f"下載 {_d} CSV", f"{_d}.csv"))
+            if _d != "CRM":
+                st.download_button(f"{_d} {T('download_csv')}", data=_edited.to_csv(index=False).encode("utf-8-sig"),
+                                   file_name=f"{_d}.csv", mime="text/csv", key=f"dl_{_d}_csv",
+                                   on_click=_log_action, args=(f"下載 {_d} CSV", f"{_d}.csv"))
             # 每個工作頁做完都有儲存：儲存此工作頁 = 以而家張表為準（修改/刪除都反映）；
             # 加入已儲存紀錄之後 = 新行順序加入、舊行更新（import bank statement 用）
             _sv1, _sv2 = st.columns(2)
@@ -1287,8 +1288,9 @@ if t7 is not None:
                 _log_action(f"{_d} 排序", _sort_col)
                 st.rerun()
             st.caption("顯示欄位：點擊 x 隱藏，如需再次顯示請於下拉選單選擇；拖曳標籤可調整次序。")
-            st.markdown("**修改一列（垂直填寫）Edit row**")
-            _row_idx = st.number_input("第幾列 Row", min_value=0, max_value=max(len(_edited)-1,0), value=0, key=f"editrow_{_d}")
+            st.markdown("**修改一列（垂直填寫）**")
+            _row_no = st.number_input("第幾列", min_value=1, max_value=max(len(_edited),1), value=1, key=f"editrow_{_d}")
+            _row_idx = int(_row_no) - 1
             if len(_edited):
                 _vals = {}
                 for _c in [c for c in _edited.columns if c not in MANAGED_COLS]:
