@@ -23,6 +23,8 @@ from drive_upload import upload_to_drive, drive_configured
 from mail_merge import batch_merge, filter_orders, load_orders, parse_bulk_orders, row_to_context, validate_orders
 from action_log import append_record, count_cell_changes, make_record, read_records
 from workbench_tools import ATTACHMENT, MANAGED_COLS, TX_ID, append_saved, attachment_names, ensure_workbench, file_key, merge_attachments, pad_rows, sync_editor
+from sales_docs import (casket_invoice_html, casket_production_html, casket_total,
+                        service_delivery_html, service_invoice_html)
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 SAMPLE_EXCEL = os.path.join(BASE, "data", "sample_orders.xlsx")
@@ -911,10 +913,10 @@ if _show(4):
 if t7 is not None:
     with t7:
         _dept_pages = {
-            "Sales": ("Sales — Service Invoice", ["Invoice Date","Customer","Invoice No.","General description","Item","Description","Unit Price","Qty","Amt","Currency","Payment Terms","Due Date","Status"]),
-            "Sales棺材": ("Sales — 棺材 Casket", ["訂購日期","客戶","聯絡人","款式","款式$","數量","箱形","箱形$","尺寸","尺寸$","把手","瞻仰鏡架$","名牌","名牌$","襯布","保護套$","總額","送貨日期","送貨地址","提貨日期","狀態","付款狀態"]),
-            "CRM": ("CRM 客戶", ["Customer","Address","Country","Tel.","Email","Attention","公司名稱","聯絡人","聯絡電話","送貨地址","Short form"]),
-            "月結": ("月結表", ["客戶","發票單號","訂單日期","發票日期","貨幣","金額","發貨日期","已付/未付","備註"]),
+            # Service: 一行一個 item, 同 Invoice No. 嘅行生成時自動合併一張單
+            "Sales": ("Sales — Service Invoice", ["Invoice Date","Customer","Address","Address 2","Country","Tel","Email","Attn","Invoice No.","Delivery Note No.","PO No.","General description","Item","Description","Unit Price","Qty","Amt","Currency","Payment due","Paid date","Paid Amount","Status"]),
+            # 棺材: 欄位跟棺checklist, 單價/總額由 price list 公式自動計
+            "Sales棺材": ("Sales — 棺材 Casket", ["訂購日期","客戶","聯絡人","電話","款式","數量","箱形","尺寸","把手","瞻仰鏡架","名牌","襯布","棺材保護套","先人名字","轉運站/送貨","送貨日期","時間","送貨地址","提貨日期","Date of INV","INV NO.","單價(自動)","總額(自動)","生產單編號","Remarks","Paid"]),
             "Marketing": ("Marketing 工作台 — 活動 / 名單 / 成效", ["宣傳活動", "日期", "渠道", "名單來源", "查詢數", "成交數", "成本", "備註"]),
             "Finance": ("Balance Sheet", __import__("finance_tools").FINANCE_COLS),
             "Procurement": ("Procurement 工作台 — 供應商 / 採購 / 收貨", ["供應商", "項目", "報價", "採購單", "收貨狀態", "交貨日期", "付款狀態"]),
@@ -922,6 +924,11 @@ if t7 is not None:
             "Admin": ("Admin 工作台 — 合約 / 審批 / 到期提醒", ["事項", "類別", "到期日", "負責人", "狀態", "提醒", "備註"]),
         }
         _show_depts = [_dept_view]
+        if _dept_view == "Sales":
+            # 棺材係 Sales 入面第二個工作台, 唔係獨立部門 (部門權限照舊)
+            _sales_kind = st.radio("Sales 工作台", ["Service Invoice", "棺材 Casket"],
+                                   horizontal=True, key="sales_kind")
+            _show_depts = ["Sales" if _sales_kind == "Service Invoice" else "Sales棺材"]
         for _d in _show_depts:
             _title, _cols = _dept_pages[_d]
             st.subheader(_title)
@@ -967,6 +974,23 @@ if t7 is not None:
             st.session_state[_key] = ensure_workbench(st.session_state[_key])
             _cols_order = ["No."] + [c for c in st.session_state[_key].columns if c != "No."]
             st.session_state[_key] = st.session_state[_key][_cols_order]
+            if _d == "Sales棺材":
+                # 舊欄名遷移 + price list 自動計單價/總額 (唔使人手填)
+                _mig = {"箱形$": "箱形", "尺寸$": "尺寸", "瞻仰鏡架$": "瞻仰鏡架",
+                        "名牌$": "名牌", "保護套$": "棺材保護套"}
+                _dfm = st.session_state[_key].copy()
+                for _old, _new in _mig.items():
+                    if _old in _dfm.columns and _new not in _dfm.columns:
+                        _dfm = _dfm.rename(columns={_old: _new})
+                for _c in _dept_pages["Sales棺材"][1]:
+                    if _c not in _dfm.columns:
+                        _dfm[_c] = ""
+                _prices = [casket_total(_r) for _r in _dfm.to_dict("records")]
+                _dfm["單價(自動)"] = [f"{u:,.0f}" if u else "" for u, _, _ in _prices]
+                _dfm["總額(自動)"] = [f"{t:,.0f}" if t else "" for _, t, _ in _prices]
+                st.session_state[_key] = ensure_workbench(_dfm)
+                for _w in sorted({w for _, _, ws in _prices for w in ws}):
+                    st.warning(_w)
             _f1, _f2, _f3 = st.columns([1, 2, 1])
             _fcol = _f1.selectbox("Formula 欄", list(st.session_state[_key].columns), key=f"fcol_{_d}")
             _fexpr = _f2.text_input("Formula（例：Bank Saving HKD * -1）", key=f"fexpr_{_d}")
@@ -1093,19 +1117,40 @@ if t7 is not None:
                     _log_action(f"{_d} 修改一列", f"第 {int(_row_idx) + 1} 列")
                     st.success("已儲存"); st.rerun()
             if _d in ("Sales", "Sales棺材") and len(_edited):
-                _doc_row = st.number_input("生成文件行號", min_value=1, value=1, key=f"docrow_{_d}")
-                _r = _edited.iloc[min(int(_doc_row)-1, len(_edited)-1)]
-                _lines = "".join(f"<tr><td>{c}</td><td>{_r[c]}</td></tr>" for c in _edited.columns)
-                _cust = _r.get("Customer", _r.get("客戶", ""))
-                _invno = _r.get("Invoice No.", "")
-                _date = _r.get("Invoice Date", _r.get("訂購日期", ""))
-                _head = f"<p>Customer: {_cust}<br>Date: {_date}<br>INV#: {_invno}</p>"
-                _inv_html = f"<h1>INVOICE</h1>{_head}<table border=1 cellspacing=0 cellpadding=6>{_lines}</table><p>Payment Terms: as agreed</p>"
-                _del_html = f"<h1>Delivery Note 送貨單</h1>{_head}<table border=1 cellspacing=0 cellpadding=6>{_lines}</table><p>Received by: __________ Date: __________</p>"
+                st.markdown("**生成文件 Generate documents**")
+                _doc_row = st.number_input("生成文件行號", min_value=1,
+                                           max_value=len(_edited), value=1,
+                                           key=f"docrow_{_d}")
+                _sel = _edited.iloc[int(_doc_row) - 1]
+                _inv_key = "Invoice No." if _d == "Sales" else "INV NO."
+                _inv_val = str(_sel.get(_inv_key, "")).strip()
+                if _inv_val and _inv_key in _edited.columns:
+                    _group = _edited[_edited[_inv_key].astype(str).str.strip() == _inv_val]
+                else:
+                    _group = _edited.iloc[[int(_doc_row) - 1]]
+                _rows = _group.to_dict("records")
+                st.caption(f"呢張單共 {len(_rows)} 行 (同 {_inv_key} 自動合併)"
+                           if _inv_val else "未填單號, 淨係用揀中嗰行")
+                if _d == "Sales":
+                    _inv_html, _total = service_invoice_html(_rows)
+                    _del_html = service_delivery_html(_rows)
+                else:
+                    _inv_html, _total = casket_invoice_html(_rows)
+                    _del_html = casket_production_html(_rows)
+                st.caption(f"總額 Total: {_total:,.2f}")
                 st.markdown(_inv_html, unsafe_allow_html=True)
                 _dc1, _dc2 = st.columns(2)
-                _dc1.download_button("Download Invoice", data=_inv_html.encode(), file_name="invoice.html", mime="text/html", key=f"dlinv_{_d}")
-                _dc2.download_button("Download 送貨單", data=_del_html.encode(), file_name="delivery_note.html", mime="text/html", key=f"dldel_{_d}")
+                _dc1.download_button("Download Invoice", data=_inv_html.encode("utf-8"),
+                                     file_name=f"invoice_{_inv_val or int(_doc_row)}.html",
+                                     mime="text/html", key=f"dlinv_{_d}",
+                                     on_click=_log_action,
+                                     args=(f"生成 {_d} Invoice", _inv_val))
+                _dc2.download_button("Download 送貨單" if _d == "Sales" else "Download 生產單/送貨清單",
+                                     data=_del_html.encode("utf-8"),
+                                     file_name=f"delivery_{_inv_val or int(_doc_row)}.html",
+                                     mime="text/html", key=f"dldel_{_d}",
+                                     on_click=_log_action,
+                                     args=(f"生成 {_d} 送貨文件", _inv_val))
             if _d == "Finance":
                 from finance_tools import receivables as _receivables, payroll as _payroll_calc
                 from finance_tools import balance_summary as _balance_summary
