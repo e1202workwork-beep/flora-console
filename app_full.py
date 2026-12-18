@@ -1168,46 +1168,47 @@ if t7 is not None:
             _mv3.markdown("　")
             if _mv3.button("後移 ➡", key=f"mvright_{_d}", use_container_width=True):
                 _move(1); st.rerun()
-            st.markdown("**" + T("tx_attachments") + "**")
-            st.caption(T("tx_attachments_note"))
-            _att1, _att2 = st.columns([1, 3])
-            _att_row = _att1.number_input(T("tx_row"), min_value=1, value=1, key=f"attrow_{_d}")
-            if int(_att_row) > len(st.session_state[_key]):
-                st.session_state[_key] = pad_rows(st.session_state[_key], int(_att_row))
-            _att_pos = int(_att_row) - 1
-            _tx_id = str(st.session_state[_key].iloc[_att_pos][TX_ID])
-            _store = st.session_state.setdefault(f"attachments_{_d}", {})
-            _seen_key = f"att_seen_{_d}_{_tx_id}"
-            _att_files = _att2.file_uploader(T("tx_add_attachment"), accept_multiple_files=True, key=f"attup_{_d}_{_tx_id}")
-            if _att_files:
-                _seen = st.session_state.setdefault(_seen_key, set())
-                _fresh = [(f.name, f.getvalue()) for f in _att_files if file_key(f.name, f.getvalue()) not in _seen]
-                for _fn, _fb in _fresh:
-                    _seen.add(file_key(_fn, _fb))
-                if _fresh:
-                    _store[_tx_id], _added = merge_attachments(_store.get(_tx_id, []), _fresh)
-                    _df_att = st.session_state[_key].copy()
-                    _df_att.iloc[_att_pos, _df_att.columns.get_loc(ATTACHMENT)] = attachment_names(_store[_tx_id])
-                    st.session_state[_key] = _df_att
-                    _log_action(f"{_d} 加 transaction 附件",
-                                f"No. {int(_att_row)} | " + ", ".join(_fn for _fn, _ in _fresh))
-                    st.success(f"No. {int(_att_row)}: +{_added}")
-            else:
-                st.session_state.pop(_seen_key, None)
-            if _store.get(_tx_id):
-                st.caption(T("tx_attachment_list").format(row=int(_att_row)))
-                for _fn, _fb in list(_store[_tx_id]):
-                    _dl_col, _rm_col = st.columns([5, 1])
-                    _dl_col.download_button(_fn, data=_fb, file_name=_fn, key=f"attdl_{_d}_{_tx_id}_{file_key(_fn, _fb)[:12]}",
-                                            on_click=_log_action,
-                                            args=(f"下載 {_d} transaction 附件", f"No. {int(_att_row)} | {_fn}"))
-                    if _rm_col.button(T("remove"), key=f"attrm_{_d}_{_tx_id}_{file_key(_fn, _fb)[:12]}"):
-                        _store[_tx_id] = [(n, b) for n, b in _store[_tx_id] if file_key(n, b) != file_key(_fn, _fb)]
+            if _d != "CRM":
+                st.markdown("**" + T("tx_attachments") + "**")
+                st.caption(T("tx_attachments_note"))
+                _att1, _att2 = st.columns([1, 3])
+                _att_row = _att1.number_input(T("tx_row"), min_value=1, value=1, key=f"attrow_{_d}")
+                if int(_att_row) > len(st.session_state[_key]):
+                    st.session_state[_key] = pad_rows(st.session_state[_key], int(_att_row))
+                _att_pos = int(_att_row) - 1
+                _tx_id = str(st.session_state[_key].iloc[_att_pos][TX_ID])
+                _store = st.session_state.setdefault(f"attachments_{_d}", {})
+                _seen_key = f"att_seen_{_d}_{_tx_id}"
+                _att_files = _att2.file_uploader(T("tx_add_attachment"), accept_multiple_files=True, key=f"attup_{_d}_{_tx_id}")
+                if _att_files:
+                    _seen = st.session_state.setdefault(_seen_key, set())
+                    _fresh = [(f.name, f.getvalue()) for f in _att_files if file_key(f.name, f.getvalue()) not in _seen]
+                    for _fn, _fb in _fresh:
+                        _seen.add(file_key(_fn, _fb))
+                    if _fresh:
+                        _store[_tx_id], _added = merge_attachments(_store.get(_tx_id, []), _fresh)
                         _df_att = st.session_state[_key].copy()
                         _df_att.iloc[_att_pos, _df_att.columns.get_loc(ATTACHMENT)] = attachment_names(_store[_tx_id])
                         st.session_state[_key] = _df_att
-                        _log_action(f"{_d} 刪除 transaction 附件", f"No. {int(_att_row)} | {_fn}")
-                        st.rerun()
+                        _log_action(f"{_d} 加 transaction 附件",
+                                    f"No. {int(_att_row)} | " + ", ".join(_fn for _fn, _ in _fresh))
+                        st.success(f"No. {int(_att_row)}: +{_added}")
+                else:
+                    st.session_state.pop(_seen_key, None)
+                if _store.get(_tx_id):
+                    st.caption(T("tx_attachment_list").format(row=int(_att_row)))
+                    for _fn, _fb in list(_store[_tx_id]):
+                        _dl_col, _rm_col = st.columns([5, 1])
+                        _dl_col.download_button(_fn, data=_fb, file_name=_fn, key=f"attdl_{_d}_{_tx_id}_{file_key(_fn, _fb)[:12]}",
+                                                on_click=_log_action,
+                                                args=(f"下載 {_d} transaction 附件", f"No. {int(_att_row)} | {_fn}"))
+                        if _rm_col.button(T("remove"), key=f"attrm_{_d}_{_tx_id}_{file_key(_fn, _fb)[:12]}"):
+                            _store[_tx_id] = [(n, b) for n, b in _store[_tx_id] if file_key(n, b) != file_key(_fn, _fb)]
+                            _df_att = st.session_state[_key].copy()
+                            _df_att.iloc[_att_pos, _df_att.columns.get_loc(ATTACHMENT)] = attachment_names(_store[_tx_id])
+                            st.session_state[_key] = _df_att
+                            _log_action(f"{_d} 刪除 transaction 附件", f"No. {int(_att_row)} | {_fn}")
+                            st.rerun()
             if _d in ("Sales", "Sales棺材"):
                 if "dept_CRM" not in st.session_state:
                     st.session_state["dept_CRM"] = ensure_workbench(
