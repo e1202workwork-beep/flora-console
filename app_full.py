@@ -1074,7 +1074,7 @@ if t7 is not None:
             # 棺材: 欄位跟棺checklist, 單價/總額由 price list 公式自動計
             "Sales棺材": ("Sales — 棺材", ["訂購日期","客戶","聯絡人","電話","款式","數量","箱形","尺寸","把手","瞻仰鏡架","名牌","襯布","棺材保護套","先人名字","轉運站/送貨","送貨日期","時間","送貨地址","提貨日期","Date of INV","INV NO.","單價(自動)","總額(自動)","生產單編號","Remarks","Paid"]),
             "CRM": ("客戶資料", CRM_COLS),
-            "月結": ("月結表", ["客戶","發票單號","訂單日期","發票日期","貨幣","金額","發貨日期","已付/未付","備註"]),
+            "價格表": ("價格表", ["類別","項目","價錢"]), "月結": ("月結表", ["客戶","發票單號","訂單日期","發票日期","貨幣","金額","發貨日期","已付/未付","備註"]),
             "Marketing": ("Marketing 工作台 — 活動 / 名單 / 成效", ["宣傳活動", "日期", "渠道", "名單來源", "查詢數", "成交數", "成本", "備註"]),
             "Finance": ("開訂單", __import__("finance_tools").FINANCE_COLS),
             "Procurement": ("Procurement 工作台 — 供應商 / 採購 / 收貨", ["供應商", "項目", "報價", "採購單", "收貨狀態", "交貨日期", "付款狀態"]),
@@ -1084,10 +1084,10 @@ if t7 is not None:
         _show_depts = [_dept_view]
         if _dept_view == "Sales":
             # 棺材係 Sales 入面第二個工作台, 唔係獨立部門 (部門權限照舊)
-            _sales_kind = st.radio("銷售工作台", ["其他產品 / 服務", "棺材", "客戶資料", "月結表"],
+            _sales_kind = st.radio("銷售工作台", ["其他產品 / 服務", "棺材", "客戶資料", "月結表", "價格表"],
                                    horizontal=True, key="sales_kind")
             _show_depts = [{"其他產品 / 服務": "Sales", "棺材": "Sales棺材",
-                            "客戶資料": "CRM", "月結表": "月結"}[_sales_kind]]
+                            "客戶資料": "CRM", "月結表": "月結", "價格表": "價格表"}[_sales_kind]]
         for _d in _show_depts:
             _title, _cols = _dept_pages[_d]
             st.subheader(_title)
@@ -1246,6 +1246,13 @@ if t7 is not None:
                 else:
                     st.caption("客戶資料未有客：去上面「客戶資料」頁新增或上載 CSV，"
                                "其後於此選擇客戶，即可自動填入地址、電話及聯絡人等資料。")
+            if _d in ("Sales","Sales棺材") and len(st.session_state[_key]):
+                _cp1,_cp2=st.columns(2)
+                _cp_row=_cp1.number_input("複製邊一行做新訂單",min_value=1,max_value=len(st.session_state[_key]),value=1,key=f"copyrow_{_d}")
+                if _cp2.button("複製成行",key=f"copybtn_{_d}"):
+                    _newrow=st.session_state[_key].iloc[[int(_cp_row)-1]].copy()
+                    st.session_state[_key]=pd.concat([st.session_state[_key],_newrow],ignore_index=True)
+                    st.rerun()
             _editor_df = (st.session_state[_key][_show_cols] if _show_cols else st.session_state[_key]).copy()
             for _c in _editor_df.columns:
                 if any(k in str(_c).lower() for k in ("date","日期","due")):
