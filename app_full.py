@@ -1009,7 +1009,7 @@ if _show(4):
   with t4:
     st.subheader(T("login"))
     email = st.text_input("Email", value=st.session_state.email or "", key="confidential_email")
-    st.caption("驗證成功之後，你有權限嘅所有 Confidential 資料夾都可以用，唔使逐個揀。")
+    st.caption("驗證成功後，可使用所有已授權資料夾。")
     if st.button(T("send_code")):
         res = request_otp(email, demo_mode=True)
         _log_action("索取登入驗證碼" if res.get("ok") else "索取驗證碼失敗",
@@ -1109,7 +1109,7 @@ if t7 is not None:
                 except Exception as _e:
                     st.error(str(_e))
             with st.form(key=f"addcol_form_{_d}"):
-                _new_col = st.text_input("新增欄位 Add column", placeholder="欄位名")
+                _new_col = st.text_input("新增欄位", placeholder="欄位名")
                 if st.form_submit_button("＋ 加欄") and _new_col.strip():
                     if _new_col.strip() not in st.session_state[_key].columns:
                         _df_new = st.session_state[_key].copy()
@@ -1138,23 +1138,23 @@ if t7 is not None:
                 for _w in sorted({w for _, _, ws in _prices for w in ws}):
                     st.warning(_w)
             _f1, _f2, _f3 = st.columns([1, 2, 1])
-            _fcol = _f1.selectbox("Formula 欄", list(st.session_state[_key].columns), key=f"fcol_{_d}")
+            _fcol = _f1.selectbox("公式欄位", list(st.session_state[_key].columns), key=f"fcol_{_d}")
             _fexpr = _f2.text_input("Formula（例：Bank Saving HKD * -1）", key=f"fexpr_{_d}")
-            if _f3.button("套用 Formula", key=f"fapply_{_d}") and _fexpr.strip():
+            if _f3.button("套用公式", key=f"fapply_{_d}") and _fexpr.strip():
                 try:
                     _dfx = st.session_state[_key].copy()
                     for _c in _dfx.columns:
                         _dfx[_c] = pd.to_numeric(_dfx[_c], errors="ignore")
                     st.session_state[_key][_fcol] = _dfx.eval(_fexpr)
-                    _log_action(f"{_d} 套用 Formula", f"{_fcol} = {_fexpr}")
+                    _log_action(f"{_d} 套用公式", f"{_fcol} = {_fexpr}")
                     st.success("Formula 已套用"); st.rerun()
                 except Exception as _e:
                     st.error(str(_e))
             _all_cols = list(st.session_state[_key].columns)
-            _show_cols = st.multiselect("顯示欄位 Show columns / 显示列", _all_cols,
+            _show_cols = st.multiselect("顯示欄位", _all_cols,
                                         default=_all_cols, key=f"showcols_{_d}_{len(_all_cols)}")
             _mv1, _mv2, _mv3 = st.columns([2, 1, 1])
-            _mv_col = _mv1.selectbox("移動欄位 Move column", _show_cols or _all_cols, key=f"mvcol_{_d}")
+            _mv_col = _mv1.selectbox("移動欄位", _show_cols or _all_cols, key=f"mvcol_{_d}")
             def _move(_dir):
                 _cols = list(st.session_state[_key].columns)
                 _i = _cols.index(_mv_col); _j = _i + _dir
