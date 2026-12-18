@@ -911,8 +911,8 @@ if _show(4):
 if t7 is not None:
     with t7:
         _dept_pages = {
-            "Sales": ("Sales 工作台", ["Invoice Date","Customer","Invoice No.","General description","Item","Description","Unit Price","Qty","Amt","Currency","Payment Terms","Due Date","Status"]),
-            "Sales棺材": ("棺材 Casket", ["訂購日期","客戶","聯絡人","款式","款式$","數量","箱形","箱形$","尺寸","尺寸$","把手","瞻仰鏡架$","名牌","名牌$","襯布","保護套$","總額","送貨日期","送貨地址","提貨日期","狀態","付款狀態"]),
+            "Sales": ("Sales — Service Invoice", ["Invoice Date","Customer","Invoice No.","General description","Item","Description","Unit Price","Qty","Amt","Currency","Payment Terms","Due Date","Status"]),
+            "Sales棺材": ("Sales — 棺材 Casket", ["訂購日期","客戶","聯絡人","款式","款式$","數量","箱形","箱形$","尺寸","尺寸$","把手","瞻仰鏡架$","名牌","名牌$","襯布","保護套$","總額","送貨日期","送貨地址","提貨日期","狀態","付款狀態"]),
             "Marketing": ("Marketing 工作台 — 活動 / 名單 / 成效", ["宣傳活動", "日期", "渠道", "名單來源", "查詢數", "成交數", "成本", "備註"]),
             "Finance": ("Balance Sheet", __import__("finance_tools").FINANCE_COLS),
             "Procurement": ("Procurement 工作台 — 供應商 / 採購 / 收貨", ["供應商", "項目", "報價", "採購單", "收貨狀態", "交貨日期", "付款狀態"]),
