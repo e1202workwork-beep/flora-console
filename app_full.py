@@ -1173,21 +1173,6 @@ if t7 is not None:
             _all_cols = list(st.session_state[_key].columns)
             _show_cols = st.multiselect("顯示欄位", _all_cols,
                                         default=_all_cols, key=f"showcols_{_d}_{len(_all_cols)}")
-            _mv1, _mv2, _mv3 = st.columns([2, 1, 1])
-            _mv_col = _mv1.selectbox("移動欄位", _show_cols or _all_cols, key=f"mvcol_{_d}")
-            def _move(_dir):
-                _cols = list(st.session_state[_key].columns)
-                _i = _cols.index(_mv_col); _j = _i + _dir
-                if 0 <= _j < len(_cols):
-                    _cols[_i], _cols[_j] = _cols[_j], _cols[_i]
-                    st.session_state[_key] = st.session_state[_key][_cols]
-                    _log_action(f"{_d} 移動欄位", f"{_mv_col} {'前移' if _dir < 0 else '後移'}")
-            _mv2.markdown("　")
-            if _mv2.button("⬅ 前移", key=f"mvleft_{_d}", use_container_width=True):
-                _move(-1); st.rerun()
-            _mv3.markdown("　")
-            if _mv3.button("後移 ➡", key=f"mvright_{_d}", use_container_width=True):
-                _move(1); st.rerun()
             if _d not in ("CRM","Sales","Sales棺材","月結"):
                 st.markdown("**" + T("tx_attachments") + "**")
                 st.caption(T("tx_attachments_note"))
@@ -1235,7 +1220,7 @@ if t7 is not None:
                         pd.DataFrame([{c: "" for c in CRM_COLS}]))
                 _cust_opts = customer_options(
                     st.session_state["dept_CRM"].to_dict("records"))
-                st.markdown("**選擇客戶（來自客戶資料）**")
+                st.markdown("**訂單資料**")
                 if _cust_opts:
                     _cc1, _cc2, _cc3 = st.columns([3, 1, 1])
                     _cust_label = _cc1.selectbox("客戶", [o[0] for o in _cust_opts],
