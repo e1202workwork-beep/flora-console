@@ -1092,7 +1092,8 @@ if t7 is not None:
             _title, _cols = _dept_pages[_d]
             st.subheader(_title)
             _key = f"dept_{_d}"
-            if _key not in st.session_state:
+            if _key not in st.session_state or st.session_state.get(f"drive_loaded_{_d}") is not True:
+                st.session_state[f"drive_loaded_{_d}"] = True
                 _drive = _drive_worksheet("get_worksheet", _d)
                 if _drive and _drive.get("csv"):
                     import io as _io
