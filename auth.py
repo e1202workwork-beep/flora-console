@@ -75,13 +75,13 @@ def request_otp(email, folder="confidential", demo_mode=True):
     if not _whitelist().get(email):
         # 唔透露 folder 是否存在, 只講無權限
         _audit("otp_request_denied_not_allowed", email, folder)
-        return {"ok": False, "error": "此 email 沒有權限存取該 Confidential 區"}
+        return {"ok": False, "error": "此電郵地址沒有權限存取機密資料區"}
 
     times = [t for t in _request_times.get(email, []) if now - t < REQUEST_LIMIT_WINDOW]
     if len(times) >= REQUEST_LIMIT_MAX:
         _lockout_until[email] = now + LOCKOUT_SECONDS
         _audit("otp_request_denied_rate_limit", email, folder)
-        return {"ok": False, "error": "請求太頻密, 已鎖定 15 分鐘"}
+        return {"ok": False, "error": "請求過於頻繁，已暫時鎖定 15 分鐘"}
     times.append(now)
     _request_times[email] = times
 
@@ -106,9 +106,9 @@ def request_otp(email, folder="confidential", demo_mode=True):
                 return {"ok": True, "emailed": True,
                         "expires_in_seconds": OTP_TTL_SECONDS}
             _audit("otp_email_failed", email, folder, err)
-            return {"ok": False, "error": f"驗證碼寄唔出: {err}"}
+            return {"ok": False, "error": f"驗證碼未能寄出：{err}"}
     except Exception as e:
-        return {"ok": False, "error": f"驗證碼寄唔出: {e}"}
+        return {"ok": False, "error": f"驗證碼未能寄出：{e}"}
     if demo_mode:
         return {"ok": True, "demo_code": code, "expires_in_seconds": OTP_TTL_SECONDS}
     return {"ok": True, "expires_in_seconds": OTP_TTL_SECONDS}
@@ -133,14 +133,14 @@ def verify_otp(email, code, folder="confidential"):
         del _otp_store[email]
         _lockout_until[email] = now + LOCKOUT_SECONDS
         _audit("otp_verify_failed_too_many_attempts", email, folder)
-        return {"ok": False, "error": "試太多次, 已鎖定 15 分鐘"}
+        return {"ok": False, "error": "嘗試次數過多，已暫時鎖定 15 分鐘"}
 
     rec["attempts"] += 1
     candidate = hashlib.sha256(str(code).strip().encode()).hexdigest()
     if not hmac.compare_digest(candidate, rec["hash"]):
         remaining = OTP_MAX_ATTEMPTS - rec["attempts"]
         _audit("otp_verify_failed_wrong_code", email, folder, f"剩 {remaining} 次")
-        return {"ok": False, "error": f"驗證碼錯誤, 剩 {remaining} 次機會"}
+        return {"ok": False, "error": f"驗證碼錯誤，尚餘 {remaining} 次嘗試機會"}
 
     del _otp_store[email]
     folders = _whitelist().get(email, [])

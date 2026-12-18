@@ -683,7 +683,7 @@ if _show(1):
             st.caption("詳細篩選、出件請去訂單管理頁。")
             st.divider()
         if not results and order_matches.empty:
-            st.info("搵唔到相關段落, 試下用關鍵字, 或者先去增加知識頁入庫。")
+            st.info("找不到相關段落，請嘗試使用關鍵字，或先於「增加知識」頁匯入資料。")
         # AI 問答: Enter 就直接用 AI 答, 唔使再撳掣。答案 cache 住,
         # 同一條問題 rerun 唔會重問 (慳免費額度); 撳「再問一次」先重新問。
         st.markdown(T("ai_answer"))
@@ -717,7 +717,7 @@ if _show(1):
             # 摘要已經排咗喺最前, 唔好重複俾多次。
             contexts += [c for c in small_files if not c["doc"].endswith("_Summary.txt")]
             if not contexts and order_matches.empty:
-                st.info("冇相關段落俾 AI 參考, 試下用關鍵字先。")
+                st.info("沒有相關段落可供 AI 參考，請嘗試使用關鍵字。")
             else:
                 cache = st.session_state.setdefault("ai_answer_cache", {})
                 if st.button(T("ask_again"), key=f"ai_reask_{q}"):
@@ -735,7 +735,7 @@ if _show(1):
             with st.expander(f"📄 相關段落 (關鍵字搜尋, {len(results[:5])} 段)", expanded=False, key=f"kw_{q}"):
                 for i, r in enumerate(results[:5]):
                     st.markdown(f"**{doc_display_name(r['doc'])}** [{r['level']}] — {r['summary']}")
-                    with st.expander("睇呢段全文", expanded=False, key=f"exp_{q}_{i}"):
+                    with st.expander("查看全文", expanded=False, key=f"exp_{q}_{i}"):
                         st.write(r["text"][:800])
                     if i < len(results[:5]) - 1:
                         st.divider()
@@ -746,7 +746,7 @@ if _show(2):
     st.subheader(T("add_knowledge"))
     level = st.selectbox(T("level"), ["Shared", "Confidential"])
     if level == "Confidential" and not is_unlocked():
-        st.warning("揀 Confidential 要先去「登入」頁用 Email + 驗證碼解鎖, 解鎖後返嚟呢頁。")
+        st.warning("查閱機密資料須先於「登入」頁以電郵及驗證碼解鎖，解鎖後再返回本頁。")
         level = "Shared"
     if level == "Confidential":
         _folders = granted_folders()
@@ -760,9 +760,9 @@ if _show(2):
             format_func=lambda f: "Confidential / " + f.split("/", 1)[1],
             index=_folders.index("confidential/whatsapp")
             if "confidential/whatsapp" in _folders else 0)
-    target = st.selectbox(T("target"), ["Google Drive", "local (暫存, 重開會冇)"])
+    target = st.selectbox(T("target"), ["Google Drive", "本機暫存（重新啟動後消失）"])
     if target == "Google Drive" and not drive_configured():
-        st.warning("未設定 Apps Script (Streamlit Secrets 要加 APPS_SCRIPT_UPLOAD_URL 同 APPS_SCRIPT_UPLOAD_TOKEN), 而家儲存只會入 local 索引, 唔會寫入 Drive。")
+        st.warning("尚未設定 Apps Script（須於 Streamlit Secrets 加入 APPS_SCRIPT_UPLOAD_URL 及 APPS_SCRIPT_UPLOAD_TOKEN），目前只會存入本機索引，不會寫入 Drive。")
     title = st.text_input(T("note_title"), value="會議重點")
     note = st.text_area("文字 Notes (直接輸入或貼上)", height=150)
     if st.button(T("save_note")):
@@ -782,7 +782,7 @@ if _show(2):
         else:
             st.error("請先輸入內容。")
     st.divider()
-    ups = st.file_uploader("或上載檔案 (可揀多個 / zip 會自動解壓; PDF / Word / Excel / txt / csv)",
+    ups = st.file_uploader("或上載檔案（可選擇多個；zip 將自動解壓；支援 PDF／Word／Excel／txt／csv）",
                            type=["pdf", "docx", "xlsx", "csv", "txt", "zip"],
                            accept_multiple_files=True)
     if ups:
@@ -842,7 +842,7 @@ if _show(2):
             if _text:
                 st.session_state["voice_text"] = _text
             else:
-                st.warning("轉唔到文字: " + st.session_state.get("voice_err", "錄音太短/太細聲"))
+                st.warning("未能轉換為文字：" + st.session_state.get("voice_err", "錄音太短或音量太低"))
         if st.session_state.get("voice_text"):
             _vt = st.text_area("語音轉文字 (可改錯字)", value=st.session_state["voice_text"], height=120, key="voice_text_area")
             if st.button("將語音文字入庫"):
@@ -899,8 +899,8 @@ if _show(3):
         if is_unlocked():
             if cols[6].button("修改", key=f"row_edit_{ono}_{row.name}"):
                 st.session_state.edit_order_no = ono
-                st.session_state.edit_notice = f"已揀 {ono}（{row['客戶名稱']}），拉落下面「改緊」嗰度改。"
-                st.toast(f"已揀 {ono}，拉落下面改")
+                st.session_state.edit_notice = f"已選擇 {ono}（{row['客戶名稱']}），請於下方編輯區修改。"
+                st.toast(f"已選擇 {ono}，請於下方修改")
                 st.rerun()
         else:
             cols[6].write("🔒")
@@ -914,7 +914,7 @@ if _show(3):
         st.success("檢查通過。")
     if not filtered.empty:
         st.json(row_to_context(filtered.iloc[0]))
-        sel_idx = st.multiselect("勾選要出件嘅列", options=list(filtered.index), default=list(filtered.index))
+        sel_idx = st.multiselect("勾選要產生文件的列", options=list(filtered.index), default=list(filtered.index))
         if st.button("批量產生 .docx 並打包 .zip"):
             files, zip_path = batch_merge(filtered.loc[sel_idx], SAMPLE_TEMPLATE, os.path.join(BASE, "output"))
             _log_action("批量產生訂單文件", f"{len(files)} 份 .docx / {os.path.basename(zip_path)}")
@@ -925,21 +925,21 @@ if _show(3):
     st.divider()
     st.subheader("修改 / 新增訂單資料")
     if not is_unlocked():
-        st.warning("改單 / 加單要先去「登入」頁用 Email + 驗證碼解鎖，先會出修改掣。「查詢」頁同上面搵單 / 出件唔使解鎖，齋睇得。")
+        st.warning("修改或新增訂單須先於「登入」頁以電郵及驗證碼解鎖，解鎖後才會顯示修改按鈕。「查詢」及上方搜尋、產生文件功能無須解鎖。")
     else:
-        st.caption("改完即時更新上面張表同「查詢」頁搜尋，但只係今次開 app 嗰陣有效；要永久保存，請撳「下載 CSV」，再上載去 GitHub 取代舊檔。")
+        st.caption("修改會即時更新上方表格及「查詢」搜尋，但只於本次使用期間有效；如需永久保存，請下載 CSV 並上載至 GitHub 取代舊檔。")
         if "edit_order_no" not in st.session_state or st.session_state.edit_order_no not in df["訂單編號"].astype(str).tolist():
             st.session_state.edit_order_no = str(df["訂單編號"].iloc[0]) if not df.empty else ""
         status_options = ["待處理", "已確認", "已完成", "已取消"]
         edit_no = st.session_state.edit_order_no
-        st.markdown(f"**改緊：{edit_no}**（撳上面邊行狀態右面嘅「修改」，呢度就出返嗰張單）")
+        st.markdown(f"**正在編輯：{edit_no}**（點擊上方該行狀態右側的「修改」，此處即顯示該訂單）")
         edit_rows = df[df["訂單編號"].astype(str) == edit_no]
         if edit_rows.empty:
-            st.info("撳上面邊行狀態右面嘅「修改」。")
+            st.info("請點擊上方該行狀態右側的「修改」。")
         else:
             edit_row = edit_rows.iloc[0]
             if len(edit_rows) > 1:
-                st.warning(f"呢個單號有 {len(edit_rows)} 行重複，儲存會一次過改晒。")
+                st.warning(f"此單號有 {len(edit_rows)} 行重複，儲存時將一併修改。")
             # key 入面加埋單號, 轉單嗰陣表單會出返嗰張單嘅正確資料, 唔會留住上一張單嘅值
             new_customer = st.text_input("客戶名稱", value=str(edit_row["客戶名稱"]), key=f"edit_customer_{edit_no}")
             new_email = st.text_input("Email", value="" if pd.isna(edit_row["Email"]) else str(edit_row["Email"]), key=f"edit_email_{edit_no}")
@@ -969,14 +969,14 @@ if _show(3):
             preview, skipped = parse_bulk_orders(bulk_text)
             st.session_state.bulk_preview = preview
             if skipped:
-                st.warning(f"有 {len(skipped)} 行認唔到，已跳過：{skipped}")
+                st.warning(f"有 {len(skipped)} 行未能辨識，已跳過：{skipped}")
             if preview.empty:
-                st.error("解析唔到任何訂單，請檢查格式，每行最少要有單號同客戶名。")
+                st.error("未能解析任何訂單，請檢查格式；每行至少須包含單號及客戶名稱。")
         if "bulk_preview" in st.session_state and not st.session_state.bulk_preview.empty:
-            st.markdown("**預覽 — 有錯直接喺格入面改，啱先撳確認新增**")
+            st.markdown("**預覽 — 如有錯誤可直接於格內修改，確認無誤後再按「確認新增」**")
             edited = st.data_editor(st.session_state.bulk_preview, num_rows="dynamic",
                                     use_container_width=True, key="bulk_editor")
-            if st.button("確認新增呢批單", key="confirm_bulk"):
+            if st.button("確認新增此批訂單", key="confirm_bulk"):
                 existing = set(st.session_state.orders_df["訂單編號"].astype(str).tolist())
                 to_add = edited[~edited["訂單編號"].astype(str).isin(existing)]
                 dups = edited[edited["訂單編號"].astype(str).isin(existing)]["訂單編號"].tolist()
@@ -997,7 +997,7 @@ if _show(3):
         _df = st.session_state.orders_df.copy()
         _df["金額"] = pd.to_numeric(_df["金額"], errors="coerce").fillna(0)
         if _dept_view in ("全部部門", "Sales"):
-            st.divider(); st.subheader("Sales CRM — 每個客做咗幾多生意")
+            st.divider(); st.subheader("銷售客戶關係管理 — 各客戶業務概覽")
             _crm = _df.groupby("客戶名稱").agg(訂單數=("訂單編號", "count"), 生意額=("金額", "sum"),
                                                最近訂單=("日期", "max")).reset_index().sort_values("生意額", ascending=False)
             st.dataframe(_crm, use_container_width=True)
@@ -1021,7 +1021,7 @@ if _show(4):
             if res.get("emailed"):
                 st.success("驗證碼已寄去你 email，10 分鐘內有效。")
             else:
-                st.warning(f"Demo 模式驗證碼: {res['demo_code']} (未設定寄信，正式版唔會顯示)")
+                st.warning(f"示範模式驗證碼：{res['demo_code']}（尚未設定寄信，正式版不會顯示）")
         else:
             st.error(res.get("error"))
     if st.session_state.session_token:
@@ -1139,7 +1139,7 @@ if t7 is not None:
                     st.warning(_w)
             _f1, _f2, _f3 = st.columns([1, 2, 1])
             _fcol = _f1.selectbox("公式欄位", list(st.session_state[_key].columns), key=f"fcol_{_d}")
-            _fexpr = _f2.text_input("Formula（例：Bank Saving HKD * -1）", key=f"fexpr_{_d}")
+            _fexpr = _f2.text_input("公式（例：Bank Saving HKD * -1）", key=f"fexpr_{_d}")
             if _f3.button("套用公式", key=f"fapply_{_d}") and _fexpr.strip():
                 try:
                     _dfx = st.session_state[_key].copy()
@@ -1147,7 +1147,7 @@ if t7 is not None:
                         _dfx[_c] = pd.to_numeric(_dfx[_c], errors="ignore")
                     st.session_state[_key][_fcol] = _dfx.eval(_fexpr)
                     _log_action(f"{_d} 套用公式", f"{_fcol} = {_fexpr}")
-                    st.success("Formula 已套用"); st.rerun()
+                    st.success("公式已套用"); st.rerun()
                 except Exception as _e:
                     st.error(str(_e))
             _all_cols = list(st.session_state[_key].columns)
@@ -1214,7 +1214,7 @@ if t7 is not None:
                         pd.DataFrame([{c: "" for c in CRM_COLS}]))
                 _cust_opts = customer_options(
                     st.session_state["dept_CRM"].to_dict("records"))
-                st.markdown("**揀客戶（來自客戶資料）**")
+                st.markdown("**選擇客戶（來自客戶資料）**")
                 if _cust_opts:
                     _cc1, _cc2, _cc3 = st.columns([3, 1, 1])
                     _cust_label = _cc1.selectbox("客戶", [o[0] for o in _cust_opts],
@@ -1239,7 +1239,7 @@ if t7 is not None:
                         st.rerun()
                 else:
                     st.caption("客戶資料未有客：去上面「客戶資料」頁新增或上載 CSV，"
-                               "之後喺度揀客就會自動填地址、電話、聯絡人等。")
+                               "其後於此選擇客戶，即可自動填入地址、電話及聯絡人等資料。")
             _editor_df = st.session_state[_key][_show_cols] if _show_cols else st.session_state[_key]
             _edited_raw = st.data_editor(_editor_df, num_rows="dynamic", use_container_width=True,
                                          key=f"editor_{_d}",
@@ -1286,7 +1286,7 @@ if t7 is not None:
                 st.session_state[_key] = _edited.sort_values(_sort_col, na_position="last").reset_index(drop=True)
                 _log_action(f"{_d} 排序", _sort_col)
                 st.rerun()
-            st.caption("顯示欄位：撳 x 收起，想再顯示撳下拉揀返；拖拉標籤可調前後次序。")
+            st.caption("顯示欄位：點擊 x 隱藏，如需再次顯示請於下拉選單選擇；拖曳標籤可調整次序。")
             st.markdown("**修改一列（垂直填寫）Edit row**")
             _row_idx = st.number_input("第幾列 Row", min_value=0, max_value=max(len(_edited)-1,0), value=0, key=f"editrow_{_d}")
             if len(_edited):
@@ -1327,8 +1327,8 @@ if t7 is not None:
                 else:
                     _group = _edited.iloc[[int(_doc_row) - 1]]
                 _rows = _group.to_dict("records")
-                st.caption(f"呢張單共 {len(_rows)} 行 (同 {_inv_key} 自動合併)"
-                           if _inv_val else "未填單號, 淨係用揀中嗰行")
+                st.caption(f"此訂單共 {len(_rows)} 行（與 {_inv_key} 自動合併）"
+                           if _inv_val else "未填單號，只使用已選擇的一行")
                 if _d == "Sales":
                     _inv_html, _total = service_invoice_html(_rows)
                     _del_html = service_delivery_html(_rows)
@@ -1412,7 +1412,7 @@ if t6 is not None:
         c2.metric("未收款", "HK$—")
         c3.metric("逾期 invoice", "— 張")
         c4.metric("現金流 (3個月)", "—")
-        st.caption(f"而家睇緊：{_dept_view}。老闆睇全部部門，部門主管淨係睇自己部門。")
+        st.caption(f"目前檢視：{_dept_view}。管理層可檢視全部部門，部門主管只可檢視所屬部門。")
         st.write("部門進度、邊度塞車、邊個客拖數最耐 — 之後接真數據。")
         import pandas as _pd
         _dash = _pd.DataFrame([{"部門": d, "收入": "", "未收款": "", "逾期": "", "進度": ""}
@@ -1426,8 +1426,8 @@ if t6 is not None:
 if t5 is not None:
     with t5:
         st.subheader(T("admin"))
-        st.markdown("### 🧾 操作紀錄（邊個做咗咩）")
-        st.caption("記錄每個人嘅登入、查詢、上載、修改、save 同下載。淨係 Admin 睇到。"
+        st.markdown("### 🧾 操作紀錄")
+        st.caption("記錄每位用戶的登入、查詢、上載、修改、儲存及下載。只有管理員可檢視。"
                    "紀錄暫存喺伺服器，app restart / redeploy 之後會清空，未駁 Drive 永久保存。")
         _all_logs = read_records(ACTION_LOG_PATH, limit=2000)
         _log_emails = sorted({r["email"] for r in _all_logs})
@@ -1444,7 +1444,7 @@ if t5 is not None:
         st.divider()
         from access_settings import load_settings, save_settings
         settings = load_settings(force=True)
-        st.caption("淨係 Confidential 入面嘅 folder 要逐個俾 access right；其他 folder（Shared、2ndBrain_Attachments_ToProcess、2nd_Brain_Master）不限，全部人都可以 access。俾咗權嘅人驗證之後問問題就可以搜尋埋嗰個 Confidential folder；冇權嘅完全唔會出現。改完撳儲存。")
+        st.caption("只有機密資料夾須逐一授權；其他資料夾（Shared、2ndBrain_Attachments_ToProcess、2nd_Brain_Master）不設限制。獲授權用戶驗證後可搜尋該機密資料夾，未獲授權者不會看到相關內容。修改後請按「儲存」。")
         FOLDER_LABELS = [
             ("confidential/orders", "Confidential / orders"),
             ("confidential/contracts", "Confidential / contracts"),
@@ -1464,7 +1464,7 @@ if t5 is not None:
                     granted[em].discard(folder_key)
         st.divider()
         st.markdown("### 🪜 步驟 + 部門（每個 email）")
-        st.caption("Step 1 查閱 / Step 1+2 / Step 1+2+3 / 全部（Admin）。部門揀「全部」即係所有部門，揀指定部門即係淨係嗰個部門。")
+        st.caption("第一步查閱／第一至二步／第一至三步／全部（管理員）。部門選擇「全部」即所有部門，選擇指定部門即只限該部門。")
         from access_settings import DEPARTMENTS
         step_choices, dept_choices = {}, {}
         for em in sorted(settings):
@@ -1479,13 +1479,13 @@ if t5 is not None:
                                             index=DEPARTMENTS.index(_d) if _d in DEPARTMENTS else 0,
                                             key=f"acc_dept_{em}")
         st.divider()
-        st.markdown("### 👤 Admin（解鎖之後見到呢一頁）")
+        st.markdown("### 👤 管理員設定")
         for em in sorted(settings):
             admin_flags[em] = st.checkbox(em, value=admin_flags[em],
                                           key=f"acc_admin_{em}")
         st.divider()
         st.markdown("### ➕ 新增 / 刪除 email")
-        new_email = st.text_input("新增 email（預設俾 orders + contracts，whatsapp 要另外剔）",
+        new_email = st.text_input("新增電郵地址（預設授權 orders 及 contracts，whatsapp 須另行勾選）",
                                   key="acc_new_email",
                                   placeholder="例如 kamping.see@gmail.com")
         remove_emails = []
@@ -1512,7 +1512,7 @@ if t5 is not None:
                         + (f" | 刪除 {', '.join(remove_emails)}" if remove_emails else "")
                         + ("" if ok else f" | {err}"))
             if ok:
-                st.success("已儲存。新 email 即刻可以喺「登入」頁索取驗證碼，驗證之後就可以搜尋佢有權嘅 folder。")
+                st.success("已儲存。新電郵地址現可於「登入」頁索取驗證碼，驗證後即可搜尋獲授權的資料夾。")
                 st.rerun()
             else:
                 st.error(f"儲存失敗: {err}")

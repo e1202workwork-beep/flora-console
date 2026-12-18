@@ -46,7 +46,19 @@ def load_settings(force=False):
     if not data:
         data = {k: {"folders": list(v["folders"]), "admin": v["admin"], "steps": v.get("steps",[1,2,3]), "dept": v.get("dept","全部")}
                 for k, v in DEFAULT_SETTINGS.items()}
-    # Admin 唔可以俾舊設定檔鎖喺新 folder (例如 whatsapp) 外面
+    # 電郵一律小寫, 避免 Eric.see1202@ 同 eric.see1202@ 當兩個帳戶
+    data = {(k or "").strip().lower(): dict(v) for k, v in data.items()
+            if isinstance(v, dict)}
+    # 預設全權限帳戶唔可以俾 Drive 舊設定檔降回基本權限:
+    # 舊設定檔存在時 DEFAULT_SETTINGS 原本完全唔會用, 喺度強制合併返。
+    for email, defaults in DEFAULT_SETTINGS.items():
+        if defaults.get("admin"):
+            rights = data.setdefault(email, {})
+            rights["admin"] = True
+            rights["steps"] = [1, 2, 3]
+            rights["dept"] = "全部"
+            rights["folders"] = sorted(set(rights.get("folders", [])) |
+                                        set(defaults["folders"]))
     for rights in data.values():
         if rights.get("admin"):
             rights["folders"] = sorted(set(rights.get("folders", [])) | {
