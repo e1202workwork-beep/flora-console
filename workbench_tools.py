@@ -94,3 +94,56 @@ def append_saved(saved, current):
     fresh = current[~current[TX_ID].isin(known)]
     combined = ensure_workbench(pd.concat([saved, fresh], ignore_index=True))
     return combined, len(fresh), len(current) - len(fresh)
+
+
+def _nonblank_rows(df):
+    """剔走完全空白行（No./Transaction ID/Attachment 唔計內容）。"""
+    out = ensure_workbench(df)
+    content_cols = [c for c in out.columns if c not in MANAGED_COLS]
+    if not content_cols:
+        return out.iloc[0:0].copy(), len(out)
+    mask = out[content_cols].fillna("").astype(str).apply(
+        lambda row: any(v.strip() for v in row), axis=1)
+    kept = ensure_workbench(out[mask].reset_index(drop=True))
+    return kept, int((~mask).sum())
+
+
+def save_snapshot(current):
+    """儲存此工作頁：已儲存版本 = 而家張表（空白行剔走）。
+    回傳 (saved, blank_skipped)。修改、刪除都會反映。"""
+    return _nonblank_rows(current)
+
+
+def upsert_saved(saved, current):
+    """加入已儲存紀錄之後：新 Transaction ID 順序加入原本紀錄之後，
+    已存在嘅 ID 更新內容（唔再跳過，改完再儲存唔會唔見）。
+    唔會刪除已儲存但而家張表冇嘅行（例如再 import 新 bank statement）。
+    回傳 (combined, added, updated, blank_skipped)。"""
+    current, blank = _nonblank_rows(current)
+    if saved is None or len(saved) == 0:
+        return current.copy(), len(current), 0, blank
+    saved, _ = _nonblank_rows(saved)
+    cols = list(saved.columns) + [c for c in current.columns
+                                  if c not in saved.columns]
+    saved = saved.reindex(columns=cols, fill_value="")
+    current = current.reindex(columns=cols, fill_value="")
+    pos = {tx: i for i, tx in enumerate(saved[TX_ID])}
+    added = updated = 0
+    new_rows = []
+    for _, row in current.iterrows():
+        tx = row[TX_ID]
+        if tx in pos:
+            i = pos[tx]
+            if any(str(saved.at[i, c]) != str(row[c])
+                   for c in cols if c != NO):
+                for c in cols:
+                    if c != NO:
+                        saved.at[i, c] = row[c]
+                updated += 1
+        else:
+            new_rows.append(row)
+            added += 1
+    if new_rows:
+        saved = pd.concat([saved, pd.DataFrame(new_rows)],
+                          ignore_index=True)
+    return ensure_workbench(saved), added, updated, blank

@@ -22,7 +22,7 @@ from llm_qa import ask_llm, get_api_key
 from drive_upload import upload_to_drive, drive_configured
 from mail_merge import batch_merge, filter_orders, load_orders, parse_bulk_orders, row_to_context, validate_orders
 from action_log import append_record, count_cell_changes, make_record, read_records
-from workbench_tools import ATTACHMENT, MANAGED_COLS, TX_ID, append_saved, attachment_names, ensure_workbench, file_key, merge_attachments, pad_rows, sync_editor
+from workbench_tools import ATTACHMENT, MANAGED_COLS, TX_ID, append_saved, attachment_names, ensure_workbench, file_key, merge_attachments, pad_rows, save_snapshot, sync_editor, upsert_saved
 from sales_docs import (casket_invoice_html, casket_production_html, casket_total,
                         service_delivery_html, service_invoice_html)
 from crm_tools import CRM_COLS, apply_customer, customer_options
@@ -1113,23 +1113,37 @@ if t7 is not None:
             st.download_button(f"{_d} {T('download_csv')}", data=_edited.to_csv(index=False).encode("utf-8-sig"),
                                file_name=f"{_d}.csv", mime="text/csv", key=f"dl_{_d}_csv",
                                on_click=_log_action, args=(f"下載 {_d} CSV", f"{_d}.csv"))
+            # 每個工作頁做完都有儲存：儲存此工作頁 = 以而家張表為準（修改/刪除都反映）；
+            # 加入已儲存紀錄之後 = 新行順序加入、舊行更新（import bank statement 用）
+            _sv1, _sv2 = st.columns(2)
+            if _sv1.button("儲存此工作頁", key=f"savepage_{_d}", use_container_width=True):
+                _saved_key = f"saved_{_d}"
+                st.session_state[_saved_key], _blank_n = save_snapshot(_edited)
+                _log_action(f"{_d} 儲存此工作頁",
+                            f"共 {len(st.session_state[_saved_key])} 行 | 空白行剔走 {_blank_n}")
+                st.success(f"已儲存此工作頁，共 {len(st.session_state[_saved_key])} 行"
+                           + (f"（空白行剔走 {_blank_n}）" if _blank_n else ""))
+            if _sv2.button("加入已儲存紀錄之後", key=f"saveappend_{_d}", use_container_width=True):
+                _saved_key = f"saved_{_d}"
+                (st.session_state[_saved_key], _added_n,
+                 _updated_n, _blank_n) = upsert_saved(
+                    st.session_state.get(_saved_key), _edited)
+                _log_action(f"{_d} 加入已儲存紀錄",
+                            f"共 {len(st.session_state[_saved_key])} 行 | 新增 {_added_n} | 更新 {_updated_n}")
+                st.success(f"已儲存，共 {len(st.session_state[_saved_key])} 行"
+                           f"（新增 {_added_n}，更新 {_updated_n}）")
+            if f"saved_{_d}" in st.session_state:
+                st.download_button("下載已儲存 CSV", data=st.session_state[f"saved_{_d}"].to_csv(index=False).encode("utf-8-sig"),
+                                   file_name=f"{_d}_saved.csv", mime="text/csv", key=f"dlsaved_{_d}",
+                                   on_click=_log_action, args=(f"下載 {_d} 已儲存 CSV", f"{_d}_saved.csv"))
+                st.caption("已儲存版本暫存喺今次使用期間；要長遠保留，請下載已儲存 CSV，"
+                           "下次上載返。未駁 Drive 永久保存，重新整理頁面會冇。")
             _s1, _s2 = st.columns(2)
-            _sort_col = _s1.selectbox("排序 Sort by", list(_edited.columns), key=f"sort_{_d}")
+            _sort_col = _s1.selectbox("排序", list(_edited.columns), key=f"sort_{_d}")
             if _s2.button("排序", key=f"sortbtn_{_d}"):
                 st.session_state[_key] = _edited.sort_values(_sort_col, na_position="last").reset_index(drop=True)
                 _log_action(f"{_d} 排序", _sort_col)
                 st.rerun()
-            if st.button("儲存（加入原本紀錄之後）", key=f"saveappend_{_d}"):
-                _saved_key = f"saved_{_d}"
-                st.session_state[_saved_key], _added_n, _skipped_n = append_saved(
-                    st.session_state.get(_saved_key), _edited)
-                _log_action(f"{_d} Save record",
-                            f"共 {len(st.session_state[_saved_key])} 行 | 新增 {_added_n} | 跳過 {_skipped_n}")
-                st.success(f"已 save，共 {len(st.session_state[_saved_key])} 行（新增 {_added_n}，已存在跳過 {_skipped_n}）")
-            if f"saved_{_d}" in st.session_state:
-                st.download_button("Download saved CSV", data=st.session_state[f"saved_{_d}"].to_csv(index=False).encode("utf-8-sig"),
-                                   file_name=f"{_d}_saved.csv", mime="text/csv", key=f"dlsaved_{_d}",
-                                   on_click=_log_action, args=(f"下載 {_d} saved CSV", f"{_d}_saved.csv"))
             st.caption("顯示欄位：撳 x 收起，想再顯示撳下拉揀返；拖拉標籤可調前後次序。")
             st.markdown("**修改一列（垂直填寫）Edit row**")
             _row_idx = st.number_input("第幾列 Row", min_value=0, max_value=max(len(_edited)-1,0), value=0, key=f"editrow_{_d}")
@@ -1147,11 +1161,17 @@ if t7 is not None:
                                            on_click=_log_action,
                                            args=(f"下載 {_d} transaction 附件", _fn))
                 st.caption(T("tx_add_attachment_hint"))
-                if st.button("儲存修改 Save", key=f"vsave_{_d}"):
+                if st.button("儲存修改", key=f"vsave_{_d}"):
                     for _c, _v in _vals.items():
                         st.session_state[_key].iloc[int(_row_idx), st.session_state[_key].columns.get_loc(_c)] = _v
-                    _log_action(f"{_d} 修改一列", f"第 {int(_row_idx) + 1} 列")
-                    st.success("已儲存"); st.rerun()
+                    _saved_key = f"saved_{_d}"
+                    (st.session_state[_saved_key], _added_n,
+                     _updated_n, _blank_n) = upsert_saved(
+                        st.session_state.get(_saved_key),
+                        st.session_state[_key])
+                    _log_action(f"{_d} 修改一列並儲存",
+                                f"第 {int(_row_idx) + 1} 列 | 新增 {_added_n} | 更新 {_updated_n}")
+                    st.success("已儲存修改"); st.rerun()
             if _d in ("Sales", "Sales棺材") and len(_edited):
                 st.markdown("**生成文件 Generate documents**")
                 _doc_row = st.number_input("生成文件行號", min_value=1,
@@ -1229,6 +1249,17 @@ if t7 is not None:
                                        data=_p.to_csv(index=False).encode("utf-8-sig"),
                                        file_name="payroll.csv", mime="text/csv", key="dl_pay_csv",
                                        on_click=_log_action, args=("下載出糧 CSV", "payroll.csv"))
+                    if st.button("儲存出糧表", key="save_payroll"):
+                        st.session_state["saved_payroll"] = _pay.copy()
+                        _log_action("儲存出糧表", f"共 {len(_pay)} 行")
+                        st.success(f"已儲存出糧表，共 {len(_pay)} 行")
+                    if "saved_payroll" in st.session_state:
+                        st.download_button("下載已儲存出糧表 CSV",
+                                           data=st.session_state["saved_payroll"].to_csv(index=False).encode("utf-8-sig"),
+                                           file_name="payroll_saved.csv", mime="text/csv",
+                                           key="dl_saved_payroll",
+                                           on_click=_log_action,
+                                           args=("下載已儲存出糧表 CSV", "payroll_saved.csv"))
             st.divider()
 
 if t6 is not None:
