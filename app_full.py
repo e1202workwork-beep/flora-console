@@ -1186,7 +1186,7 @@ if t7 is not None:
             _mv3.markdown("　")
             if _mv3.button("後移 ➡", key=f"mvright_{_d}", use_container_width=True):
                 _move(1); st.rerun()
-            if _d != "CRM":
+            if _d not in ("CRM","Sales","Sales棺材","月結"):
                 st.markdown("**" + T("tx_attachments") + "**")
                 st.caption(T("tx_attachments_note"))
                 _att1, _att2 = st.columns([1, 3])
