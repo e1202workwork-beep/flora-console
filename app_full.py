@@ -914,13 +914,13 @@ if t7 is not None:
     with t7:
         _dept_pages = {
             # Service: 一行一個 item, 同 Invoice No. 嘅行生成時自動合併一張單
-            "Sales": ("Sales — Service Invoice", ["Invoice Date","Customer","Address","Address 2","Country","Tel","Email","Attn","Invoice No.","Delivery Note No.","PO No.","General description","Item","Description","Unit Price","Qty","Amt","Currency","Payment due","Paid date","Paid Amount","Status"]),
+            "Sales": ("Sales — 其他產品 / 服務", ["Invoice Date","Customer","Address","Address 2","Country","Tel","Email","Attn","Invoice No.","Delivery Note No.","PO No.","General description","Item","Description","Unit Price","Qty","Amt","Currency","Payment due","Paid date","Paid Amount","Status"]),
             # 棺材: 欄位跟棺checklist, 單價/總額由 price list 公式自動計
-            "Sales棺材": ("Sales — 棺材 Casket", ["訂購日期","客戶","聯絡人","電話","款式","數量","箱形","尺寸","把手","瞻仰鏡架","名牌","襯布","棺材保護套","先人名字","轉運站/送貨","送貨日期","時間","送貨地址","提貨日期","Date of INV","INV NO.","單價(自動)","總額(自動)","生產單編號","Remarks","Paid"]),
+            "Sales棺材": ("Sales — 棺材", ["訂購日期","客戶","聯絡人","電話","款式","數量","箱形","尺寸","把手","瞻仰鏡架","名牌","襯布","棺材保護套","先人名字","轉運站/送貨","送貨日期","時間","送貨地址","提貨日期","Date of INV","INV NO.","單價(自動)","總額(自動)","生產單編號","Remarks","Paid"]),
             "CRM": ("CRM 客戶", ["Customer","Address","Country","Tel.","Email","Attention","公司名稱","聯絡人","聯絡電話","送貨地址","Short form"]),
             "月結": ("月結表", ["客戶","發票單號","訂單日期","發票日期","貨幣","金額","發貨日期","已付/未付","備註"]),
             "Marketing": ("Marketing 工作台 — 活動 / 名單 / 成效", ["宣傳活動", "日期", "渠道", "名單來源", "查詢數", "成交數", "成本", "備註"]),
-            "Finance": ("Balance Sheet", __import__("finance_tools").FINANCE_COLS),
+            "Finance": ("開訂單", __import__("finance_tools").FINANCE_COLS),
             "Procurement": ("Procurement 工作台 — 供應商 / 採購 / 收貨", ["供應商", "項目", "報價", "採購單", "收貨狀態", "交貨日期", "付款狀態"]),
             "HR": ("HR 工作台 — 員工 / 考勤 / 假期 / MPF", ["員工", "部門", "出勤日數", "假期", "加班時數", "MPF", "通知會計出糧"]),
             "Admin": ("Admin 工作台 — 合約 / 審批 / 到期提醒", ["事項", "類別", "到期日", "負責人", "狀態", "提醒", "備註"]),
@@ -928,9 +928,9 @@ if t7 is not None:
         _show_depts = [_dept_view]
         if _dept_view == "Sales":
             # 棺材係 Sales 入面第二個工作台, 唔係獨立部門 (部門權限照舊)
-            _sales_kind = st.radio("Sales 工作台", ["Service Invoice", "棺材 Casket"],
+            _sales_kind = st.radio("銷售工作台", ["其他產品 / 服務", "棺材"],
                                    horizontal=True, key="sales_kind")
-            _show_depts = ["Sales" if _sales_kind == "Service Invoice" else "Sales棺材"]
+            _show_depts = ["Sales" if _sales_kind == "其他產品 / 服務" else "Sales棺材"]
         for _d in _show_depts:
             _title, _cols = _dept_pages[_d]
             st.subheader(_title)
@@ -939,12 +939,12 @@ if t7 is not None:
                 st.session_state[_key] = pd.DataFrame([{c: "" for c in _cols}])
             st.session_state[_key] = ensure_workbench(st.session_state[_key])
             _top1, _top2, _top3 = st.columns(3)
-            _up = _top1.file_uploader("Upload CSV", type=["csv"], key=f"upload_{_d}")
-            _top2.markdown("Download CSV")
-            _top2.download_button("⬇ Download CSV", use_container_width=True, data=st.session_state[_key].to_csv(index=False).encode("utf-8-sig"),
+            _up = _top1.file_uploader("上載 CSV", type=["csv"], key=f"upload_{_d}")
+            _top2.markdown("下載 CSV")
+            _top2.download_button("⬇ 下載 CSV", use_container_width=True, data=st.session_state[_key].to_csv(index=False).encode("utf-8-sig"),
                                   file_name=f"{_d}.csv", mime="text/csv", key=f"dl_top_{_d}",
                                   on_click=_log_action, args=(f"下載 {_d} CSV", f"{_d}.csv"))
-            _bank_top = _top3.file_uploader("Upload bank statement (PDF)", type=["pdf"], key=f"bank_top_{_d}") if _d == "Finance" else None
+            _bank_top = _top3.file_uploader("上載銀行月結單 (PDF)", type=["pdf"], key=f"bank_top_{_d}") if _d == "Finance" else None
             if _bank_top is not None and st.session_state.get("bank_seen") != (_bank_top.name, _bank_top.size):
                 st.session_state.bank_seen = (_bank_top.name, _bank_top.size)
                 try:
@@ -1166,10 +1166,10 @@ if t7 is not None:
                 _m2.metric(T("expense"), f"HK${_sum['支出']:,.0f}")
                 _m3.metric(T("balance"), f"HK${_sum['結餘']:,.0f}")
                 st.dataframe(_bs, use_container_width=True)
-                st.download_button(f"Balance Sheet {T('download_csv')}",
+                st.download_button(f"開訂單 {T('download_csv')}",
                                    data=_bs.to_csv(index=False).encode("utf-8-sig"),
                                    file_name="balance_sheet.csv", mime="text/csv", key="dl_bs_csv",
-                                   on_click=_log_action, args=("下載 Balance Sheet CSV", "balance_sheet.csv"))
+                                   on_click=_log_action, args=("下載 開訂單 CSV", "balance_sheet.csv"))
                 st.subheader(T("receivables"))
                 _orders_src = st.session_state.get("orders_df")
                 if _orders_src is None or _orders_src.empty:
