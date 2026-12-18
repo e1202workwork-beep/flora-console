@@ -1249,8 +1249,8 @@ if t7 is not None:
             _editor_df = st.session_state[_key][_show_cols] if _show_cols else st.session_state[_key]
             _edited_raw = st.data_editor(_editor_df, num_rows="dynamic", use_container_width=True,
                                          key=f"editor_{_d}",
-                                         column_config={c: st.column_config.TextColumn(c, disabled=True)
-                                                        for c in MANAGED_COLS if c in _editor_df.columns})
+                                         column_config={**{c: st.column_config.TextColumn(c, disabled=True) for c in MANAGED_COLS if c in _editor_df.columns},
+                                                        **{c: st.column_config.DateColumn(c, format="YYYY-MM-DD") for c in _editor_df.columns if any(k in str(c).lower() for k in ("date","日期","due"))}})
             _cell_changes = count_cell_changes(
                 _editor_df.fillna("").astype(str).values.tolist(),
                 _edited_raw.fillna("").astype(str).values.tolist())
