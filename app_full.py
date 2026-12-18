@@ -1246,7 +1246,10 @@ if t7 is not None:
                 else:
                     st.caption("客戶資料未有客：去上面「客戶資料」頁新增或上載 CSV，"
                                "其後於此選擇客戶，即可自動填入地址、電話及聯絡人等資料。")
-            _editor_df = st.session_state[_key][_show_cols] if _show_cols else st.session_state[_key]
+            _editor_df = (st.session_state[_key][_show_cols] if _show_cols else st.session_state[_key]).copy()
+            for _c in _editor_df.columns:
+                if any(k in str(_c).lower() for k in ("date","日期","due")):
+                    _editor_df[_c] = pd.to_datetime(_editor_df[_c], errors="coerce")
             _edited_raw = st.data_editor(_editor_df, num_rows="dynamic", use_container_width=True,
                                          key=f"editor_{_d}",
                                          column_config={**{c: st.column_config.TextColumn(c, disabled=True) for c in MANAGED_COLS if c in _editor_df.columns},
