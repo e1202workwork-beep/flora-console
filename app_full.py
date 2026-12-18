@@ -1258,7 +1258,7 @@ if t7 is not None:
                 _log_action(f"{_d} 表格修改", f"改咗 {_cell_changes} 格")
             st.session_state[_key] = sync_editor(st.session_state[_key], _edited_raw)
             _edited = st.session_state[_key]
-            if _d != "CRM":
+            if _d not in ("CRM","Sales","Sales棺材"):
                 st.download_button(f"{_d} {T('download_csv')}", data=_edited.to_csv(index=False).encode("utf-8-sig"),
                                    file_name=f"{ {'CRM':'crm','Sales':'services','Sales棺材':'lahk'}.get(_d,_d) }_{__import__('datetime').date.today().isoformat()}.csv", mime="text/csv", key=f"dl_{_d}_csv",
                                    on_click=_log_action, args=(f"下載 {_d} CSV", f"{_d}.csv"))
@@ -1288,7 +1288,7 @@ if t7 is not None:
             if len(_edited):
                 _vals = {}
                 for _c in [c for c in _edited.columns if c not in MANAGED_COLS]:
-                    _vals[_c] = st.text_input(str(_c), value=str(_edited.iloc[int(_row_idx)][_c]), key=f"vedit_{_d}_{_c}")
+                    _vals[_c] = st.text_input(str(_c), value=str(_edited.iloc[int(_row_idx)][_c]), key=f"vedit_{_d}_{_row_idx}_{_c}")
                 _row_tx = str(_edited.iloc[int(_row_idx)][TX_ID])
                 _row_files = st.session_state.get(f"attachments_{_d}", {}).get(_row_tx, [])
                 if _row_files:
