@@ -1123,6 +1123,7 @@ if t7 is not None:
                 try:
                     _new = pd.read_csv(_up, dtype={TX_ID: str}) if _up.name.lower().endswith(".csv") else pd.read_excel(_up)
                     st.session_state[_key] = ensure_workbench(_new)
+                    _drive_worksheet("save_worksheet", _d, st.session_state[_key].to_csv(index=False))
                     _log_action(f"上載 {_d} CSV", f"{_up.name} | {len(_new)} 行")
                     st.success(f"{_up.name}: {len(_new)} rows")
                 except Exception as _e:
