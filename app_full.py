@@ -1105,7 +1105,7 @@ if t7 is not None:
             _up = _top1.file_uploader("上載 CSV", type=["csv"], key=f"upload_{_d}")
             _top2.markdown("下載 CSV")
             _top2.download_button("⬇ 下載 CSV", use_container_width=True, data=st.session_state[_key].to_csv(index=False).encode("utf-8-sig"),
-                                  file_name=f"{_d}.csv", mime="text/csv", key=f"dl_top_{_d}",
+                                  file_name=f"{ {'CRM':'crm','Sales':'services','Sales棺材':'lahk'}.get(_d,_d) }_{__import__('datetime').date.today().isoformat()}.csv", mime="text/csv", key=f"dl_top_{_d}",
                                   on_click=_log_action, args=(f"下載 {_d} CSV", f"{_d}.csv"))
             _bank_top = _top3.file_uploader("上載銀行月結單 (PDF)", type=["pdf"], key=f"bank_top_{_d}") if _d == "Finance" else None
             if _bank_top is not None and st.session_state.get("bank_seen") != (_bank_top.name, _bank_top.size):
@@ -1275,7 +1275,7 @@ if t7 is not None:
             _edited = st.session_state[_key]
             if _d != "CRM":
                 st.download_button(f"{_d} {T('download_csv')}", data=_edited.to_csv(index=False).encode("utf-8-sig"),
-                                   file_name=f"{_d}.csv", mime="text/csv", key=f"dl_{_d}_csv",
+                                   file_name=f"{ {'CRM':'crm','Sales':'services','Sales棺材':'lahk'}.get(_d,_d) }_{__import__('datetime').date.today().isoformat()}.csv", mime="text/csv", key=f"dl_{_d}_csv",
                                    on_click=_log_action, args=(f"下載 {_d} CSV", f"{_d}.csv"))
             # 每個工作頁做完都有儲存：儲存此工作頁 = 以而家張表為準（修改/刪除都反映）；
             # 加入已儲存紀錄之後 = 新行順序加入、舊行更新（import bank statement 用）
