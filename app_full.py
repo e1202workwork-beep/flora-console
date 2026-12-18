@@ -25,6 +25,7 @@ from action_log import append_record, count_cell_changes, make_record, read_reco
 from workbench_tools import ATTACHMENT, MANAGED_COLS, TX_ID, append_saved, attachment_names, ensure_workbench, file_key, merge_attachments, pad_rows, sync_editor
 from sales_docs import (casket_invoice_html, casket_production_html, casket_total,
                         service_delivery_html, service_invoice_html)
+from crm_tools import CRM_COLS, apply_customer, customer_options
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 SAMPLE_EXCEL = os.path.join(BASE, "data", "sample_orders.xlsx")
@@ -917,7 +918,7 @@ if t7 is not None:
             "Sales": ("Sales — 其他產品 / 服務", ["Invoice Date","Customer","Address","Address 2","Country","Tel","Email","Attn","Invoice No.","Delivery Note No.","PO No.","General description","Item","Description","Unit Price","Qty","Amt","Currency","Payment due","Paid date","Paid Amount","Status"]),
             # 棺材: 欄位跟棺checklist, 單價/總額由 price list 公式自動計
             "Sales棺材": ("Sales — 棺材", ["訂購日期","客戶","聯絡人","電話","款式","數量","箱形","尺寸","把手","瞻仰鏡架","名牌","襯布","棺材保護套","先人名字","轉運站/送貨","送貨日期","時間","送貨地址","提貨日期","Date of INV","INV NO.","單價(自動)","總額(自動)","生產單編號","Remarks","Paid"]),
-            "CRM": ("客戶資料", ["客戶名稱","地址","國家/地區","電話","電郵","聯絡人","送貨地址","簡稱","付款條款","備註"]),
+            "CRM": ("客戶資料", CRM_COLS),
             "月結": ("月結表", ["客戶","發票單號","訂單日期","發票日期","貨幣","金額","發貨日期","已付/未付","備註"]),
             "Marketing": ("Marketing 工作台 — 活動 / 名單 / 成效", ["宣傳活動", "日期", "渠道", "名單來源", "查詢數", "成交數", "成本", "備註"]),
             "Finance": ("開訂單", __import__("finance_tools").FINANCE_COLS),
@@ -928,9 +929,10 @@ if t7 is not None:
         _show_depts = [_dept_view]
         if _dept_view == "Sales":
             # 棺材係 Sales 入面第二個工作台, 唔係獨立部門 (部門權限照舊)
-            _sales_kind = st.radio("銷售工作台", ["其他產品 / 服務", "棺材"],
+            _sales_kind = st.radio("銷售工作台", ["其他產品 / 服務", "棺材", "客戶資料", "月結表"],
                                    horizontal=True, key="sales_kind")
-            _show_depts = ["Sales" if _sales_kind == "其他產品 / 服務" else "Sales棺材"]
+            _show_depts = [{"其他產品 / 服務": "Sales", "棺材": "Sales棺材",
+                            "客戶資料": "CRM", "月結表": "月結"}[_sales_kind]]
         for _d in _show_depts:
             _title, _cols = _dept_pages[_d]
             st.subheader(_title)
@@ -938,11 +940,6 @@ if t7 is not None:
             if _key not in st.session_state:
                 st.session_state[_key] = pd.DataFrame([{c: "" for c in _cols}])
             st.session_state[_key] = ensure_workbench(st.session_state[_key])
-            if _d in ("Sales", "Sales棺材") and "dept_CRM" in st.session_state and len(st.session_state["dept_CRM"]):
-                _crm = st.session_state["dept_CRM"]
-                _cust_name = st.selectbox("揀客戶（自動填資料）", [""] + list(_crm.iloc[:,0].astype(str)), key=f"custsel_{_d}")
-                if _cust_name:
-                    st.caption("客戶資料：" + " | ".join(str(v) for v in _crm[_crm.iloc[:,0].astype(str)==_cust_name].iloc[0].values))
             _top1, _top2, _top3 = st.columns(3)
             _up = _top1.file_uploader("上載 CSV", type=["csv"], key=f"upload_{_d}")
             _top2.markdown("下載 CSV")
@@ -1069,6 +1066,38 @@ if t7 is not None:
                         st.session_state[_key] = _df_att
                         _log_action(f"{_d} 刪除 transaction 附件", f"No. {int(_att_row)} | {_fn}")
                         st.rerun()
+            if _d in ("Sales", "Sales棺材"):
+                if "dept_CRM" not in st.session_state:
+                    st.session_state["dept_CRM"] = ensure_workbench(
+                        pd.DataFrame([{c: "" for c in CRM_COLS}]))
+                _cust_opts = customer_options(
+                    st.session_state["dept_CRM"].to_dict("records"))
+                st.markdown("**揀客戶（來自客戶資料）**")
+                if _cust_opts:
+                    _cc1, _cc2, _cc3 = st.columns([3, 1, 1])
+                    _cust_label = _cc1.selectbox("客戶", [o[0] for o in _cust_opts],
+                                                 key=f"cust_pick_{_d}")
+                    _cust_row = _cc2.number_input("填入第幾行", min_value=1,
+                                                  value=1, key=f"cust_row_{_d}")
+                    _cc3.markdown("　")
+                    if _cc3.button("自動填入", key=f"cust_apply_{_d}",
+                                   use_container_width=True):
+                        if int(_cust_row) > len(st.session_state[_key]):
+                            st.session_state[_key] = pad_rows(
+                                st.session_state[_key], int(_cust_row))
+                        _cust = dict(_cust_opts[[o[0] for o in _cust_opts]
+                                                .index(_cust_label)][1])
+                        _filled = apply_customer(st.session_state[_key],
+                                                 int(_cust_row) - 1, _cust, _d)
+                        _log_action(f"{_d} 揀客戶自動填入",
+                                    f"{_cust_label} | 第 {int(_cust_row)} 行 | "
+                                    + ", ".join(_filled))
+                        st.success(f"已填入第 {int(_cust_row)} 行："
+                                   + "、".join(_filled))
+                        st.rerun()
+                else:
+                    st.caption("客戶資料未有客：去上面「客戶資料」頁新增或上載 CSV，"
+                               "之後喺度揀客就會自動填地址、電話、聯絡人等。")
             _editor_df = st.session_state[_key][_show_cols] if _show_cols else st.session_state[_key]
             _edited_raw = st.data_editor(_editor_df, num_rows="dynamic", use_container_width=True,
                                          key=f"editor_{_d}",
