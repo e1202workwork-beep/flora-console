@@ -1232,8 +1232,12 @@ if t7 is not None:
                             st.rerun()
             if _d in ("Sales", "Sales棺材"):
                 if "dept_CRM" not in st.session_state:
-                    st.session_state["dept_CRM"] = ensure_workbench(
-                        pd.DataFrame([{c: "" for c in CRM_COLS}]))
+                    _crm_drive = _drive_worksheet("get_worksheet", "CRM")
+                    if _crm_drive and _crm_drive.get("csv"):
+                        import io as _io2
+                        st.session_state["dept_CRM"] = ensure_workbench(pd.read_csv(_io2.StringIO(_crm_drive["csv"]), dtype=str).fillna(""))
+                    else:
+                        st.session_state["dept_CRM"] = ensure_workbench(pd.DataFrame([{c: "" for c in CRM_COLS}]))
                 _cust_opts = customer_options(
                     st.session_state["dept_CRM"].to_dict("records"))
                 st.markdown("**訂單資料**")
@@ -1296,10 +1300,15 @@ if t7 is not None:
             for _c in _editor_df.columns:
                 if any(k in str(_c).lower() for k in ("date","日期","due")):
                     _editor_df[_c] = pd.to_datetime(_editor_df[_c], errors="coerce")
+            _cust_names = []
+            if "dept_CRM" in st.session_state:
+                _cust_names = [o[0].split(" — ")[-1] for o in customer_options(st.session_state["dept_CRM"].to_dict("records"))]
+            _editor_df = _editor_df.replace({"None": "", "nan": "", "NaT": ""})
             _edited_raw = st.data_editor(_editor_df, num_rows="dynamic", use_container_width=True,
                                          key=f"editor_{_d}",
                                          column_config={**{c: st.column_config.TextColumn(c, disabled=True) for c in MANAGED_COLS if c in _editor_df.columns},
                                                         **{c: st.column_config.DateColumn(c, format="YYYY-MM-DD") for c in _editor_df.columns if any(k in str(c).lower() for k in ("date","日期","due"))},
+                                                        **({c: st.column_config.SelectboxColumn(c, options=_cust_names) for c in ("客戶","Customer") if c in _editor_df.columns and _cust_names}),
                                                         **({c: st.column_config.SelectboxColumn(c, options=list(opts)) for c, opts in {"款式":STYLE_PRICE,"箱形":BOX_PRICE,"尺寸":SIZE_PRICE,"瞻仰鏡架":MIRROR_PRICE,"棺材保護套":COVER_PRICE,"名牌":["要","不要"],"把手":["要","不要"],"襯布":["要","不要"]}.items() if c in _editor_df.columns} if _d=="Sales棺材" else {})})
             _cell_changes = count_cell_changes(
                 _editor_df.fillna("").astype(str).values.tolist(),
