@@ -256,7 +256,7 @@ def casket_invoice_html(rows):
             ("公司名稱:", _s(first, "客戶", "Customer")),
             ("聯絡人:", _s(first, "聯絡人")),
             ("聯絡電話:", _s(first, "電話", "聯絡電話", "Tel")),
-            ("送貨地址:", _s(first, "送貨地址")),
+            ("送貨地址:", (_s(first,"中轉站地址") or _s(first, "送貨地址"))), ("開放時間:", _s(first,"中轉站開放時間")),
             ("送貨日期:", " ".join(x for x in [_s(first, "送貨日期"),
                                                _s(first, "時間 (如有)", "時間")] if x)),
             ("提貨日期:", _s(first, "提貨日期")),
@@ -295,7 +295,7 @@ def casket_production_html(rows):
             ("客戶:", _s(first, "客戶", "Customer")),
             ("聯絡人:", _s(first, "聯絡人")),
             ("聯絡電話:", _s(first, "電話", "聯絡電話", "Tel")),
-            ("送貨地址:", _s(first, "送貨地址")),
+            ("送貨地址:", (_s(first,"中轉站地址") or _s(first, "送貨地址"))), ("開放時間:", _s(first,"中轉站開放時間")),
             ("提貨日期:", _s(first, "提貨日期")),
         ] if value)
     body = (

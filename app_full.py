@@ -1218,9 +1218,9 @@ if t7 is not None:
             # Service: 一行一個 item, 同 Invoice No. 嘅行生成時自動合併一張單
             "Sales": ("Sales — 其他產品 / 服務", ["Invoice Date","Customer","Sub","Address","Address 2","Country","Tel","Email","Attn","Delivery Address","Delivery Attn","Invoice No.","Delivery Note No.","PO No.","General description","Item","Description","Unit Price","Qty","Amt","Currency","Payment due","Paid date","Paid Amount","Status"]),
             # 棺材: 欄位跟棺checklist, 單價/總額由 price list 公式自動計
-            "Sales棺材": ("Sales — 棺材", ["訂購日期","客戶","Sub","聯絡人","電話","款式","數量","箱形","尺寸","把手","瞻仰鏡架","名牌","襯布","棺材保護套","先人名字","轉運站/送貨","送貨日期","時間","送貨地址","提貨日期","Date of INV","INV NO.","單價(自動)","總額(自動)","生產單編號","Remarks","Paid"]),
+            "Sales棺材": ("Sales — 棺材", ["訂購日期","客戶","Sub","聯絡人","電話","款式","數量","箱形","尺寸","把手","瞻仰鏡架","名牌","襯布","棺材保護套","先人名字","轉運站/送貨","中轉站","送貨日期","時間","送貨地址","提貨日期","Date of INV","INV NO.","單價(自動)","總額(自動)","生產單編號","Remarks","Paid"]),
             "CRM": ("客戶資料", CRM_COLS),
-            "價格表": ("價格表", ["類別","項目","價錢"]), "月結": ("月結表", ["客戶","發票單號","訂單日期","發票日期","貨幣","金額","發貨日期","已付/未付","備註"]),
+            "價格表": ("價格表", ["類別","項目","價錢"]), "中轉站": ("中轉站", ["名稱","地址","電話","開放時間","備註"]), "月結": ("月結表", ["客戶","發票單號","訂單日期","發票日期","貨幣","金額","發貨日期","已付/未付","備註"]),
             "Marketing": ("Marketing 工作台 — 活動 / 名單 / 成效", ["宣傳活動", "日期", "渠道", "名單來源", "查詢數", "成交數", "成本", "備註"]),
             "Finance": ("開訂單", __import__("finance_tools").FINANCE_COLS),
             "Procurement": ("Procurement 工作台 — 供應商 / 採購 / 收貨", ["供應商", "項目", "報價", "採購單", "收貨狀態", "交貨日期", "付款狀態"]),
@@ -1406,10 +1406,10 @@ if t7 is not None:
         _show_depts = [_dept_view]
         if _dept_view == "Sales":
             # 棺材係 Sales 入面第二個工作台, 唔係獨立部門 (部門權限照舊)
-            _sales_kind = st.radio(_tr("銷售工作台"), ["其他產品 / 服務", "棺材", "客戶資料", "月結表", "價格表"],
+            _sales_kind = st.radio(_tr("銷售工作台"), ["其他產品 / 服務", "棺材", "客戶資料", "月結表", "價格表", "中轉站"],
                                    horizontal=True, key="sales_kind", format_func=_tr)
             _show_depts = [{"其他產品 / 服務": "Sales", "棺材": "Sales棺材",
-                            "客戶資料": "CRM", "月結表": "月結", "價格表": "價格表"}[_sales_kind]]
+                            "客戶資料": "CRM", "月結表": "月結", "價格表": "價格表", "中轉站": "中轉站"}[_sales_kind]]
         for _d in _show_depts:
             _title, _cols = _dept_pages[_d]
             if _d == "Sales": _title = _ui("sales_service")
@@ -1423,6 +1423,8 @@ if t7 is not None:
                 if _drive and _drive.get("csv"):
                     import io as _io
                     st.session_state[_key] = pd.read_csv(_io.StringIO(_drive["csv"]), dtype=str).fillna("")
+                elif _d == "中轉站":
+                    st.session_state[_key] = pd.DataFrame([{"名稱":"紅磡中轉站","地址":"紅磡 漆咸道北 (請到達前1小時致電 9493 6341 樂 查詢取貨地點)","電話":"9493 6341","開放時間":"上午10點30分至下午4點","備註":""}])
                 elif _d == "價格表":
                     _rows=[]
                     for _cat,_opts in [("款式",STYLE_PRICE),("箱形",BOX_PRICE),("尺寸",SIZE_PRICE),("瞻仰鏡架",MIRROR_PRICE),("棺材保護套",COVER_PRICE)]:
