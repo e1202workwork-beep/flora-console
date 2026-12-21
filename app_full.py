@@ -1411,7 +1411,7 @@ if t7 is not None:
             if _up is None:
                 st.session_state.pop(f"upload_seen_{_d}", None)
             _top2.markdown(_tr("下載 CSV"))
-            _top2.download_button("⬇ 下載 CSV", use_container_width=True, data=st.session_state[_key].to_csv(index=False).encode("utf-8-sig"),
+            _top2.download_button(f"⬇ 下載 {{chr(39)}}{{chr(39)}} CSV".replace(chr(39)+chr(39), {"CRM":"crm","Sales":"services","Sales棺材":"casket"}.get(_d,_d)), use_container_width=True, data=st.session_state[_key].to_csv(index=False).encode("utf-8-sig"),
                                   file_name=f"{ {'CRM':'crm','Sales':'services','Sales棺材':'casket'}.get(_d,_d) }_{__import__('datetime').date.today().isoformat()}.csv", mime="text/csv", key=f"dl_top_{_d}",
                                   on_click=_log_action, args=(f"下載 {_d} CSV", f"{_d}.csv"))
             _bank_top = _top3.file_uploader("上載銀行月結單 (PDF)", type=["pdf"], key=f"bank_top_{_d}") if _d == "Finance" else None
