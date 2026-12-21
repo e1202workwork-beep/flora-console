@@ -1427,8 +1427,9 @@ if t7 is not None:
             if _d == "CRM":
                 _lang_view = st.radio("內容語言", ["繁中", "簡中", "英文"], horizontal=True, key="crm_lang_view")
                 _hide = {"繁中": ["英文公司名稱","英文地址","簡體公司名稱","簡體地址"],
-                         "簡中": ["英文公司名稱","英文地址"],
-                         "英文": ["簡體公司名稱","簡體地址"]}[_lang_view]
+                         "簡中": ["客戶名稱","地址","地址2","中文公司名稱","英文公司名稱","英文地址"],
+                         "英文": ["客戶名稱","地址","地址2","中文公司名稱","簡體公司名稱","簡體地址"]}[_lang_view]
+                st.session_state["crm_hide_cols"] = _hide
                 _all_cols = [c for c in _all_cols if c not in _hide]
             _show_cols = st.multiselect("顯示欄位", _all_cols,
                                         default=_all_cols, key=f"showcols_{_d}_{abs(hash(tuple(_all_cols)))%999999}", format_func=_col_label)
@@ -1690,7 +1691,7 @@ if t7 is not None:
                 # 客戶資料頁之後改咗唔會自動改現有訂單（快照，要手動更新）
                 _autofill = bool(_crm_match) and (_vmode == "新增" or str(_sel_sub).strip() != _stored_sub)
                 _field_src = {"Address":"地址","Address 2":"地址2","Country":"國家/地區","Tel":"電話","Email":"電郵","Attn":"聯絡人","Delivery Address":"送貨地址","Delivery Attn":"聯絡人","聯絡人":"聯絡人","電話":"聯絡電話","送貨地址":"送貨地址"}
-                for _c in sorted([c for c in _edited.columns if c not in MANAGED_COLS and not (_d == "CRM" and c == "Sub")], key=lambda c: _ORDER.index(c) if c in _ORDER else 99):
+                for _c in sorted([c for c in _edited.columns if c not in MANAGED_COLS and not (_d == "CRM" and (c == "Sub" or c in st.session_state.get("crm_hide_cols", [])))], key=lambda c: _ORDER.index(c) if c in _ORDER else 99):
                     _cur = "" if _vmode == "新增" or not len(_edited) else str(_edited.iloc[int(_row_idx)][_c])
                     if _autofill and _c in _field_src:
                         _cur = str(_crm_match.get(_field_src[_c]) or "")
