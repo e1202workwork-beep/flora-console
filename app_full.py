@@ -1417,34 +1417,38 @@ if t7 is not None:
                 _log_action(f"{_d} 排序", _sort_col)
                 st.rerun()
             st.caption("顯示欄位：點擊 x 隱藏，如需再次顯示請於下拉選單選擇；拖曳標籤可調整次序。")
-            st.markdown("**修改一列（垂直填寫）**")
-            _row_no = st.number_input("第幾列", min_value=1, max_value=max(len(_edited),1), value=1, key=f"editrow_{_d}")
+            st.markdown("**修改 / 新增一列（垂直填寫）**")
+            _vmode = st.radio("模式", ["修改", "新增"], horizontal=True, key=f"vmode_{_d}") if _d in ("Sales","Sales棺材") else "修改"
+            _row_no = st.number_input("第幾列", min_value=1, max_value=max(len(_edited),1), value=1, key=f"editrow_{_d}") if _vmode == "修改" else 1
             _row_idx = int(_row_no) - 1
-            if len(_edited):
+            if len(_edited) or _vmode == "新增":
                 _vals = {}
+                _dd = {"款式":list(STYLE_PRICE),"箱形":list(BOX_PRICE),"尺寸":list(SIZE_PRICE),"瞻仰鏡架":list(MIRROR_PRICE),"棺材保護套":list(COVER_PRICE),"名牌":["要","不要"],"把手":["要","不要"],"襯布":["白色","香檳色","黃色","白色 / 香檳色"]}
                 for _c in [c for c in _edited.columns if c not in MANAGED_COLS]:
-                    _vals[_c] = st.text_input(str(_c), value=str(_edited.iloc[int(_row_idx)][_c]), key=f"vedit_{_d}_{_row_idx}_{_c}")
-                _row_tx = str(_edited.iloc[int(_row_idx)][TX_ID])
-                _row_files = st.session_state.get(f"attachments_{_d}", {}).get(_row_tx, [])
-                if _row_files:
-                    st.caption(T("tx_attachment_list").format(row=int(_row_idx) + 1))
-                    for _fn, _fb in _row_files:
-                        st.download_button(_fn, data=_fb, file_name=_fn,
-                                           key=f"vedit_attdl_{_d}_{_row_tx}_{file_key(_fn, _fb)[:12]}",
-                                           on_click=_log_action,
-                                           args=(f"下載 {_d} transaction 附件", _fn))
-                st.caption(T("tx_add_attachment_hint"))
-                if st.button("儲存修改", key=f"vsave_{_d}"):
-                    for _c, _v in _vals.items():
-                        st.session_state[_key].iloc[int(_row_idx), st.session_state[_key].columns.get_loc(_c)] = _v
-                    _saved_key = f"saved_{_d}"
-                    (st.session_state[_saved_key], _added_n,
-                     _updated_n, _blank_n) = upsert_saved(
-                        st.session_state.get(_saved_key),
-                        st.session_state[_key])
-                    _log_action(f"{_d} 修改一列並儲存",
-                                f"第 {int(_row_idx) + 1} 列 | 新增 {_added_n} | 更新 {_updated_n}")
-                    st.success("已儲存修改"); st.rerun()
+                    _cur = "" if _vmode == "新增" or not len(_edited) else str(_edited.iloc[int(_row_idx)][_c])
+                    if _cur in ("None","nan","NaT"): _cur = ""
+                    _vk = f"vedit_{_d}_{_vmode}_{_row_idx}_{_c}"
+                    if _c in _dd and _d == "Sales棺材":
+                        _opts = [""] + _dd[_c]
+                        _vals[_c] = st.selectbox(str(_c), _opts, index=_opts.index(_cur) if _cur in _opts else 0, key=_vk)
+                    elif _c in ("客戶","Customer") and _cust_names:
+                        _opts = [""] + _cust_names
+                        _vals[_c] = st.selectbox(str(_c), _opts, index=_opts.index(_cur) if _cur in _opts else 0, key=_vk)
+                    elif any(k in str(_c).lower() for k in ("date","日期","due")):
+                        _dv = pd.to_datetime(_cur, errors="coerce")
+                        _picked = st.date_input(str(_c), value=None if pd.isna(_dv) else _dv.date(), key=_vk)
+                        _vals[_c] = _picked.isoformat() if _picked else ""
+                    else:
+                        _vals[_c] = st.text_input(str(_c), value=_cur, key=_vk)
+                if st.button("儲存新增" if _vmode == "新增" else "儲存修改", key=f"vsave_{_d}"):
+                    if _vmode == "新增":
+                        st.session_state[_key] = ensure_workbench(pd.concat([st.session_state[_key], pd.DataFrame([_vals])], ignore_index=True))
+                    else:
+                        for _c, _v in _vals.items():
+                            st.session_state[_key].iloc[int(_row_idx), st.session_state[_key].columns.get_loc(_c)] = _v
+                    _drive_worksheet("save_worksheet", _d, st.session_state[_key].to_csv(index=False))
+                    _log_action(f"{_d} 垂直{_vmode}一列", "")
+                    st.success("已儲存"); st.rerun()
             if _d in ("Sales", "Sales棺材") and len(_edited):
                 st.markdown("**生成文件 Generate documents**")
                 _doc_row = st.number_input("生成文件行號", min_value=1,
