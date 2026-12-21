@@ -1467,6 +1467,8 @@ if t7 is not None:
             if len(_edited) or _vmode == "新增":
                 _vals = {}
                 _dd = {"款式":list(STYLE_PRICE),"箱形":list(BOX_PRICE),"尺寸":list(SIZE_PRICE),"瞻仰鏡架":list(MIRROR_PRICE),"棺材保護套":list(COVER_PRICE),"名牌":["要","不要"],"把手":["要","不要"],"襯布":["白色","香檳色","黃色","白色 / 香檳色"]}
+                _LABELS = {"Tel":"電話","Invoice Date":"發票日期","Customer":"客戶","Sub":"Sub","Address":"地址","Address 2":"地址2","Country":"國家/地區","Email":"電郵","Attn":"聯絡人","Delivery Address":"送貨地址","Delivery Attn":"送貨聯絡人","Invoice No.":"發票編號","Delivery Note No.":"送貨單編號","PO No.":"採購單編號","General description":"一般描述","Item":"項目","Description":"描述","Unit Price":"單價","Qty":"數量","Amt":"金額","Currency":"貨幣","Payment due":"付款到期日","Paid date":"已付日期","Paid Amount":"已付金額","Status":"狀態","Test1":"Test1"}
+                _ORDER = ["Invoice Date","訂購日期","Customer","客戶","Sub","Attn","聯絡人","Tel","電話","Email","Address","地址","Address 2","地址2","Country","國家/地區","Delivery Address","送貨地址","Delivery Attn","Invoice No.","INV NO.","Delivery Note No.","PO No.","General description","Item","Description","Unit Price","Qty","數量","Amt","Currency","Payment due","Paid date","Paid Amount","Status","狀態"]
                 _sel_cust = st.session_state.get(f"vedit_{_d}_{_vmode}_{_row_idx}_Customer") or st.session_state.get(f"vedit_{_d}_{_vmode}_{_row_idx}_客戶") or ""
                 _sel_sub = st.session_state.get(f"vedit_{_d}_{_vmode}_{_row_idx}_Sub") or ""
                 _crm_match = {}
@@ -1475,7 +1477,7 @@ if t7 is not None:
                         if _sel_sub and str(_r.get("Sub","")).strip() == str(_sel_sub).strip(): _crm_match = _r; break
                         if _sel_cust and str(_r.get("客戶名稱") or _r.get("簡稱") or "").strip() == str(_sel_cust).strip(): _crm_match = _r
                 _field_src = {"Address":"地址","Address 2":"地址2","Country":"國家/地區","Tel":"電話","Email":"電郵","Attn":"聯絡人","Delivery Address":"送貨地址","Delivery Attn":"聯絡人","聯絡人":"聯絡人","電話":"聯絡電話","送貨地址":"送貨地址","Sub":"Sub"}
-                for _c in [c for c in _edited.columns if c not in MANAGED_COLS]:
+                for _c in sorted([c for c in _edited.columns if c not in MANAGED_COLS], key=lambda c: _ORDER.index(c) if c in _ORDER else 99):
                     _cur = "" if _vmode == "新增" or not len(_edited) else str(_edited.iloc[int(_row_idx)][_c])
                     if _vmode == "新增" and _c in _field_src and _crm_match:
                         _cur = str(_crm_match.get(_field_src[_c]) or "")
@@ -1483,16 +1485,16 @@ if t7 is not None:
                     _vk = f"vedit_{_d}_{_vmode}_{_row_idx}_{_c}_{_sel_sub or _sel_cust}" if _c in _field_src else f"vedit_{_d}_{_vmode}_{_row_idx}_{_c}"
                     if _c in _dd and _d == "Sales棺材":
                         _opts = [""] + _dd[_c]
-                        _vals[_c] = st.selectbox(str(_c), _opts, index=_opts.index(_cur) if _cur in _opts else 0, key=_vk)
+                        _vals[_c] = st.selectbox(_LABELS.get(str(_c), str(_c)), _opts, index=_opts.index(_cur) if _cur in _opts else 0, key=_vk)
                     elif _c in ("客戶","Customer") and _cust_names:
                         _opts = [""] + _cust_names
-                        _vals[_c] = st.selectbox(str(_c), _opts, index=_opts.index(_cur) if _cur in _opts else 0, key=_vk)
+                        _vals[_c] = st.selectbox(_LABELS.get(str(_c), str(_c)), _opts, index=_opts.index(_cur) if _cur in _opts else 0, key=_vk)
                     elif any(k in str(_c).lower() for k in ("date","日期","due")):
                         _dv = pd.to_datetime(_cur, errors="coerce")
-                        _picked = st.date_input(str(_c), value=None if pd.isna(_dv) else _dv.date(), key=_vk)
+                        _picked = st.date_input(_LABELS.get(str(_c), str(_c)), value=None if pd.isna(_dv) else _dv.date(), key=_vk)
                         _vals[_c] = _picked.isoformat() if _picked else ""
                     else:
-                        _vals[_c] = st.text_input(str(_c), value=_cur, key=_vk)
+                        _vals[_c] = st.text_input(_LABELS.get(str(_c), str(_c)), value=_cur, key=_vk)
                 if st.button("儲存新增" if _vmode == "新增" else "儲存修改", key=f"vsave_{_d}"):
                     if _vmode == "新增":
                         st.session_state[_key] = ensure_workbench(pd.concat([st.session_state[_key], pd.DataFrame([_vals])], ignore_index=True))
