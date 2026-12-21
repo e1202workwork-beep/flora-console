@@ -1073,7 +1073,7 @@ if _show(3):
                 st.success(f"已新增 {len(to_add)} 張單。")
                 st.rerun()
         if "orders_df" in st.session_state:
-            st.download_button("下載 CSV", data=st.session_state.orders_df.to_csv(index=False).encode("utf-8-sig"),
+            st.download_button(_tr("下載 CSV"), data=st.session_state.orders_df.to_csv(index=False).encode("utf-8-sig"),
                                file_name="orders.csv", mime="text/csv", key="download_orders_csv",
                                on_click=_log_action, args=("下載訂單 CSV", "orders.csv"))
         # --- 第二步部門工作台 ---
@@ -1328,10 +1328,33 @@ if t7 is not None:
         }
         def _ui(k):
             return _UI[k][_LANG_IDX.get(_lang, 0)]
+        _TR = {_tr("銷售工作台"):(_tr("銷售工作台"),"销售工作台","Sales Workbench","販売ワークベンチ","판매 워크벤치"),
+        _tr("上載 CSV"):(_tr("上載 CSV"),"上传 CSV","Upload CSV","CSVアップロード","CSV 업로드"),
+        _tr("下載 CSV"):(_tr("下載 CSV"),"下载 CSV","Download CSV","CSVダウンロード","CSV 다운로드"),
+        _tr("新增欄位"):(_tr("新增欄位"),"新增栏位","Add Column","列を追加","열 추가"),
+        _tr("欄位名"):(_tr("欄位名"),"栏位名","Column Name","列名","열 이름"),
+        _tr("＋ 加欄"):(_tr("＋ 加欄"),"＋ 加栏","＋ Add","＋ 追加","＋ 추가"),
+        _tr("刪除欄位"):(_tr("刪除欄位"),"删除栏位","Delete Column","列を削除","열 삭제"),
+        _tr("刪除欄"):(_tr("刪除欄"),"删除栏","Delete","削除","삭제"),
+        _tr("公式欄位"):(_tr("公式欄位"),"公式栏位","Formula Column","数式列","수식 열"),
+        _tr("套用公式"):(_tr("套用公式"),_tr("套用公式"),"Apply Formula","数式を適用","수식 적용"),
+        _tr("顯示欄位"):(_tr("顯示欄位"),"显示栏位","Show Columns","表示列","표시 열"),
+        _tr("訂單資料"):(_tr("訂單資料"),"订单资料","Order Details","注文情報","주문 정보"),
+        _tr("公司名"):(_tr("公司名"),_tr("公司名"),"Company","会社名","회사명"),
+        _tr("人名 / Sub"):(_tr("人名 / Sub"),_tr("人名 / Sub"),"Contact / Sub","担当者 / Sub","담당자 / Sub"),
+        _tr("填入第幾行"):(_tr("填入第幾行"),"填入第几行","Fill Row","行番号","행 번호"),
+        _tr("自動填入"):(_tr("自動填入"),"自动填入","Auto Fill","自動入力","자동 입력"),
+        "儲存":("儲存","保存","Save","保存","저장"),
+        _tr("篩選欄位"):(_tr("篩選欄位"),"筛选栏位","Filter Column","フィルター列","필터 열"),
+        _tr("全部欄位"):(_tr("全部欄位"),"全部栏位","All Columns","すべての列","모든 열"),
+        _tr("篩選關鍵字"):(_tr("篩選關鍵字"),"筛选关键字","Filter Keyword","フィルターキーワード","필터 키워드"),
+        _tr("取消篩選"):(_tr("取消篩選"),"取消筛选","Clear Filter","フィルター解除","필터 취소")}
+        def _tr(k):
+            return _TR.get(k,(k,k,k,k,k))[_LANG_IDX.get(_lang,0)]
         _show_depts = [_dept_view]
         if _dept_view == "Sales":
             # 棺材係 Sales 入面第二個工作台, 唔係獨立部門 (部門權限照舊)
-            _sales_kind = st.radio("銷售工作台", ["其他產品 / 服務", "棺材", "客戶資料", "月結表", "價格表"],
+            _sales_kind = st.radio(_tr("銷售工作台"), ["其他產品 / 服務", "棺材", "客戶資料", "月結表", "價格表"],
                                    horizontal=True, key="sales_kind")
             _show_depts = [{"其他產品 / 服務": "Sales", "棺材": "Sales棺材",
                             "客戶資料": "CRM", "月結表": "月結", "價格表": "價格表"}[_sales_kind]]
@@ -1384,10 +1407,10 @@ if t7 is not None:
                 st.session_state[_key] = ensure_workbench(_cdf2)
             st.session_state[_key] = ensure_workbench(st.session_state[_key])
             _top1, _top2, _top3 = st.columns(3)
-            _up = _top1.file_uploader("上載 CSV", type=["csv"], key=f"upload_{_d}")
+            _up = _top1.file_uploader(_tr("上載 CSV"), type=["csv"], key=f"upload_{_d}")
             if _up is None:
                 st.session_state.pop(f"upload_seen_{_d}", None)
-            _top2.markdown("下載 CSV")
+            _top2.markdown(_tr("下載 CSV"))
             _top2.download_button("⬇ 下載 CSV", use_container_width=True, data=st.session_state[_key].to_csv(index=False).encode("utf-8-sig"),
                                   file_name=f"{ {'CRM':'crm','Sales':'services','Sales棺材':'lahk'}.get(_d,_d) }_{__import__('datetime').date.today().isoformat()}.csv", mime="text/csv", key=f"dl_top_{_d}",
                                   on_click=_log_action, args=(f"下載 {_d} CSV", f"{_d}.csv"))
@@ -1422,8 +1445,8 @@ if t7 is not None:
                     st.error(str(_e))
             if _d != "月結":
                 with st.form(key=f"addcol_form_{_d}"):
-                    _new_col = st.text_input("新增欄位", placeholder="欄位名")
-                    if st.form_submit_button("＋ 加欄") and _new_col.strip():
+                    _new_col = st.text_input(_tr("新增欄位"), placeholder=_tr("欄位名"))
+                    if st.form_submit_button(_tr("＋ 加欄")) and _new_col.strip():
                         if _new_col.strip() not in st.session_state[_key].columns:
                             _df_new = st.session_state[_key].copy()
                             _df_new[_new_col.strip()] = ""
@@ -1431,9 +1454,9 @@ if t7 is not None:
                             _log_action(f"{_d} 新增欄位", _new_col.strip())
                         st.rerun()
                 _rm1, _rm2 = st.columns([3, 1])
-                _rm_col = _rm1.selectbox("刪除欄位", [c for c in st.session_state[_key].columns if c not in MANAGED_COLS] or ["（冇）"], key=f"rmcol_{_d}", format_func=_col_label)
+                _rm_col = _rm1.selectbox(_tr("刪除欄位"), [c for c in st.session_state[_key].columns if c not in MANAGED_COLS] or ["（冇）"], key=f"rmcol_{_d}", format_func=_col_label)
                 _rm2.markdown("　")
-                if _rm2.button("刪除欄", key=f"rmbtn_{_d}", use_container_width=True) and _rm_col in st.session_state[_key].columns:
+                if _rm2.button(_tr("刪除欄"), key=f"rmbtn_{_d}", use_container_width=True) and _rm_col in st.session_state[_key].columns:
                     st.session_state[_key] = st.session_state[_key].drop(columns=[_rm_col])
                     _log_action(f"{_d} 刪除欄位", _rm_col)
                     st.rerun()
@@ -1481,9 +1504,9 @@ if t7 is not None:
                     st.warning(_w)
             if _d != "月結":
                 _f1, _f2, _f3 = st.columns([1, 2, 1])
-                _fcol = _f1.selectbox("公式欄位", list(st.session_state[_key].columns), key=f"filtercol_{_d}", format_func=_col_label)
+                _fcol = _f1.selectbox(_tr("公式欄位"), list(st.session_state[_key].columns), key=f"filtercol_{_d}", format_func=_col_label)
                 _fexpr = _f2.text_input("公式（例：Bank Saving HKD * -1）", key=f"fexpr_{_d}")
-                if _f3.button("套用公式", key=f"fapply_{_d}") and _fexpr.strip():
+                if _f3.button(_tr("套用公式"), key=f"fapply_{_d}") and _fexpr.strip():
                     try:
                         _dfx = st.session_state[_key].copy()
                         for _c in _dfx.columns:
@@ -1501,7 +1524,7 @@ if t7 is not None:
                          "英文": ["客戶名稱","地址","地址2","中文公司名稱","簡體公司名稱","簡體地址"]}[_lang_view]
                 st.session_state["crm_hide_cols"] = _hide
                 _all_cols = [c for c in _all_cols if c not in _hide]
-            _show_cols = st.multiselect("顯示欄位", _all_cols,
+            _show_cols = st.multiselect(_tr("顯示欄位"), _all_cols,
                                         default=_all_cols, key=f"showcols_{_d}_{abs(hash(tuple(_all_cols)))%999999}", format_func=_col_label)
             if _d not in ("CRM","月結","價格表","Sales","Sales棺材"):
                 st.markdown("**" + T("tx_attachments") + "**")
@@ -1559,11 +1582,11 @@ if t7 is not None:
                 _companies = sorted({str(r.get("客戶名稱") or r.get("簡稱")).strip() for r in _crm_rows})
                 if _companies:
                     _pc1,_pc2,_pc3,_pc4 = st.columns([2,2,1,1])
-                    _company = _pc1.selectbox("公司名", _companies, key=f"company_pick_{_d}")
+                    _company = _pc1.selectbox(_tr("公司名"), _companies, key=f"company_pick_{_d}")
                     _persons = [r for r in _crm_rows if str(r.get("客戶名稱") or r.get("簡稱")).strip() == _company]
                     _person_labels = [f"{r.get('Sub','')} — {r.get('聯絡人','') or '（未填人名）'}" for r in _persons] + ["＋ 新增人名"]
-                    _person_label = _pc2.selectbox("人名 / Sub", _person_labels, key=f"person_pick_{_d}_{_company}")
-                    _cust_row = _pc3.number_input("填入第幾行", min_value=1, value=1, key=f"cust_row_{_d}")
+                    _person_label = _pc2.selectbox(_tr("人名 / Sub"), _person_labels, key=f"person_pick_{_d}_{_company}")
+                    _cust_row = _pc3.number_input(_tr("填入第幾行"), min_value=1, value=1, key=f"cust_row_{_d}")
                     _pc4.markdown("　")
                     if _person_label == "＋ 新增人名":
                         _np1,_np2,_np3 = st.columns(3)
@@ -1582,7 +1605,7 @@ if t7 is not None:
                             apply_customer(st.session_state[_key], int(_cust_row)-1, _new_rec, _d)
                             _log_action(f"{_d} 即時新增人名", f"{_company} {_new_rec['Sub']} {_new_person}")
                             st.success(f"已新增 {_new_rec['Sub']} 入客戶資料頁並填入訂單"); st.rerun()
-                    elif _pc4.button("自動填入", key=f"cust_apply_{_d}", use_container_width=True):
+                    elif _pc4.button(_tr("自動填入"), key=f"cust_apply_{_d}", use_container_width=True):
                         if int(_cust_row) > len(st.session_state[_key]):
                             st.session_state[_key] = pad_rows(st.session_state[_key], int(_cust_row))
                         _cust = dict(_persons[_person_labels.index(_person_label)])
@@ -1641,24 +1664,24 @@ if t7 is not None:
                 if _m_paid != "全部":
                     _mdf = _mdf[_mdf.get("已付/未付", pd.Series("",index=_mdf.index)).fillna("").astype(str).str.contains("已付" if _m_paid=="已付款" else "未付")]
             _fc1,_fc2,_fc3,_fc4 = st.columns([2,2,2,1])
-            _fcol = _fc1.selectbox("篩選欄位", ["全部欄位"]+list(st.session_state[_key].columns), key=f"xfiltercol_{_d}", format_func=lambda c: c if c == "全部欄位" else _col_label(c))
+            _fcol = _fc1.selectbox(_tr("篩選欄位"), [_tr("全部欄位")]+list(st.session_state[_key].columns), key=f"xfiltercol_{_d}", format_func=lambda c: c if c == _tr("全部欄位") else _col_label(c))
             _fvals = []
-            if _fcol != "全部欄位":
+            if _fcol != _tr("全部欄位"):
                 _opts = sorted({str(v) for v in st.session_state[_key][_fcol].fillna("") if str(v).strip() not in ("","None","nan")})
                 _fvals = _fc2.multiselect("篩選值（可多選）", _opts, key=f"filtervals_{_d}_{_fcol}")
-            _filt = _fc3.text_input("篩選關鍵字", key=f"filter_{_d}", placeholder="輸入關鍵字篩選")
+            _filt = _fc3.text_input(_tr("篩選關鍵字"), key=f"filter_{_d}", placeholder="輸入關鍵字篩選")
             def _clear_filter(_dd=_d):
                 for _k in list(st.session_state.keys()):
                     if _k.startswith((f"xfiltercol_{_dd}", f"filtervals_{_dd}", f"filter_{_dd}")):
                         del st.session_state[_k]
             _fc4.markdown("　")
-            _fc4.button("取消篩選", key=f"clearfilter_{_d}", on_click=_clear_filter, use_container_width=True)
+            _fc4.button(_tr("取消篩選"), key=f"clearfilter_{_d}", on_click=_clear_filter, use_container_width=True)
             _full_df = st.session_state[_key].copy()
             _mask = pd.Series(True, index=_full_df.index)
             if _fvals:
                 _mask &= _full_df[_fcol].fillna("").astype(str).isin(_fvals)
             if _filt.strip():
-                _cols_f = list(_full_df.columns) if _fcol=="全部欄位" else [_fcol]
+                _cols_f = list(_full_df.columns) if _fcol==_tr("全部欄位") else [_fcol]
                 _mask &= _full_df[_cols_f].fillna("").astype(str).apply(lambda r: any(_filt.strip().lower() in str(v).lower() for v in r), axis=1)
             if _d == "月結" and "monthly_filter" in st.session_state:
                 _ms,_md,_mp,_mc = st.session_state["monthly_filter"]
