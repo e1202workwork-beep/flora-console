@@ -1467,8 +1467,18 @@ if t7 is not None:
             if len(_edited) or _vmode == "新增":
                 _vals = {}
                 _dd = {"款式":list(STYLE_PRICE),"箱形":list(BOX_PRICE),"尺寸":list(SIZE_PRICE),"瞻仰鏡架":list(MIRROR_PRICE),"棺材保護套":list(COVER_PRICE),"名牌":["要","不要"],"把手":["要","不要"],"襯布":["白色","香檳色","黃色","白色 / 香檳色"]}
+                _sel_cust = st.session_state.get(f"vedit_{_d}_{_vmode}_{_row_idx}_Customer") or st.session_state.get(f"vedit_{_d}_{_vmode}_{_row_idx}_客戶") or ""
+                _sel_sub = st.session_state.get(f"vedit_{_d}_{_vmode}_{_row_idx}_Sub") or ""
+                _crm_match = {}
+                if "dept_CRM" in st.session_state:
+                    for _r in st.session_state["dept_CRM"].to_dict("records"):
+                        if _sel_sub and str(_r.get("Sub","")).strip() == str(_sel_sub).strip(): _crm_match = _r; break
+                        if _sel_cust and str(_r.get("客戶名稱") or _r.get("簡稱") or "").strip() == str(_sel_cust).strip(): _crm_match = _r
+                _field_src = {"Address":"地址","Address 2":"地址2","Country":"國家/地區","Tel":"電話","Email":"電郵","Attn":"聯絡人","Delivery Address":"送貨地址","Delivery Attn":"聯絡人","聯絡人":"聯絡人","電話":"聯絡電話","送貨地址":"送貨地址","Sub":"Sub"}
                 for _c in [c for c in _edited.columns if c not in MANAGED_COLS]:
                     _cur = "" if _vmode == "新增" or not len(_edited) else str(_edited.iloc[int(_row_idx)][_c])
+                    if _vmode == "新增" and _c in _field_src and _crm_match:
+                        _cur = str(_crm_match.get(_field_src[_c]) or "")
                     if _cur in ("None","nan","NaT"): _cur = ""
                     _vk = f"vedit_{_d}_{_vmode}_{_row_idx}_{_c}"
                     if _c in _dd and _d == "Sales棺材":
