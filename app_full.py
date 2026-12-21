@@ -1993,8 +1993,23 @@ if t7 is not None:
                                      on_click=_log_action,
                                      args=(f"生成 {_d} Invoice", _inv_val))
                 import io as _io_xl
+                _tpl = st.file_uploader("上載 Invoice Template Excel", type=["xlsx"], key=f"tpl_{_d}")
                 _xl = _io_xl.BytesIO()
-                pd.DataFrame(_rows).to_excel(_xl, index=False)
+                if _tpl:
+                    import openpyxl as _op
+                    _wb = _op.load_workbook(_tpl)
+                    _ws = _wb.active
+                    _r0 = _rows[0] if _rows else {}
+                    for _row in _ws.iter_rows():
+                        for _cell in _row:
+                            if isinstance(_cell.value, str) and "{{" in _cell.value:
+                                _v = _cell.value
+                                for _k, _val in _r0.items():
+                                    _v = _v.replace("{{"+str(_k)+"}}", str(_val or ""))
+                                _cell.value = _v
+                    _wb.save(_xl)
+                else:
+                    pd.DataFrame(_rows).to_excel(_xl, index=False)
                 st.download_button("下載 Excel（可改）", data=_xl.getvalue(), file_name=f"invoice_{_inv_val or int(_doc_row)}.xlsx", mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", key=f"dlxl_{_d}")
                 _dc2.download_button(_ui("dl_delivery") if _d == "Sales" else _ui("dl_production"),
                                      data=_del_html.encode("utf-8"),
