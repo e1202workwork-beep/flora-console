@@ -1300,6 +1300,8 @@ if t7 is not None:
                 st.session_state[_key] = ensure_workbench(_cdf[_keep])
             if _d == "CRM":
                 _cdf2 = st.session_state[_key].copy()
+                for _c in CRM_COLS:
+                    if _c not in _cdf2.columns: _cdf2[_c] = ""
                 if "Sub" not in _cdf2.columns: _cdf2.insert(2, "Sub", "")
                 _counts = {}
                 for _i, _r in enumerate(_cdf2.to_dict("records")):
