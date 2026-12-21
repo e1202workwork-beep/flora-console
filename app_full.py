@@ -1170,6 +1170,28 @@ if t7 is not None:
                 _prices = [casket_total(_r) for _r in _dfm.to_dict("records")]
                 _dfm["單價(自動)"] = [f"{u:,.0f}" if u else "" for u, _, _ in _prices]
                 _dfm["總額(自動)"] = [f"{t:,.0f}" if t else "" for _, t, _ in _prices]
+                # INV NO. 2026_1201_LAHK_GL / 生產單 HK26GL0057, 只填空白, 已有唔改
+                _crm_abbr = {}
+                if "dept_CRM" in st.session_state:
+                    for _r in st.session_state["dept_CRM"].to_dict("records"):
+                        _nm = str(_r.get("客戶名稱") or _r.get("中文公司名稱") or _r.get("簡稱") or "").strip()
+                        _ab = str(_r.get("簡稱") or _r.get("公司簡稱") or "").strip()
+                        if _nm and _ab: _crm_abbr[_nm] = _ab.upper()
+                _month_seq, _year_seq = {}, {}
+                for _i, _r in enumerate(_dfm.to_dict("records")):
+                    _dt = pd.to_datetime(_r.get("訂購日期"), errors="coerce")
+                    _cust = str(_r.get("客戶") or "").strip()
+                    if pd.isna(_dt) or not _cust or _cust == "None": continue
+                    _mk, _yk = (_dt.year, _dt.month), _dt.year
+                    _month_seq[_mk] = _month_seq.get(_mk, 0) + 1
+                    _year_seq[_yk] = _year_seq.get(_yk, 0) + 1
+                    _abbr = _crm_abbr.get(_cust) or "".join(w[0] for w in _cust.split() if w)[:4].upper() or _cust[:2].upper()
+                    if not str(_r.get("INV NO.") or "").strip() or str(_r.get("INV NO.")).strip() == "None":
+                        _dfm.iat[_i, _dfm.columns.get_loc("INV NO.")] = f"{_dt.year}_{_dt.month:02d}{_month_seq[_mk]:02d}_LAHK_{_abbr}"
+                    if not str(_r.get("生產單編號") or "").strip() or str(_r.get("生產單編號")).strip() == "None":
+                        _dfm.iat[_i, _dfm.columns.get_loc("生產單編號")] = f"HK{str(_dt.year)[-2:]}{_abbr}{_year_seq[_yk]:04d}"
+                    if not str(_r.get("Date of INV") or "").strip() or str(_r.get("Date of INV")).strip() == "None":
+                        _dfm.iat[_i, _dfm.columns.get_loc("Date of INV")] = _dt.strftime("%Y-%m-%d")
                 st.session_state[_key] = ensure_workbench(_dfm)
                 for _w in sorted({w for _, _, ws in _prices for w in ws}):
                     st.warning(_w)
@@ -1327,6 +1349,17 @@ if t7 is not None:
             else:
                 st.session_state[_key] = sync_editor(st.session_state[_key], _edited_raw)
             _edited = st.session_state[_key]
+            if _d == "CRM":
+                _prev = st.session_state.get("crm_prev_names", {})
+                _now = {str(r[TX_ID]): str(r.get("客戶名稱") or r.get("中文公司名稱") or r.get("簡稱") or "").strip() for r in _edited.to_dict("records")}
+                for _tx, _old in _prev.items():
+                    _new_nm = _now.get(_tx, "")
+                    if _old and _new_nm and _old != _new_nm:
+                        for _dk, _col in (("dept_Sales","Customer"),("dept_Sales棺材","客戶"),("dept_月結","客戶")):
+                            if _dk in st.session_state and _col in st.session_state[_dk].columns:
+                                st.session_state[_dk][_col] = st.session_state[_dk][_col].replace({_old: _new_nm})
+                        _log_action("客戶改名同步訂單", f"{_old} -> {_new_nm}")
+                st.session_state["crm_prev_names"] = _now
             if _d not in ("CRM","Sales","Sales棺材"):
                 st.download_button(f"{_d} {T('download_csv')}", data=_edited.to_csv(index=False).encode("utf-8-sig"),
                                    file_name=f"{ {'CRM':'crm','Sales':'services','Sales棺材':'lahk'}.get(_d,_d) }_{__import__('datetime').date.today().isoformat()}.csv", mime="text/csv", key=f"dl_{_d}_csv",
