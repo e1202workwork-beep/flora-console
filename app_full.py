@@ -18,7 +18,8 @@ import streamlit as st
 from auth import check_session, logout, request_otp, verify_otp
 from capture import extract_text_from_upload, save_note
 from knowledge import DB_PATH, index_text, search
-from llm_qa import (ask_llm, build_effective_question, get_api_key,
+from llm_qa import (ask_llm, build_effective_question, build_retry_question,
+                    get_api_key, is_incomplete_answer, not_found_message,
                     parse_clarification, resolve_choice_input,
                     strip_clarification_marker)
 from drive_upload import upload_to_drive, drive_configured
@@ -387,14 +388,26 @@ def show_cited_page_images(answer, results=None, q=""):
                     name = f"{base}_p{p}.png"
                     if name not in seen:
                         seen.append(name)
-    # 用問題字眼喺補充/摘要入面搵最相關嘅「第N頁」段落
-    if q:
+    # 答案冇引用頁數嗰陣, 只喺答案講緊嘅文件入面搵同答案內容對得上嘅頁;
+    # 唔再估: 以前 fallback 會拎搜尋結果第一份文件嘅第一個「第N頁」,
+    # 問 show date 揀完 IFA 就出咗廢物管理第4頁嗰種錯圖。
+    # 答案講搵唔到嗰陣唔出圖。
+    _not_found = any(k in (answer or "").lower() for k in
+                     ("搵唔到", "找不到", "not found", "could not find"))
+    if q and not seen and not _not_found:
         from knowledge import to_simp
         terms = [to_simp(q[i:i+2]) for i in range(len(q) - 1)
                  if q[i:i+2].strip() and not q[i:i+2].isascii()]
-        scored = []
+        terms += [w.lower() for w in re.findall(r"[A-Za-z]{3,}", q)
+                  if w.lower() not in ("the", "show", "date", "what", "when")]
+        # 答案入面嘅日期/數字要喺嗰頁出現, 先算對得上
+        facts = re.findall(r"\d{4}[-/]\d{1,2}[-/]\d{1,2}|\d{1,2}\s*月\s*\d{1,2}\s*日|"
+                           r"\d{1,2}(?:st|nd|rd|th)?\s+(?:January|February|March|April|May|June|"
+                           r"July|August|September|October|November|December)",
+                           answer or "", flags=re.I)
         mentioned = [d for d in docs if d in text or re.sub(r"(_Summary|_Screenshot_Supplement)$", "", d) in text]
-        for fname in (mentioned or docs):
+        scored = []
+        for fname in mentioned:
             if not (fname.endswith("_Screenshot_Supplement") or fname.endswith("_Summary")):
                 continue
             base = re.sub(r"(_Summary|_Screenshot_Supplement)$", "", fname)
@@ -403,27 +416,22 @@ def show_cited_page_images(answer, results=None, q=""):
             except Exception:
                 continue
             marks = list(re.finditer(r"第\s*(\d+)\s*頁", content))
-            for i, m in enumerate(marks):
-                end = marks[i + 1].start() if i + 1 < len(marks) else len(content)
-                section = to_simp(content[m.start():end])
+            for i2, m in enumerate(marks):
+                end = marks[i2 + 1].start() if i2 + 1 < len(marks) else len(content)
+                section_raw = content[m.start():end]
+                section = to_simp(section_raw)
+                if facts and not any(f.replace(" ", "") in section_raw.replace(" ", "")
+                                     for f in facts):
+                    continue
                 heading = to_simp(content[m.start():m.start() + 120])
-                score = sum(section.count(t) for t in terms) + 5 * sum(heading.count(t) for t in terms)
-                if score:
+                score = sum(section.lower().count(t) for t in terms) + 5 * sum(heading.lower().count(t) for t in terms)
+                if score >= 2:
                     scored.append((score, base, int(m.group(1))))
         scored.sort(reverse=True)
         for score, base, page in scored[:2]:
             name = f"{base}_p{page}.png"
             if name not in seen:
-                seen.insert(0, name)
-    if not seen and results:
-        for r in results[:5]:
-            doc = re.sub(r"(_Summary|_Screenshot_Supplement)?\.txt$", "", r.get("doc", ""))
-            for pm in re.finditer(r"第\s*(\d+)\s*頁", r.get("text", "")[:200]):
-                name = f"{doc}_p{pm.group(1)}.png"
-                if name not in seen:
-                    seen.append(name)
-            if seen:
-                break
+                seen.append(name)
     seen = seen[:4]
     for name in seen[:6]:
         img = None
@@ -723,17 +731,23 @@ if _show(1):
     # AI 上一條俾咗選擇嗰陣, 用戶打「1」/名稱或者撳掣揀, 要將原問題同選擇合埋
     # 先再查; 淨係送「1」入去會唔知原本問緊咩 (例如 show date)。
     q = q_input
+    # 搜尋用原問題+選擇, 唔好用俾 AI 嘅指示句搜尋: 指示入面嘅中文會污染
+    # 關鍵字排名, 揀完 IFA 搜到廢物管理嗰類唔關事文件。
+    search_q = q_input
     _qa_pending = st.session_state.get("qa_pending") or {}
     _qa_resolved = st.session_state.get("qa_resolved") or {}
     if q_input and _qa_resolved.get("input_key") == q_input:
         q = _qa_resolved.get("effective") or q_input
+        search_q = _qa_resolved.get("search_q") or q_input
     elif q_input and _qa_pending.get("choices") and q_input != _qa_pending.get("question"):
         _picked = resolve_choice_input(q_input, _qa_pending["choices"])
         if _picked:
             _effective = build_effective_question(_qa_pending["question"], _picked)
+            search_q = f"{_qa_pending['question']} {_picked}"
             st.session_state["qa_resolved"] = {
                 "input_key": q_input, "question": _qa_pending["question"],
-                "choice": _picked, "effective": _effective}
+                "choice": _picked, "effective": _effective,
+                "search_q": search_q}
             q = _effective
     if q_input and q == q_input and _qa_pending.get("question") \
             and q_input != _qa_pending.get("question"):
@@ -743,11 +757,11 @@ if _show(1):
             st.session_state.pop("qa_resolved", None)
     if q:
         conf_contexts = confidential_contexts()
-        index_hits = search_index_entries(q)
+        index_hits = search_index_entries(search_q)
         # 顯示頭 5 個, 但送去 AI 嗰陣送頭 10 個 — 答案有時喺第 8、9 段,
         # 淨係送頭 5 段 AI 就會話搵唔到 (例如「幾時交圖」嘅日期喺第 8 段)
-        results = search(q, allowed_levels=tuple(allowed_levels()), top_n=20)
-        order_matches = search_orders_for_query(q) if _show(3) else pd.DataFrame()
+        results = search(search_q, allowed_levels=tuple(allowed_levels()), top_n=20)
+        order_matches = search_orders_for_query(search_q) if _show(3) else pd.DataFrame()
         if not order_matches.empty:
             st.markdown("**訂單資料** [data/sample_orders.xlsx]")
             st.dataframe(order_matches, use_container_width=True)
@@ -766,7 +780,7 @@ if _show(1):
         for _dk,_label in (("dept_Sales","銷售 — 其他產品 / 服務"),("dept_Sales棺材","銷售 — 棺材"),("dept_CRM","客戶資料"),("dept_Finance","財務")):
             _df=st.session_state.get(_dk)
             if _df is not None and len(_df):
-                _kw=q.lower().replace("有冇"," ").replace("any order"," ").replace("order"," ").split()[0].strip("?？")
+                _kw=search_q.lower().replace("有冇"," ").replace("any order"," ").replace("order"," ").split()[0].strip("?？")
                 _m=_df[_df.astype(str).apply(lambda r: _kw in " ".join(map(str,r)).lower(), axis=1)]
                 if len(_m): _ws_hits.append((_label,_m))
         for _label,_m in _ws_hits:
@@ -806,6 +820,17 @@ if _show(1):
             # 上載嘅細檔案 (note 等) 成份俾 AI 睇, 唔好靠關鍵字排名漏咗;
             # 摘要已經排咗喺最前, 唔好重複俾多次。
             contexts += [c for c in small_files if not c["doc"].endswith("_Summary.txt")]
+            _resolved_ctx = st.session_state.get("qa_resolved") or {}
+            if q != q_input and _resolved_ctx.get("choice"):
+                # 揀咗邊個, 提到嗰個名嘅段落排先 (全部照送, 唔減完整性),
+                # 免得免費模型睇唔到後面先出現嘅相關段落就淨係答個名。
+                _choice_low = str(_resolved_ctx["choice"]).lower()
+                _choice_toks = [t for t in re.findall(r"[A-Za-z]{2,}|\d{4}", _choice_low)]
+                def _ctx_rank(c):
+                    _t = (str(c.get("doc", "")) + " " + str(c.get("text", ""))).lower()
+                    return (0 if _choice_low in _t else
+                            1 if _choice_toks and all(t in _t for t in _choice_toks) else 2)
+                contexts = sorted(contexts, key=_ctx_rank)
             if not contexts and order_matches.empty:
                 st.info("沒有相關段落可供 AI 參考，請嘗試使用關鍵字。")
             else:
@@ -814,7 +839,21 @@ if _show(1):
                     cache.pop(q + "|" + _lang, None)
                 if q + "|" + _lang not in cache:
                     with st.spinner(T("thinking")):
-                        cache[q + "|" + _lang] = ask_llm(q, contexts, lang_override=LANGUAGES.get(_lang))
+                        _ans, _err = ask_llm(q, contexts, lang_override=LANGUAGES.get(_lang))
+                        _res_retry = st.session_state.get("qa_resolved") or {}
+                        if (not _err and q != q_input and _res_retry.get("choice")
+                                and is_incomplete_answer(_ans, _res_retry.get("question", ""), _res_retry["choice"])):
+                            # 揀完淨係答個名/問日期冇日期: 重問一次, 都唔得就
+                            # 明確講搵唔到, 唔好俾個名加錯圖當答案。
+                            _ans2, _err2 = ask_llm(
+                                build_retry_question(_res_retry.get("question", ""), _res_retry["choice"]),
+                                contexts, lang_override=LANGUAGES.get(_lang))
+                            if not _err2 and not is_incomplete_answer(
+                                    _ans2, _res_retry.get("question", ""), _res_retry["choice"]):
+                                _ans = _ans2
+                            else:
+                                _ans = not_found_message(_res_retry.get("question", ""), _res_retry["choice"])
+                        cache[q + "|" + _lang] = (_ans, _err)
                 answer, err = cache[q + "|" + _lang]
                 if err:
                     st.warning(err)
@@ -836,7 +875,8 @@ if _show(1):
                                 st.session_state["qa_resolved"] = {
                                     "input_key": q_input, "question": q,
                                     "choice": _choice,
-                                    "effective": build_effective_question(q, _choice)}
+                                    "effective": build_effective_question(q, _choice),
+                                    "search_q": f"{q} {_choice}"}
                                 st.rerun()
                         st.caption("請選擇其中一項，或輸入編號／名稱。")
                     else:
@@ -849,7 +889,7 @@ if _show(1):
                             else:
                                 st.caption("如需更改，可輸入其他編號，或重新輸入原問題。")
                         st.markdown(strip_clarification_marker(answer))
-                        show_cited_page_images(answer, results, q)
+                        show_cited_page_images(answer, results, search_q)
         if results:
             with st.expander(f"📄 相關段落 (關鍵字搜尋, {len(results[:5])} 段)", expanded=False, key=f"kw_{q}"):
                 for i, r in enumerate(results[:5]):
@@ -1423,7 +1463,7 @@ if t7 is not None:
             if _up is None:
                 st.session_state.pop(f"upload_seen_{_d}", None)
             _top2.markdown("　")
-            _top2.download_button("⬇ " + _tr("下載 CSV"), use_container_width=True, data=st.session_state[_key].to_csv(index=False).encode("utf-8-sig"),
+            _top2.download_button("⬇ " + _tr("下載 CSV") + " (" + _DL_NAME.get(_d, "worksheet") + ")", use_container_width=True, data=st.session_state[_key].to_csv(index=False).encode("utf-8-sig"),
                                   file_name=_dl_file(_d), mime="text/csv", key=f"dl_top_{_d}",
                                   on_click=_log_action, args=(f"下載 {_d} CSV", f"{_d}.csv"))
             _bank_top = _top3.file_uploader(_tr("上載銀行月結單 (PDF)"), type=["pdf"], key=f"bank_top_{_d}") if _d == "Finance" else None

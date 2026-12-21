@@ -84,7 +84,68 @@ def resolve_choice_input(text, choices):
 def build_effective_question(original, choice):
     """用戶揀咗之後, 將原問題同選擇合埋先再問 AI, 唔好淨係送「1」入去。"""
     return (f"{original}（用戶已揀：{choice}。"
-            f"請只回答「{choice}」呢一個, 講明名稱, 唔好再俾選擇, 唔好答其他。）")
+            f"請只回答「{choice}」呢一個, 講明名稱, 唔好再俾選擇, 唔好答其他。"
+            f"唔可以淨係重複個名; 如果資料入面冇「{choice}」關於原問題嘅答案, "
+            f"要直接講搵唔到, 唔好用其他年份/其他展覽嘅資料代替。）")
+
+
+_DATE_ASK = ("date", "when", "日期", "幾時", "邊日", "展期")
+_DATE_IN_ANSWER = (
+    r"\d{4}[-/年]\d{1,2}", r"\d{1,2}\s*月\s*\d{1,2}\s*日",
+    r"\d{1,2}\s*[-–—~至到]\s*\d{1,2}\s*(?:月|日|September|October|November|"
+    r"December|January|February|March|April|May|June|July|August)",
+    r"(?:January|February|March|April|May|June|July|August|September|"
+    r"October|November|December)\s+\d{1,4}",
+    r"\d{1,2}(?:st|nd|rd|th)?\s+(?:January|February|March|April|May|June|"
+    r"July|August|September|October|November|December)",
+    r"\d{4}\s*年\s*\d{1,2}\s*月",
+)
+_NOT_FOUND = ("搵唔到", "找不到", "沒有相關", "冇相關", "未有資料",
+              "not found", "no information", "could not find", "cannot find")
+
+
+def is_incomplete_answer(answer, original="", choice=""):
+    """揀完之後 AI 淨係重複個名、或者問日期但答案冇日期又冇講搵唔到,
+    當未答完 (例如問 show date、揀 IFA Berlin 2027, 答案淨係得個名)。"""
+    import re as _re
+    a = str(answer or "").strip().strip("*# 。.：:")
+    if not a:
+        return True
+    if choice and a.lower() == str(choice).strip().lower():
+        return True
+    low = a.lower()
+    if any(k in low for k in _NOT_FOUND):
+        return False
+    if any(k in str(original or "").lower() for k in _DATE_ASK):
+        return not any(_re.search(p, a, flags=_re.I)
+                       for p in _DATE_IN_ANSWER)
+    if choice and a.lower().startswith(str(choice).strip().lower()) \
+            and len(a) <= len(str(choice).strip()) + 2:
+        return True
+    return False
+
+
+def build_retry_question(original, choice):
+    """第一次答唔完整嗰陣再問一次, 講明要俾實質答案或者講搵唔到。"""
+    return (f"{original}（用戶已揀：{choice}。上一次回答唔完整。"
+            f"今次必須二揀一: (1) 講明「{choice}」同原問題問緊嘅實質答案"
+            f"（問日期就俾日期）, 並引用文件名同頁數; 或者 (2) 如果資料入面"
+            f"冇呢個答案, 直接講搵唔到「{choice}」嘅相關資料。"
+            f"唔可以淨係重複個名, 唔好用其他年份/其他展覽嘅日期代替, "
+            f"唔好再俾選擇。）")
+
+
+def not_found_message(original, choice):
+    """重問都答唔到嗰陣嘅明確回覆, 跟原問題語言, 唔估。"""
+    import re as _re
+    q = str(original or "")
+    english = (len(_re.findall(r"[A-Za-z]", q)) >= 3 and
+               len(_re.findall(r"[A-Za-z]", q)) >
+               len(_re.findall(r"[\u4e00-\u9fff]", q)))
+    if english:
+        return (f"I could not find the answer to \"{q}\" for {choice} "
+                f"in the available information.")
+    return f"資料入面搵唔到「{choice}」關於「{q}」嘅內容。"
 
 
 def _get_secret(name):
