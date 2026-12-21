@@ -18,7 +18,9 @@ import streamlit as st
 from auth import check_session, logout, request_otp, verify_otp
 from capture import extract_text_from_upload, save_note
 from knowledge import DB_PATH, index_text, search
-from llm_qa import ask_llm, get_api_key
+from llm_qa import (ask_llm, build_effective_question, get_api_key,
+                    parse_clarification, resolve_choice_input,
+                    strip_clarification_marker)
 from drive_upload import upload_to_drive, drive_configured
 from mail_merge import batch_merge, filter_orders, load_orders, parse_bulk_orders, row_to_context, validate_orders
 from action_log import append_record, count_cell_changes, make_record, read_records
@@ -678,10 +680,31 @@ if _show(1):
   with t1:
     st.subheader(T("search"))
     st.caption(T("scope").format(levels=allowed_levels()))
-    q = st.text_input(T("question"), key="knowledge_query")
-    if q and st.session_state.get("_last_logged_query") != q:
-        st.session_state["_last_logged_query"] = q
-        _log_action("查詢", q)
+    q_input = st.text_input(T("question"), key="knowledge_query")
+    if q_input and st.session_state.get("_last_logged_query") != q_input:
+        st.session_state["_last_logged_query"] = q_input
+        _log_action("查詢", q_input)
+    # AI 上一條俾咗選擇嗰陣, 用戶打「1」/名稱或者撳掣揀, 要將原問題同選擇合埋
+    # 先再查; 淨係送「1」入去會唔知原本問緊咩 (例如 show date)。
+    q = q_input
+    _qa_pending = st.session_state.get("qa_pending") or {}
+    _qa_resolved = st.session_state.get("qa_resolved") or {}
+    if q_input and _qa_resolved.get("input_key") == q_input:
+        q = _qa_resolved.get("effective") or q_input
+    elif q_input and _qa_pending.get("choices") and q_input != _qa_pending.get("question"):
+        _picked = resolve_choice_input(q_input, _qa_pending["choices"])
+        if _picked:
+            _effective = build_effective_question(_qa_pending["question"], _picked)
+            st.session_state["qa_resolved"] = {
+                "input_key": q_input, "question": _qa_pending["question"],
+                "choice": _picked, "effective": _effective}
+            q = _effective
+    if q_input and q == q_input and _qa_pending.get("question") \
+            and q_input != _qa_pending.get("question"):
+        # 用戶轉問新問題: 舊選擇作廢, 之後打「1」唔會俾舊問題截走。
+        st.session_state.pop("qa_pending", None)
+        if q_input not in (_qa_resolved.get("input_key"), _qa_resolved.get("question")):
+            st.session_state.pop("qa_resolved", None)
     if q:
         conf_contexts = confidential_contexts()
         index_hits = search_index_entries(q)
@@ -760,8 +783,37 @@ if _show(1):
                 if err:
                     st.warning(err)
                 else:
-                    st.markdown(answer)
-                    show_cited_page_images(answer, results, q)
+                    _choices = parse_clarification(answer)
+                    _resolved_now = st.session_state.get("qa_resolved") or {}
+                    if _choices and q == q_input:
+                        # 記低原問題同選擇, 等用戶撳掣或者打編號/名稱都接到落去;
+                        # 新一條含糊問題出現嗰陣, 舊選擇唔可以再用嚟截「1」。
+                        if _resolved_now.get("question") != q:
+                            st.session_state.pop("qa_resolved", None)
+                        st.session_state["qa_pending"] = {
+                            "question": q, "choices": _choices}
+                        st.markdown(strip_clarification_marker(answer))
+                        _qid = hashlib.md5(q.encode("utf-8")).hexdigest()[:8]
+                        for _i, _choice in enumerate(_choices, 1):
+                            if st.button(f"{_i}. {_choice}",
+                                         key=f"qa_choice_{_qid}_{_i}"):
+                                st.session_state["qa_resolved"] = {
+                                    "input_key": q_input, "question": q,
+                                    "choice": _choice,
+                                    "effective": build_effective_question(q, _choice)}
+                                st.rerun()
+                        st.caption("請選擇其中一項，或輸入編號／名稱。")
+                    else:
+                        if q != q_input and _resolved_now.get("choice"):
+                            st.caption(f"已選擇：{_resolved_now['choice']}")
+                            if q_input == _resolved_now.get("question"):
+                                if st.button("重新選擇", key="qa_rechoose"):
+                                    st.session_state.pop("qa_resolved", None)
+                                    st.rerun()
+                            else:
+                                st.caption("如需更改，可輸入其他編號，或重新輸入原問題。")
+                        st.markdown(strip_clarification_marker(answer))
+                        show_cited_page_images(answer, results, q)
         if results:
             with st.expander(f"📄 相關段落 (關鍵字搜尋, {len(results[:5])} 段)", expanded=False, key=f"kw_{q}"):
                 for i, r in enumerate(results[:5]):

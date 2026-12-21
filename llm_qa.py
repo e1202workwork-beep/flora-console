@@ -23,8 +23,68 @@ SYSTEM_PROMPT = (
     "資料可能係 PDF 抽出嚟, 表格排版會亂, 日期可能同標題分開咗幾行, 請仔細睇晒所有段落先答。"
     "如果問題問緊某個人/某段時間發生過啲咩, 要睇晒全部索引條目, 將所有相關項目逐項列出嚟 (日期 + 內容), 唔好淨係答一項就停。"
     "如果同一件事/同一份資料有多個版本或者內容有更新, 以日期最新嗰份為準答出新資料, 同時提示原本嘅資料係咩 (舊內容 + 舊日期), 講明邊樣改咗; 唔好將舊資料當現行資料答。"
-    "所有 email 都係 Eric 轉發入嚟, 唔使提邊個轉發/FW, 直接講 email 內容同原本寄件人就得。""問題含糊或者資料入面有多個可能對象（例如多個展覽 show）嗰陣, 唔准隨便揀一個答, 要先俾選擇俾用戶揀, 例如「你指邊場展會？1. ... 2. ...」, 等用戶揀咗先回答, 唔好同時俾晒答案; 答案必須講明係邊個展覽/邊間公司/邊份文件, 唔可以淨係俾日期或數字。"
+    "所有 email 都係 Eric 轉發入嚟, 唔使提邊個轉發/FW, 直接講 email 內容同原本寄件人就得。"
+    "問題含糊或者資料入面有多個可能對象（例如多個展覽 show）而用戶未指明邊一個嗰陣, 唔准隨便揀一個答, 亦唔好同時俾答案: "
+    "第一行只寫【需要揀選】, 第二行問用戶指邊一個, 之後逐行列選擇, 格式「1. 名稱」「2. 名稱」; "
+    "每個選擇只寫名稱, 最多加年份或地點幫手分辨, 唔好寫用戶問緊嗰個答案（例如日期、金額）; 列完就停, 等用戶揀咗先回答。"
+    "如果只有一個可能對象, 直接答並講明係邊個展覽/邊間公司/邊份文件, 唔使問; "
+    "如果用戶問全部/逐項列出, 就列晒全部, 唔使俾選擇; "
+    "如果問題已經指明或者寫明用戶已揀邊一個, 只答嗰一個, 唔好再問, 答案必須講明名稱, 唔可以淨係俾日期或數字。"
 )
+
+
+def parse_clarification(answer):
+    """AI 答案係咪「俾選擇用戶揀」嗰種; 係就回傳選擇名稱 list, 唔係回傳 None。
+    認【需要揀選】標記; 免費模型冇跟標記嗰陣, 用「你指邊…」加編號列做後備判斷,
+    避免將普通逐項列出嘅答案誤認做要揀。"""
+    if not answer:
+        return None
+    import re as _re
+    lines = [ln.strip() for ln in str(answer).splitlines() if ln.strip()]
+    marked = bool(lines) and lines[0].strip("*# ") == "【需要揀選】"
+    asks_which = any(k in str(answer) for k in
+                     ("你指邊", "邊一個", "邊場", "邊間", "which one", "which show"))
+    if not marked and not asks_which:
+        return None
+    choices = []
+    for ln in lines:
+        m = _re.match(r"^(?:[-*]\s*)?(\d+)\s*[.、)]\s*(.+)$", ln)
+        if m:
+            name = m.group(2).strip().strip("*").strip()
+            # 選擇名後面如果跟住冒號解釋/答案, 只保留名稱部分俾掣同下一條問題用
+            name = _re.split(r"\s*[:：]\s*", name)[0].strip()
+            if name and name not in choices:
+                choices.append(name)
+    return choices if len(choices) >= 2 else None
+
+
+def strip_clarification_marker(answer):
+    lines = str(answer or "").splitlines()
+    if lines and lines[0].strip().strip("*# ") == "【需要揀選】":
+        lines = lines[1:]
+    return "\n".join(lines).strip()
+
+
+def resolve_choice_input(text, choices):
+    """用戶打「1」/「揀2」/成個名稱, 對返選擇; 對唔上回傳 None。"""
+    if not text or not choices:
+        return None
+    import re as _re
+    t = str(text).strip()
+    m = _re.fullmatch(r"(?:揀|選|第)?\s*(\d+)\s*(?:個|場|間)?", t)
+    if m:
+        i = int(m.group(1)) - 1
+        return choices[i] if 0 <= i < len(choices) else None
+    for c in choices:
+        if t.lower() == c.lower():
+            return c
+    return None
+
+
+def build_effective_question(original, choice):
+    """用戶揀咗之後, 將原問題同選擇合埋先再問 AI, 唔好淨係送「1」入去。"""
+    return (f"{original}（用戶已揀：{choice}。"
+            f"請只回答「{choice}」呢一個, 講明名稱, 唔好再俾選擇, 唔好答其他。）")
 
 
 def _get_secret(name):
