@@ -1800,7 +1800,7 @@ if t7 is not None:
                                                         **{c: st.column_config.TextColumn(_col_label(c), disabled=True) for c in MANAGED_COLS if c in _editor_df.columns},
                                                         **{c: st.column_config.DateColumn(_col_label(c), format="YYYY-MM-DD") for c in _editor_df.columns if any(k in str(c).lower() for k in ("date","日期","due"))},
                                                         **({c: st.column_config.SelectboxColumn(_col_label(c), options=_cust_names) for c in ("客戶","Customer") if c in _editor_df.columns and _cust_names and _d != "CRM"}),
-                                                        **({"Sub": st.column_config.SelectboxColumn("Sub", options=list(dict.fromkeys(_sub_names+[str(v) for v in _editor_df["Sub"].fillna("").astype(str) if str(v).strip()])))} if "Sub" in _editor_df.columns and _sub_names and _d != "CRM" else {}),
+                                                        **({"Sub": st.column_config.TextColumn("Sub")} if "Sub" in _editor_df.columns and _sub_names and _d != "CRM" else {}),
                                                         **({c: st.column_config.SelectboxColumn(_col_label(c), options=list(dict.fromkeys(list(opts)+[str(v) for v in _editor_df[c].fillna("").astype(str) if str(v).strip()]))) for c, opts in {"款式":STYLE_PRICE,"箱形":BOX_PRICE,"尺寸":SIZE_PRICE,"瞻仰鏡架":MIRROR_PRICE,"棺材保護套":COVER_PRICE,"名牌":["要","不要"],"把手":["要","不要"],"襯布":["白色","香檳色","黃色","白色 / 香檳色"],"中轉站":["", DEFAULT_TRANSFER_STATION["名稱"]]}.items() if c in _editor_df.columns} if _d=="Sales棺材" else {})})
             _cell_changes = count_cell_changes(
                 _editor_df.fillna("").astype(str).values.tolist(),
