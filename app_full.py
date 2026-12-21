@@ -1171,7 +1171,7 @@ if t7 is not None:
                 for _w in sorted({w for _, _, ws in _prices for w in ws}):
                     st.warning(_w)
             _f1, _f2, _f3 = st.columns([1, 2, 1])
-            _fcol = _f1.selectbox("公式欄位", list(st.session_state[_key].columns), key=f"fcol_{_d}")
+            _fcol = _f1.selectbox("公式欄位", list(st.session_state[_key].columns), key=f"filtercol_{_d}")
             _fexpr = _f2.text_input("公式（例：Bank Saving HKD * -1）", key=f"fexpr_{_d}")
             if _f3.button("套用公式", key=f"fapply_{_d}") and _fexpr.strip():
                 try:
@@ -1267,11 +1267,11 @@ if t7 is not None:
                     st.session_state[_key]=pd.concat([st.session_state[_key],_newrow],ignore_index=True)
                     st.rerun()
             _fc1,_fc2,_fc3 = st.columns(3)
-            _fcol = _fc1.selectbox("篩選欄位", ["全部欄位"]+list(st.session_state[_key].columns), key=f"fcol_{_d}")
+            _fcol = _fc1.selectbox("篩選欄位", ["全部欄位"]+list(st.session_state[_key].columns), key=f"filtercol_{_d}")
             _fvals = []
             if _fcol != "全部欄位":
                 _opts = sorted({str(v) for v in st.session_state[_key][_fcol].fillna("") if str(v).strip() not in ("","None","nan")})
-                _fvals = _fc2.multiselect("篩選值（可多選）", _opts, key=f"fvals_{_d}_{_fcol}")
+                _fvals = _fc2.multiselect("篩選值（可多選）", _opts, key=f"filtervals_{_d}_{_fcol}")
             _filt = _fc3.text_input("篩選關鍵字", key=f"filter_{_d}", placeholder="輸入關鍵字篩選")
             _full_df = st.session_state[_key].copy()
             _mask = pd.Series(True, index=_full_df.index)
