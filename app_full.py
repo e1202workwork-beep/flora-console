@@ -1503,7 +1503,7 @@ if t7 is not None:
                         raise ValueError("upload page mismatch")
                     _new = pd.read_csv(_up, dtype={TX_ID: str}) if _up.name.lower().endswith(".csv") else pd.read_excel(_up)
                     # 上載完全取代原有: 唔合併、唔保留舊行、系統有但 CSV 冇嘅欄唔保留
-                    st.session_state[_key] = replace_from_upload(_new)
+                    st.session_state[_key] = replace_from_upload(_new); st.session_state.pop(f"editor_{_d}", None)
                     _saved = _drive_worksheet("save_worksheet", _d, st.session_state[_key].to_csv(index=False))
                     _log_action(f"上載 {_d} CSV（完全取代）", f"{_up.name} | {len(st.session_state[_key])} 行")
                     if _saved and _saved.get("ok"):
@@ -1563,7 +1563,7 @@ if t7 is not None:
                     _mk, _yk = (_dt.year, _dt.month), _dt.year
                     _month_seq[_mk] = _month_seq.get(_mk, 0) + 1
                     _year_seq[_yk] = _year_seq.get(_yk, 0) + 1
-                    _abbr = _crm_abbr.get(_cust) or "".join(w[0] for w in _cust.split() if w)[:4].upper() or _cust[:2].upper()
+                    _abbr = "".join(ch for ch in (_crm_abbr.get(_cust) or "".join(w[0] for w in _cust.split() if w)) if ch.isalpha())[:4].upper() or "XX"
                     if not str(_r.get("INV NO.") or "").strip() or str(_r.get("INV NO.")).strip() == "None":
                         _dfm.iat[_i, _dfm.columns.get_loc("INV NO.")] = f"{_dt.year}_{_dt.month:02d}{_month_seq[_mk]:02d}_LAHK_{_abbr}"
                     if not str(_r.get("生產單編號") or "").strip() or str(_r.get("生產單編號")).strip() == "None":
