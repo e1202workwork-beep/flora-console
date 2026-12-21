@@ -231,7 +231,7 @@ _TR = {"銷售工作台":("銷售工作台","销售工作台","Sales Workbench",
 "選聯絡人（可多選）":("選聯絡人（可多選）","选联系人（可多选）","Select Contacts","連絡先を選択","연락처 선택"),
 "付款狀態":("付款狀態","付款状态","Payment Status","支払い状態","결제 상태"),
 "全部":("全部","全部","All","すべて","전체"),"已付款":("已付款","已付款","Paid","支払済み","결제 완료"),
-"未付款":("未付款","未付款","Unpaid","未払い","미결제"),"內容語言":("內容語言","内容语言","Content Language","コンテンツ言語","콘텐츠 언어"),
+"未付款":("未付款","未付款","Unpaid","未払い","미결제"),"驗證成功後，可使用所有已授權資料夾。":("驗證成功後，可使用所有已授權資料夾。","验证成功后，可使用所有已授权资料夹。","After verification, you can use all authorised folders.","認証後、許可されたフォルダを使用できます。","인증 후 허용된 폴더를 사용할 수 있습니다."),"驗證碼已寄去你 email，10 分鐘內有效。":("驗證碼已寄去你 email，10 分鐘內有效。","验证码已寄去你 email，10 分钟内有效。","Code sent to your email, valid for 10 minutes.","コードをメール送信しました。10分間有効です。","코드를 이메일로 보냈습니다. 10분간 유효합니다."),"內容語言":("內容語言","内容语言","Content Language","コンテンツ言語","콘텐츠 언어"),
 "上載銀行月結單 (PDF)":("上載銀行月結單 (PDF)","上传银行月结单 (PDF)","Upload Bank Statement (PDF)","銀行明細アップロード (PDF)","은행 명세서 업로드 (PDF)"),
 "生成文件行號":("生成文件行號","生成文件行号","Document Row","書類の行","문서 행")}
 def _tr(k):
@@ -1182,7 +1182,7 @@ if _show(4):
   with t4:
     st.subheader(T("login"))
     email = st.text_input("Email", value=st.session_state.email or "", key="confidential_email")
-    st.caption("驗證成功後，可使用所有已授權資料夾。")
+    st.caption(_tr("驗證成功後，可使用所有已授權資料夾。"))
     if st.button(T("send_code")):
         res = request_otp(email, demo_mode=True)
         _log_action("索取登入驗證碼" if res.get("ok") else "索取驗證碼失敗",
@@ -1192,7 +1192,7 @@ if _show(4):
             st.session_state.pending_email = email
             st.session_state.pending_folder = "confidential"
             if res.get("emailed"):
-                st.success("驗證碼已寄去你 email，10 分鐘內有效。")
+                st.success(_tr("驗證碼已寄去你 email，10 分鐘內有效。"))
             else:
                 st.warning(f"示範模式驗證碼：{res['demo_code']}（尚未設定寄信，正式版不會顯示）")
         else:
