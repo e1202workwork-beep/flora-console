@@ -1934,6 +1934,12 @@ if t7 is not None:
                     _del_html = service_delivery_html(_rows)
                 else:
                     _inv_html, _total = casket_invoice_html(_rows)
+                    _st_name = str(_rows[0].get("中轉站") or "").strip() if _rows else ""
+                    if _st_name and "dept_中轉站" in st.session_state:
+                        for _sr in st.session_state["dept_中轉站"].to_dict("records"):
+                            if str(_sr.get("名稱") or "").strip() == _st_name:
+                                for _rr in _rows:
+                                    _rr["中轉站地址"] = f"{_st_name} {_sr.get('地址','')}"; _rr["中轉站開放時間"] = _sr.get("開放時間","")
                     _del_html = casket_production_html(_rows)
                 st.caption(f"{_ui('total')}: {_total:,.2f}")
                 st.markdown(_inv_html, unsafe_allow_html=True)
