@@ -71,6 +71,7 @@ DEFAULT_TRANSFER_STATION = {"名稱": "紅磡中轉站",
 def replace_from_upload(new_df):
     """上載完全取代原有表: 行同欄位全部跟上載檔, 系統有但檔冇嘅欄唔保留
     (No. / Transaction ID / Attachment 三個管理欄除外, 由 ensure_workbench 補)。"""
+    new_df = new_df.loc[:, ~new_df.columns.duplicated()]
     order = [c for c in new_df.columns if c not in MANAGED_COLS]
     out = ensure_workbench(new_df.copy())
     return out[[NO, TX_ID] + order + [ATTACHMENT]]
