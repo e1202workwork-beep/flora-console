@@ -1109,6 +1109,15 @@ if t7 is not None:
                     st.session_state[_key] = pd.DataFrame(_rows)
                 else:
                     st.session_state[_key] = pd.DataFrame([{c: "" for c in _cols}])
+            if _d == "CRM" and "客戶名稱" not in st.session_state[_key].columns:
+                _crm_map = {"Customer":"客戶名稱","Address":"地址","Address 2":"地址2","Country":"國家/地區","Tel":"電話","Email":"電郵","Attn":"聯絡人"}
+                _cdf = st.session_state[_key].rename(columns=_crm_map)
+                for _c in CRM_COLS:
+                    if _c not in _cdf.columns: _cdf[_c] = ""
+                _keep = [NO, TX_ID] + CRM_COLS + [ATTACHMENT]
+                for _c in _keep:
+                    if _c not in _cdf.columns: _cdf[_c] = ""
+                st.session_state[_key] = ensure_workbench(_cdf[_keep])
             st.session_state[_key] = ensure_workbench(st.session_state[_key])
             _top1, _top2, _top3 = st.columns(3)
             _up = _top1.file_uploader("上載 CSV", type=["csv"], key=f"upload_{_d}")
@@ -1346,7 +1355,7 @@ if t7 is not None:
                                          key=f"editor_{_d}",
                                          column_config={**{c: st.column_config.TextColumn(c, disabled=True) for c in MANAGED_COLS if c in _editor_df.columns},
                                                         **{c: st.column_config.DateColumn(c, format="YYYY-MM-DD") for c in _editor_df.columns if any(k in str(c).lower() for k in ("date","日期","due"))},
-                                                        **({c: st.column_config.SelectboxColumn(c, options=_cust_names) for c in ("客戶","Customer") if c in _editor_df.columns and _cust_names}),
+                                                        **({c: st.column_config.SelectboxColumn(c, options=_cust_names) for c in ("客戶","Customer") if c in _editor_df.columns and _cust_names and _d != "CRM"}),
                                                         **({c: st.column_config.SelectboxColumn(c, options=list(opts)) for c, opts in {"款式":STYLE_PRICE,"箱形":BOX_PRICE,"尺寸":SIZE_PRICE,"瞻仰鏡架":MIRROR_PRICE,"棺材保護套":COVER_PRICE,"名牌":["要","不要"],"把手":["要","不要"],"襯布":["要","不要"]}.items() if c in _editor_df.columns} if _d=="Sales棺材" else {})})
             _cell_changes = count_cell_changes(
                 _editor_df.fillna("").astype(str).values.tolist(),
