@@ -1126,16 +1126,19 @@ if t7 is not None:
                     st.success(f"{_bank_top.name}: {len(st.session_state[_key])} rows"); st.rerun()
                 except Exception as _e:
                     st.error(str(_e))
-            if _up is not None and st.session_state.get(f"upload_seen_{_d}") != (_up.name, _up.size):
-                st.session_state[f"upload_seen_{_d}"] = (_up.name, _up.size)
+            if _up is not None and st.session_state.get(f"upload_seen_{_d}") != (_up.name, _up.size, _up.file_id if hasattr(_up,"file_id") else ""):
+                st.session_state[f"upload_seen_{_d}"] = (_up.name, _up.size, _up.file_id if hasattr(_up,"file_id") else "")
                 try:
                     _new = pd.read_csv(_up, dtype={TX_ID: str}) if _up.name.lower().endswith(".csv") else pd.read_excel(_up)
+                    _up_order = list(_new.columns)
                     _new = ensure_workbench(_new)
                     _existing_ids = set(st.session_state[_key][TX_ID].astype(str)) if TX_ID in st.session_state[_key].columns else set()
                     _dup = [i for i in _new[TX_ID].astype(str) if i in _existing_ids]
                     if _dup: st.warning(f"重複 Transaction ID（{len(_dup)} 個），已跳過重複行：{', '.join(_dup[:5])}")
                     _new = _new[~_new[TX_ID].astype(str).isin(_existing_ids)]
-                    st.session_state[_key] = ensure_workbench(pd.concat([st.session_state[_key], _new], ignore_index=True))
+                    _merged_up = pd.concat([st.session_state[_key], _new], ignore_index=True)
+                    _ord = [NO, TX_ID] + [c for c in _up_order if c not in MANAGED_COLS and c in _merged_up.columns] + [c for c in _merged_up.columns if c not in _up_order and c not in MANAGED_COLS] + [ATTACHMENT]
+                    st.session_state[_key] = ensure_workbench(_merged_up[_ord])
                     _drive_worksheet("save_worksheet", _d, st.session_state[_key].to_csv(index=False))
                     _log_action(f"上載 {_d} CSV", f"{_up.name} | {len(_new)} 行")
                     st.success(f"{_up.name}: {len(_new)} rows")
@@ -1266,13 +1269,19 @@ if t7 is not None:
                     _newrow=st.session_state[_key].iloc[[int(_cp_row)-1]].copy()
                     st.session_state[_key]=pd.concat([st.session_state[_key],_newrow],ignore_index=True)
                     st.rerun()
-            _fc1,_fc2,_fc3 = st.columns(3)
+            _fc1,_fc2,_fc3,_fc4 = st.columns([2,2,2,1])
             _fcol = _fc1.selectbox("篩選欄位", ["全部欄位"]+list(st.session_state[_key].columns), key=f"xfiltercol_{_d}")
             _fvals = []
             if _fcol != "全部欄位":
                 _opts = sorted({str(v) for v in st.session_state[_key][_fcol].fillna("") if str(v).strip() not in ("","None","nan")})
                 _fvals = _fc2.multiselect("篩選值（可多選）", _opts, key=f"filtervals_{_d}_{_fcol}")
             _filt = _fc3.text_input("篩選關鍵字", key=f"filter_{_d}", placeholder="輸入關鍵字篩選")
+            def _clear_filter(_dd=_d):
+                for _k in list(st.session_state.keys()):
+                    if _k.startswith((f"xfiltercol_{_dd}", f"filtervals_{_dd}", f"filter_{_dd}")):
+                        del st.session_state[_k]
+            _fc4.markdown("　")
+            _fc4.button("取消篩選", key=f"clearfilter_{_d}", on_click=_clear_filter, use_container_width=True)
             _full_df = st.session_state[_key].copy()
             _mask = pd.Series(True, index=_full_df.index)
             if _fvals:
