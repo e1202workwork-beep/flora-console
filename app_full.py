@@ -1502,7 +1502,10 @@ if t7 is not None:
                 try:
                     if _expect and _prefix in set(_DL_NAME.values()) and _prefix != _expect:
                         raise ValueError("upload page mismatch")
-                    _new = pd.read_csv(_up, dtype={TX_ID: str}) if _up.name.lower().endswith(".csv") else pd.read_excel(_up)
+                    # 全部欄以文字讀入: 數量/單價等數字欄若讀成 integer,
+                    # data_editor 嘅 TextColumn 會唔相容而出 StreamlitAPIException
+                    # (上載後出 error、refresh 由 Drive 以文字讀返就冇事, 就係呢個原因)
+                    _new = pd.read_csv(_up, dtype=str).fillna("") if _up.name.lower().endswith(".csv") else pd.read_excel(_up, dtype=str).fillna("")
                     # 上載完全取代原有: 唔合併、唔保留舊行、系統有但 CSV 冇嘅欄唔保留
                     st.session_state[_key] = replace_from_upload(_new); st.session_state.pop(f"editor_{_d}", None)
                     _saved = _drive_worksheet("save_worksheet", _d, st.session_state[_key].to_csv(index=False))
@@ -1794,6 +1797,16 @@ if t7 is not None:
                             if _v and _v not in ("None", "nan", "NaT") and _v not in _cust_names:
                                 _cust_names.append(_v)
             _editor_df = _editor_df.loc[:, ~_editor_df.columns.duplicated()].replace({"None": "", "nan": "", "NaT": ""})
+            # 除 No.(整數,已 disabled) 同日期欄外, 全部轉文字先入 data_editor:
+            # 上載/Excel/舊 session 可能留低 integer/float 欄 (數量、單價、總額),
+            # TextColumn 撞 integer 會出 StreamlitAPIException, 之後垂直填寫
+            # 同計價都唔會再行。4300.0 顯示返 4300, 唔出小數尾。
+            for _c in _editor_df.columns:
+                if _c == NO or any(k in str(_c).lower() for k in ("date", "日期", "due")):
+                    continue
+                if not pd.api.types.is_object_dtype(_editor_df[_c]) and not pd.api.types.is_string_dtype(_editor_df[_c]):
+                    _editor_df[_c] = _editor_df[_c].map(
+                        lambda v: "" if pd.isna(v) else (f"{v:g}" if isinstance(v, float) else str(v)))
             _edited_raw = st.data_editor(_editor_df, num_rows="dynamic", use_container_width=True,
                                          key=f"editor_{_d}_{abs(hash(tuple(_editor_df.columns)))%99999}",
                                          column_config={**{c: st.column_config.TextColumn(_col_label(c)) for c in _editor_df.columns},
@@ -1865,7 +1878,7 @@ if t7 is not None:
                     _dd = {"中轉站":["", DEFAULT_TRANSFER_STATION["名稱"]],"款式":list(STYLE_PRICE),"箱形":list(BOX_PRICE),"尺寸":list(SIZE_PRICE),"瞻仰鏡架":list(MIRROR_PRICE),"棺材保護套":list(COVER_PRICE),"名牌":["要","不要"],"把手":["要","不要"],"襯布":["白色","香檳色","黃色","白色 / 香檳色"]}
                     _ORDER = {
                         "Sales": ["Invoice Date","Customer","Sub","Attn","Tel","Email","Address","Address 2","Country","Delivery Attn","Delivery Address","Invoice No.","Delivery Note No.","PO No.","General description","Item","Description","Unit Price","Qty","Amt","Currency","Payment due","Paid date","Paid Amount","Status"],
-                        "Sales棺材": ["訂購日期","客戶","Sub","聯絡人","電話","款式","箱形","尺寸","把手","瞻仰鏡架","名牌","襯布","棺材保護套","數量","單價(自動)","總額(自動)","先人名字","轉運站/送貨","中轉站","送貨地址","送貨日期","時間","提貨日期","Date of INV","INV NO.","生產單編號","Remarks","Paid"],
+                        "Sales棺材": ["訂購日期","客戶","Sub","聯絡人","電話","款式","箱形","尺寸","把手","瞻仰鏡架","名牌","襯布","棺材保護套","數量","單價(自動)","單價（自動）","總額(自動)","總額（自動）","先人名字","轉運站/送貨","中轉站","送貨地址","送貨日期","時間","提貨日期","Date of INV","INV NO.","生產單編號","Remarks","Paid"],
                     }.get(_d, [])
                     _sel_cust = st.session_state.get(f"vedit_{_d}_{_vmode}_{_row_idx}_Customer") or st.session_state.get(f"vedit_{_d}_{_vmode}_{_row_idx}_客戶") or ""
                     _stored_sub = "" if _vmode == "新增" or not len(_edited) or "Sub" not in _edited.columns else str(_edited.iloc[int(_row_idx)]["Sub"]).strip()
@@ -1913,9 +1926,10 @@ if t7 is not None:
                             _dv = pd.to_datetime(_cur, errors="coerce")
                             _picked = st.date_input(_col_label(_c), value=None if pd.isna(_dv) else _dv.date(), key=_vk)
                             _vals[_c] = _picked.isoformat() if _picked else ""
-                        elif _d == "Sales棺材" and _c in ("單價(自動)","總額(自動)"):
+                        elif _d == "Sales棺材" and _c in ("單價(自動)","總額(自動)","單價（自動）","總額（自動）"):
+                            # 上載 CSV 欄名可能係全形括號, 半形/全形都要認, 唔係計價格會空白
                             _u,_t,_w = casket_total(_vals)
-                            _vals[_c] = st.text_input(_col_label(_c), value=f"{(_u if _c=='單價(自動)' else _t):,.0f}" if _u else "", key=_vk+f"_{_u}_{_t}")
+                            _vals[_c] = st.text_input(_col_label(_c), value=f"{(_u if _c.startswith('單價') else _t):,.0f}" if _u else "", key=_vk+f"_{_u}_{_t}")
                         else:
                             _vals[_c] = st.text_input(_col_label(_c), value=_cur, key=_vk)
                     if _d == "Sales棺材":
