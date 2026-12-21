@@ -697,7 +697,16 @@ if _show(1):
                 st.write(f"{ctx['訂單編號']} — {ctx['客戶名稱']}，金額 ${ctx['金額']}，日期 {ctx['日期']}，狀態 {ctx['狀態']}，Email {ctx['Email']}")
             st.caption("詳細篩選、出件請去訂單管理頁。")
             st.divider()
-        if not results and order_matches.empty:
+        _ws_hits=[]
+        for _dk,_label in (("dept_Sales","銷售 — 其他產品 / 服務"),("dept_Sales棺材","銷售 — 棺材"),("dept_CRM","客戶資料")):
+            _df=st.session_state.get(_dk)
+            if _df is not None and len(_df):
+                _m=_df[_df.astype(str).apply(lambda r: q.lower().split("有")[0].strip() in " ".join(r).lower(), axis=1)]
+                if len(_m): _ws_hits.append((_label,_m))
+        for _label,_m in _ws_hits:
+            st.markdown(f"**{_label}**：{len(_m)} 行")
+            st.dataframe(_m, use_container_width=True)
+        if not results and order_matches.empty and not _ws_hits:
             st.info("找不到相關段落，請嘗試使用關鍵字，或先於「增加知識」頁匯入資料。")
         # AI 問答: Enter 就直接用 AI 答, 唔使再撳掣。答案 cache 住,
         # 同一條問題 rerun 唔會重問 (慳免費額度); 撳「再問一次」先重新問。
