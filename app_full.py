@@ -53,7 +53,8 @@ def ensure_workbench(df):
         ids.append(tx)
     out[TX_ID] = ids
     out[ATTACHMENT] = out[ATTACHMENT].fillna("").astype(object)
-    cols = [NO] + [c for c in out.columns if c not in MANAGED_COLS] + [TX_ID, ATTACHMENT]
+    cols = [NO, TX_ID] + [c for c in out.columns if c not in MANAGED_COLS] + [ATTACHMENT]
+    out = out.replace({"None": "", "nan": "", "NaT": ""})
     out = out[cols]
     out[NO] = range(1, len(out) + 1)
     return out
@@ -1184,7 +1185,7 @@ if t7 is not None:
                     st.error(str(_e))
             _all_cols = list(st.session_state[_key].columns)
             _show_cols = st.multiselect("顯示欄位", _all_cols,
-                                        default=_all_cols, key=f"showcols_{_d}_{len(_all_cols)}")
+                                        default=_all_cols, key=f"showcols_{_d}_{abs(hash(tuple(_all_cols)))%999999}")
             if _d not in ("CRM","月結","價格表"):
                 st.markdown("**" + T("tx_attachments") + "**")
                 st.caption(T("tx_attachments_note"))
