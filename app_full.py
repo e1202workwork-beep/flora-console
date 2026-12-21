@@ -1793,7 +1793,7 @@ if t7 is not None:
                             _v = _v.strip()
                             if _v and _v not in ("None", "nan", "NaT") and _v not in _cust_names:
                                 _cust_names.append(_v)
-            _editor_df = _editor_df.replace({"None": "", "nan": "", "NaT": ""})
+            _editor_df = _editor_df.loc[:, ~_editor_df.columns.duplicated()].replace({"None": "", "nan": "", "NaT": ""})
             _edited_raw = st.data_editor(_editor_df, num_rows="dynamic", use_container_width=True,
                                          key=f"editor_{_d}",
                                          column_config={**{c: st.column_config.TextColumn(_col_label(c)) for c in _editor_df.columns},
