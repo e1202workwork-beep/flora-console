@@ -1549,6 +1549,14 @@ if t7 is not None:
                     st.session_state[_key]=ensure_workbench(pd.concat([st.session_state[_key],_newrow],ignore_index=True))
                     st.rerun()
             if _d == "月結":
+                _rows=[]
+                for _r in (st.session_state.get("dept_Sales", pd.DataFrame()).to_dict("records") if "dept_Sales" in st.session_state else []):
+                    if str(_r.get("Customer") or "").strip() in ("","None"): continue
+                    _rows.append({"客戶":_r.get("Customer"),"發票單號":_r.get("Invoice No."),"訂單日期":_r.get("Invoice Date"),"發票日期":_r.get("Invoice Date"),"貨幣":_r.get("Currency"),"金額":_r.get("Amt"),"發貨日期":"","已付/未付":"已付" if str(_r.get("Paid date") or "").strip() not in ("","None") else "未付","備註":_r.get("Status")})
+                for _r in (st.session_state.get("dept_Sales棺材", pd.DataFrame()).to_dict("records") if "dept_Sales棺材" in st.session_state else []):
+                    if str(_r.get("客戶") or "").strip() in ("","None"): continue
+                    _rows.append({"客戶":_r.get("客戶"),"發票單號":_r.get("INV NO."),"訂單日期":_r.get("訂購日期"),"發票日期":_r.get("Date of INV"),"貨幣":"HKD","金額":_r.get("總額(自動)"),"發貨日期":_r.get("送貨日期"),"已付/未付":"已付" if str(_r.get("Paid") or "").strip() in ("已付","Paid","Y") else "未付","備註":_r.get("Remarks")})
+                if _rows: st.session_state[_key]=ensure_workbench(pd.DataFrame(_rows))
                 _m1,_m2,_m3 = st.columns(3)
                 _m_companies = sorted({str(v).strip() for v in (st.session_state["dept_CRM"].get("客戶名稱", []) if "dept_CRM" in st.session_state else []) if str(v).strip() not in ("","None","nan")} | {str(v).strip() for v in st.session_state[_key].get("客戶", []) if str(v).strip() not in ("","None","nan")})
                 _m_sel = _m1.multiselect("選公司（可多選）", _m_companies, key="monthly_companies")
