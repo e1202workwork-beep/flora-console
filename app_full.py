@@ -1160,6 +1160,82 @@ if t7 is not None:
             "發票日期": ("發票日期","发票日期","Invoice Date","請求日","청구일"),
             "發貨日期": ("發貨日期","发货日期","Delivery Date","出荷日","출고일"),
             "已付/未付": ("已付/未付","已付/未付","Paid/Unpaid","支払済/未払","결제/미결제"),
+
+            # Finance 跟 Excel 欄名：只改顯示名（繁/簡/英/日/韓），內部欄名同 CSV 不變，對數照舊
+            "yy": ("年","年","Year","年","연도"),
+            "mm": ("月","月","Month","月","월"),
+            "dd": ("日","日","Day","日","일"),
+            "p/r": ("收/付","收/付","P/R","入金/出金","입금/출금"),
+            "balance": ("結餘","结余","Balance","残高","잔액"),
+            "company name": ("公司名稱","公司名称","Company Name","会社名","회사명"),
+            "description": ("描述","描述","Description","説明","설명"),
+            "invoice no.": ("發票編號","发票编号","Invoice No.","請求書番号","청구서 번호"),
+            "supplier invoice no.": ("供應商發票編號","供应商发票编号","Supplier Invoice No.","仕入先請求書番号","공급업체 청구서 번호"),
+            "cheque no.": ("支票編號","支票编号","Cheque No.","小切手番号","수표 번호"),
+            "Director RMB": ("董事人民幣","董事人民币","Director RMB","取締役 人民元","이사 인민폐"),
+            "Director HKD": ("董事港幣","董事港币","Director HKD","取締役 香港ドル","이사 홍콩달러"),
+            "Director USD": ("董事美元","董事美元","Director USD","取締役 米ドル","이사 미국달러"),
+            "Staff account": ("員工帳戶","员工账户","Staff Account","スタッフ口座","직원 계좌"),
+            "Cash HKD": ("現金港幣","现金港币","Cash HKD","現金 香港ドル","현금 홍콩달러"),
+            "Cash RMB": ("現金人民幣","现金人民币","Cash RMB","現金 人民元","현금 인민폐"),
+            "Bank Saving/Current JPY": ("銀行儲蓄/往來日圓","银行储蓄/往来日圆","Bank Saving/Current JPY","銀行普通/当座 円","은행 저축/당좌 엔화"),
+            "Bank Saving/Current USD": ("銀行儲蓄/往來美元","银行储蓄/往来美元","Bank Saving/Current USD","銀行普通/当座 米ドル","은행 저축/당좌 미국달러"),
+            "Bank Saving/Current RMB": ("銀行儲蓄/往來人民幣","银行储蓄/往来人民币","Bank Saving/Current RMB","銀行普通/当座 人民元","은행 저축/당좌 인민폐"),
+            "Bank Saving HKD": ("銀行儲蓄港幣","银行储蓄港币","Bank Saving HKD","銀行普通 香港ドル","은행 저축 홍콩달러"),
+            "Bank Saving/Current AUD": ("銀行儲蓄/往來澳元","银行储蓄/往来澳元","Bank Saving/Current AUD","銀行普通/当座 豪ドル","은행 저축/당좌 호주달러"),
+            "Bank Saving/Current GBP": ("銀行儲蓄/往來英鎊","银行储蓄/往来英镑","Bank Saving/Current GBP","銀行普通/当座 ポンド","은행 저축/당좌 파운드"),
+            "Bank Saving/Current CAD": ("銀行儲蓄/往來加元","银行储蓄/往来加元","Bank Saving/Current CAD","銀行普通/当座 カナダドル","은행 저축/당좌 캐나다달러"),
+            "Bank Saving/Current EUR": ("銀行儲蓄/往來歐元","银行储蓄/往来欧元","Bank Saving/Current EUR","銀行普通/当座 ユーロ","은행 저축/당좌 유로"),
+            "Bank Current HKD": ("銀行往來港幣","银行往来港币","Bank Current HKD","銀行当座 香港ドル","은행 당좌 홍콩달러"),
+            "Bank Time USD": ("銀行定期美元","银行定期美元","Bank Time Deposit USD","銀行定期 米ドル","은행 정기예금 미국달러"),
+            "currency adjustment": ("匯率調整","汇率调整","Currency Adjustment","為替調整","환율 조정"),
+            "Accomodation": ("住宿","住宿","Accommodation","宿泊","숙박"),
+            "Meal": ("膳食","膳食","Meal","食事","식사"),
+            "Transportation": ("交通","交通","Transportation","交通","교통"),
+            "Entertainment (incl. gifts)": ("應酬（包括禮品）","应酬（包括礼品）","Entertainment (incl. Gifts)","交際費（贈答含む）","접대비(선물 포함)"),
+            "IT / Tel / Comm": ("資訊科技/電話/通訊","资讯科技/电话/通讯","IT / Tel / Comm","IT/電話/通信","IT/전화/통신"),
+            "Office Equipment": ("辦公室設備","办公室设备","Office Equipment","事務機器","사무 장비"),
+            "Rent": ("租金","租金","Rent","賃料","임대료"),
+            "Medical": ("醫療","医疗","Medical","医療","의료"),
+            "Bank charge / interest": ("銀行收費/利息","银行收费/利息","Bank Charge / Interest","銀行手数料/利息","은행 수수료/이자"),
+            "salary": ("薪金","薪金","Salary","給与","급여"),
+            "MPF": ("強積金","强积金","MPF","MPF","MPF"),
+            "Mis": ("雜項","杂项","Miscellaneous","雑費","기타"),
+            "Project Name": ("項目名稱","项目名称","Project Name","プロジェクト名","프로젝트명"),
+            "Project Income": ("項目收入","项目收入","Project Income","プロジェクト収入","프로젝트 수입"),
+            "Expenses - participation fee": ("開支－參展費","开支－参展费","Expenses - Participation Fee","経費－参加費","비용-참가비"),
+            "Expenses - temp staff": ("開支－臨時員工","开支－临时员工","Expenses - Temp Staff","経費－臨時スタッフ","비용-임시 직원"),
+            "Expenses - Accomodation": ("開支－住宿","开支－住宿","Expenses - Accommodation","経費－宿泊","비용-숙박"),
+            "Expenses - Meal": ("開支－膳食","开支－膳食","Expenses - Meal","経費－食事","비용-식사"),
+            "Expenses - Transport": ("開支－交通","开支－交通","Expenses - Transport","経費－交通","비용-교통"),
+            "Expenses - Telecom": ("開支－電訊","开支－电讯","Expenses - Telecom","経費－通信","비용-통신"),
+            "Expenses - Gifts": ("開支－禮品","开支－礼品","Expenses - Gifts","経費－贈答","비용-선물"),
+            "Expenses - Others": ("開支－其他","开支－其他","Expenses - Others","経費－その他","비용-기타"),
+            "Production": ("製作","制作","Production","制作","제작"),
+            # 其他部門頁欄位
+            "宣傳活動": ("宣傳活動","宣传活动","Campaign","キャンペーン","캠페인"),
+            "日期": ("日期","日期","Date","日付","날짜"),
+            "渠道": ("渠道","渠道","Channel","チャネル","채널"),
+            "名單來源": ("名單來源","名单来源","Lead Source","リード元","리드 출처"),
+            "查詢數": ("查詢數","查询数","Enquiries","問い合わせ数","문의 수"),
+            "成交數": ("成交數","成交数","Conversions","成約数","전환 수"),
+            "成本": ("成本","成本","Cost","コスト","비용"),
+            "供應商": ("供應商","供应商","Supplier","仕入先","공급업체"),
+            "報價": ("報價","报价","Quotation","見積","견적"),
+            "採購單": ("採購單","采购单","Purchase Order","発注書","구매 주문"),
+            "收貨狀態": ("收貨狀態","收货状态","Delivery Status","納品状況","배송 상태"),
+            "交貨日期": ("交貨日期","交货日期","Delivery Date","納品日","납품일"),
+            "付款狀態": ("付款狀態","付款状态","Payment Status","支払状況","결제 상태"),
+            "員工": ("員工","员工","Staff","スタッフ","직원"),
+            "部門": ("部門","部门","Department","部門","부서"),
+            "出勤日數": ("出勤日數","出勤日数","Attendance Days","出勤日数","출근일수"),
+            "假期": ("假期","假期","Leave","休暇","휴가"),
+            "加班時數": ("加班時數","加班时数","Overtime Hours","残業時間","초과근무 시간"),
+            "通知會計出糧": ("通知會計出糧","通知会计出粮","Notify Accounting for Payroll","経理へ給与通知","회계 급여 알림"),
+            "事項": ("事項","事项","Item","事項","사항"),
+            "到期日": ("到期日","到期日","Due Date","期限","기한"),
+            "負責人": ("負責人","负责人","Owner","担当者","담당자"),
+            "提醒": ("提醒","提醒","Reminder","リマインダー","알림"),
         }
         _LANG_IDX = {"繁體中文": 0, "简体中文": 1, "English": 2, "日本語": 3, "한국어": 4}
         def _col_label(c):
@@ -1176,6 +1252,11 @@ if t7 is not None:
             "total": ("總額","总额","Total","合計","합계"),
             "sales_service": ("銷售 — 其他產品 / 服務","销售 — 其他产品 / 服务","Sales — Other Products / Services","販売 — その他製品/サービス","판매 — 기타 제품/서비스"),
             "sales_casket": ("銷售 — 棺材","销售 — 棺材","Sales — Caskets","販売 — 棺","판매 — 관"),
+            "finance": ("財務 — 入數對單","财务 — 入数对单","Finance — Entries & Reconciliation","財務 — 入力・照合","재무 — 입력 및 대조"),
+            "marketing": ("市場推廣工作台 — 活動 / 名單 / 成效","市场推广工作台 — 活动 / 名单 / 成效","Marketing Workbench — Campaigns / Leads / Results","マーケティング — キャンペーン/リード/成果","마케팅 — 캠페인/리드/성과"),
+            "procurement": ("採購工作台 — 供應商 / 採購 / 收貨","采购工作台 — 供应商 / 采购 / 收货","Procurement Workbench — Suppliers / Orders / Delivery","調達 — 仕入先/発注/納品","구매 — 공급업체/주문/납품"),
+            "hr": ("人力資源工作台 — 員工 / 考勤 / 假期 / 強積金","人力资源工作台 — 员工 / 考勤 / 假期 / 强积金","HR Workbench — Staff / Attendance / Leave / MPF","人事 — スタッフ/勤怠/休暇/MPF","인사 — 직원/근태/휴가/MPF"),
+            "admin_dept": ("行政工作台 — 合約 / 審批 / 到期提醒","行政工作台 — 合约 / 审批 / 到期提醒","Admin Workbench — Contracts / Approvals / Expiry Reminders","管理 — 契約/承認/期限リマインダー","행정 — 계약/승인/만기 알림"),
         }
         def _ui(k):
             return _UI[k][_LANG_IDX.get(_lang, 0)]
@@ -1190,6 +1271,7 @@ if t7 is not None:
             _title, _cols = _dept_pages[_d]
             if _d == "Sales": _title = _ui("sales_service")
             if _d == "Sales棺材": _title = _ui("sales_casket")
+            if _d in ("Finance","Marketing","Procurement","HR","Admin"): _title = _ui({"Finance":"finance","Marketing":"marketing","Procurement":"procurement","HR":"hr","Admin":"admin_dept"}[_d])
             st.subheader(_title)
             _key = f"dept_{_d}"
             if _key not in st.session_state or st.session_state.get(f"drive_loaded_{_d}") is not True:
@@ -1508,7 +1590,7 @@ if t7 is not None:
                                                         **{c: st.column_config.DateColumn(_col_label(c), format="YYYY-MM-DD") for c in _editor_df.columns if any(k in str(c).lower() for k in ("date","日期","due"))},
                                                         **({c: st.column_config.SelectboxColumn(_col_label(c), options=_cust_names) for c in ("客戶","Customer") if c in _editor_df.columns and _cust_names and _d != "CRM"}),
                                                         **({"Sub": st.column_config.SelectboxColumn("Sub", options=_sub_names)} if "Sub" in _editor_df.columns and _sub_names and _d != "CRM" else {}),
-                                                        **({c: st.column_config.SelectboxColumn(_col_label(c), options=list(opts)) for c, opts in {"款式":STYLE_PRICE,"箱形":BOX_PRICE,"尺寸":SIZE_PRICE,"瞻仰鏡架":MIRROR_PRICE,"棺材保護套":COVER_PRICE,"名牌":["要","不要"],"把手":["要","不要"],"襯布":["要","不要"]}.items() if c in _editor_df.columns} if _d=="Sales棺材" else {})})
+                                                        **({c: st.column_config.SelectboxColumn(_col_label(c), options=list(opts)) for c, opts in {"款式":STYLE_PRICE,"箱形":BOX_PRICE,"尺寸":SIZE_PRICE,"瞻仰鏡架":MIRROR_PRICE,"棺材保護套":COVER_PRICE,"名牌":["要","不要"],"把手":["要","不要"],"襯布":["白色","香檳色","黃色","白色 / 香檳色"]}.items() if c in _editor_df.columns} if _d=="Sales棺材" else {})})
             _cell_changes = count_cell_changes(
                 _editor_df.fillna("").astype(str).values.tolist(),
                 _edited_raw.fillna("").astype(str).values.tolist())
