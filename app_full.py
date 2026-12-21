@@ -1296,31 +1296,42 @@ if t7 is not None:
                 _cust_opts = customer_options(
                     st.session_state["dept_CRM"].to_dict("records"))
                 st.markdown("**訂單資料**")
-                if _cust_opts:
-                    _cc1, _cc2, _cc3 = st.columns([3, 1, 1])
-                    _cust_label = _cc1.selectbox("客戶", [o[0] for o in _cust_opts],
-                                                 key=f"cust_pick_{_d}")
-                    _cust_row = _cc2.number_input("填入第幾行", min_value=1,
-                                                  value=1, key=f"cust_row_{_d}")
-                    _cc3.markdown("　")
-                    if _cc3.button("自動填入", key=f"cust_apply_{_d}",
-                                   use_container_width=True):
+                _crm_rows = [r for r in st.session_state["dept_CRM"].to_dict("records") if str(r.get("客戶名稱") or r.get("簡稱") or "").strip() not in ("","None","nan")]
+                _companies = sorted({str(r.get("客戶名稱") or r.get("簡稱")).strip() for r in _crm_rows})
+                if _companies:
+                    _pc1,_pc2,_pc3,_pc4 = st.columns([2,2,1,1])
+                    _company = _pc1.selectbox("公司名", _companies, key=f"company_pick_{_d}")
+                    _persons = [r for r in _crm_rows if str(r.get("客戶名稱") or r.get("簡稱")).strip() == _company]
+                    _person_labels = [f"{r.get('Sub','')} — {r.get('聯絡人','') or '（未填人名）'}" for r in _persons] + ["＋ 新增人名"]
+                    _person_label = _pc2.selectbox("人名 / Sub", _person_labels, key=f"person_pick_{_d}_{_company}")
+                    _cust_row = _pc3.number_input("填入第幾行", min_value=1, value=1, key=f"cust_row_{_d}")
+                    _pc4.markdown("　")
+                    if _person_label == "＋ 新增人名":
+                        _np1,_np2,_np3 = st.columns(3)
+                        _new_person = _np1.text_input("新人姓名", key=f"new_person_{_d}")
+                        _new_addr = _np2.text_input("送貨地址", key=f"new_addr_{_d}")
+                        _new_tel = _np3.text_input("電話", key=f"new_tel_{_d}")
+                        if st.button("新增並填入訂單", key=f"add_person_{_d}") and _new_person.strip():
+                            _base = next((str(r.get("簡稱")).strip() for r in _persons if str(r.get("簡稱") or "").strip()), _company)
+                            _n = sum(1 for r in _crm_rows if str(r.get("簡稱") or r.get("客戶名稱") or "").strip() == _base) + 1
+                            _new_rec = {c: "" for c in CRM_COLS}
+                            _new_rec.update({"簡稱": _base, "Sub": f"{_base}_{_n}", "客戶名稱": _company, "聯絡人": _new_person.strip(), "送貨地址": _new_addr, "地址": _new_addr, "聯絡電話": _new_tel, "電話": _new_tel})
+                            st.session_state["dept_CRM"] = ensure_workbench(pd.concat([st.session_state["dept_CRM"], pd.DataFrame([_new_rec])], ignore_index=True))
+                            _drive_worksheet("save_worksheet", "CRM", st.session_state["dept_CRM"].to_csv(index=False))
+                            if int(_cust_row) > len(st.session_state[_key]):
+                                st.session_state[_key] = pad_rows(st.session_state[_key], int(_cust_row))
+                            apply_customer(st.session_state[_key], int(_cust_row)-1, _new_rec, _d)
+                            _log_action(f"{_d} 即時新增人名", f"{_company} {_new_rec['Sub']} {_new_person}")
+                            st.success(f"已新增 {_new_rec['Sub']} 入客戶資料頁並填入訂單"); st.rerun()
+                    elif _pc4.button("自動填入", key=f"cust_apply_{_d}", use_container_width=True):
                         if int(_cust_row) > len(st.session_state[_key]):
-                            st.session_state[_key] = pad_rows(
-                                st.session_state[_key], int(_cust_row))
-                        _cust = dict(_cust_opts[[o[0] for o in _cust_opts]
-                                                .index(_cust_label)][1])
-                        _filled = apply_customer(st.session_state[_key],
-                                                 int(_cust_row) - 1, _cust, _d)
-                        _log_action(f"{_d} 揀客戶自動填入",
-                                    f"{_cust_label} | 第 {int(_cust_row)} 行 | "
-                                    + ", ".join(_filled))
-                        st.success(f"已填入第 {int(_cust_row)} 行："
-                                   + "、".join(_filled))
-                        st.rerun()
+                            st.session_state[_key] = pad_rows(st.session_state[_key], int(_cust_row))
+                        _cust = dict(_persons[_person_labels.index(_person_label)])
+                        _filled = apply_customer(st.session_state[_key], int(_cust_row)-1, _cust, _d)
+                        _log_action(f"{_d} 揀公司人名自動填入", f"{_company} {_person_label} | " + ", ".join(_filled))
+                        st.success(f"已填入第 {int(_cust_row)} 行：" + "、".join(_filled)); st.rerun()
                 else:
-                    st.caption("客戶資料未有客：去上面「客戶資料」頁新增或上載 CSV，"
-                               "其後於此選擇客戶，即可自動填入地址、電話及聯絡人等資料。")
+                    st.caption("客戶資料未有客：去上面「客戶資料」頁新增或上載 CSV。")
             if _d in ("Sales","Sales棺材") and len(st.session_state[_key]):
                 _cp1,_cp2=st.columns(2)
                 _cp_row=_cp1.number_input("複製邊一行做新訂單",min_value=1,max_value=len(st.session_state[_key]),value=1,key=f"copyrow_{_d}")
