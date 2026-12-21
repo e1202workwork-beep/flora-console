@@ -1682,7 +1682,7 @@ if t7 is not None:
                 # 客戶資料頁之後改咗唔會自動改現有訂單（快照，要手動更新）
                 _autofill = bool(_crm_match) and (_vmode == "新增" or str(_sel_sub).strip() != _stored_sub)
                 _field_src = {"Address":"地址","Address 2":"地址2","Country":"國家/地區","Tel":"電話","Email":"電郵","Attn":"聯絡人","Delivery Address":"送貨地址","Delivery Attn":"聯絡人","聯絡人":"聯絡人","電話":"聯絡電話","送貨地址":"送貨地址"}
-                for _c in sorted([c for c in _edited.columns if c not in MANAGED_COLS], key=lambda c: _ORDER.index(c) if c in _ORDER else 99):
+                for _c in sorted([c for c in _edited.columns if c not in MANAGED_COLS and not (_d == "CRM" and c == "Sub")], key=lambda c: _ORDER.index(c) if c in _ORDER else 99):
                     _cur = "" if _vmode == "新增" or not len(_edited) else str(_edited.iloc[int(_row_idx)][_c])
                     if _autofill and _c in _field_src:
                         _cur = str(_crm_match.get(_field_src[_c]) or "")
