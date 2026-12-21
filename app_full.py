@@ -1563,10 +1563,10 @@ if t7 is not None:
                     _mk, _yk = (_dt.year, _dt.month), _dt.year
                     _month_seq[_mk] = _month_seq.get(_mk, 0) + 1
                     _year_seq[_yk] = _year_seq.get(_yk, 0) + 1
-                    _abbr = "".join(ch for ch in (_crm_abbr.get(_cust) or "".join(w[0] for w in _cust.split() if w)) if ch.isalpha())[:4].upper() or "XX"
-                    if not str(_r.get("INV NO.") or "").strip() or str(_r.get("INV NO.")).strip() == "None" or "(" in str(_r.get("INV NO.")):
+                    _abbr = "".join(ch for ch in (_crm_abbr.get(_cust) or "".join(w[0] for w in _cust.split() if w)) if ch.isalpha())[:2].upper() or "XX"
+                    if not str(_r.get("INV NO.") or "").strip() or str(_r.get("INV NO.")).strip() == "None" or "(" in str(_r.get("INV NO.")) or "GLP" in str(_r.get("INV NO.")):
                         _dfm.iat[_i, _dfm.columns.get_loc("INV NO.")] = f"{_dt.year}_{_dt.month:02d}{_month_seq[_mk]:02d}_LAHK_{_abbr}"
-                    if not str(_r.get("生產單編號") or "").strip() or str(_r.get("生產單編號")).strip() == "None" or "(" in str(_r.get("生產單編號")):
+                    if not str(_r.get("生產單編號") or "").strip() or str(_r.get("生產單編號")).strip() == "None" or "(" in str(_r.get("生產單編號")) or "GLP" in str(_r.get("生產單編號")):
                         _dfm.iat[_i, _dfm.columns.get_loc("生產單編號")] = f"HK{str(_dt.year)[-2:]}{_abbr}{_year_seq[_yk]:04d}"
                     if not str(_r.get("Date of INV") or "").strip() or str(_r.get("Date of INV")).strip() == "None":
                         _dfm.iat[_i, _dfm.columns.get_loc("Date of INV")] = _dt.strftime("%Y-%m-%d")
