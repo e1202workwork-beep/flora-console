@@ -1083,6 +1083,102 @@ if t7 is not None:
             "HR": ("HR 工作台 — 員工 / 考勤 / 假期 / MPF", ["員工", "部門", "出勤日數", "假期", "加班時數", "MPF", "通知會計出糧"]),
             "Admin": ("Admin 工作台 — 合約 / 審批 / 到期提醒", ["事項", "類別", "到期日", "負責人", "狀態", "提醒", "備註"]),
         }
+
+        # 欄位顯示名跟介面語言統一（繁/簡/英/日/韓）；內部欄名同 CSV 欄名不變，唔影響舊檔同台頭
+        _COL_LABELS = {
+            "Invoice Date": ("發票日期","发票日期","Invoice Date","請求日","청구일"),
+            "訂購日期": ("訂購日期","订购日期","Order Date","注文日","주문일"),
+            "訂單日期": ("訂單日期","订单日期","Order Date","注文日","주문일"),
+            "Customer": ("客戶","客户","Customer","顧客","고객"),
+            "客戶": ("客戶","客户","Customer","顧客","고객"),
+            "Sub": ("Sub","Sub","Sub","Sub","Sub"),
+            "Attn": ("聯絡人","联系人","Attn","担当者","담당자"),
+            "聯絡人": ("聯絡人","联系人","Attn","担当者","담당자"),
+            "Tel": ("電話","电话","Tel","電話","전화"),
+            "電話": ("電話","电话","Tel","電話","전화"),
+            "Email": ("電郵","电邮","Email","メール","이메일"),
+            "電郵": ("電郵","电邮","Email","メール","이메일"),
+            "Address": ("地址","地址","Address","住所","주소"),
+            "地址": ("地址","地址","Address","住所","주소"),
+            "Address 2": ("地址2","地址2","Address 2","住所2","주소2"),
+            "地址2": ("地址2","地址2","Address 2","住所2","주소2"),
+            "Country": ("國家/地區","国家/地区","Country","国/地域","국가/지역"),
+            "國家/地區": ("國家/地區","国家/地区","Country","国/地域","국가/지역"),
+            "Delivery Address": ("送貨地址","送货地址","Delivery Address","配送先住所","배송 주소"),
+            "送貨地址": ("送貨地址","送货地址","Delivery Address","配送先住所","배송 주소"),
+            "Delivery Attn": ("送貨聯絡人","送货联系人","Delivery Attn","配送担当者","배송 담당자"),
+            "Invoice No.": ("發票編號","发票编号","Invoice No.","請求書番号","청구서 번호"),
+            "INV NO.": ("發票編號","发票编号","Invoice No.","請求書番号","청구서 번호"),
+            "Delivery Note No.": ("送貨單編號","送货单编号","Delivery Note No.","納品書番号","배송서 번호"),
+            "PO No.": ("採購單編號","采购单编号","PO No.","注文書番号","구매주문 번호"),
+            "General description": ("一般描述","一般描述","General Description","概要","일반 설명"),
+            "Item": ("項目","项目","Item","品目","항목"),
+            "項目": ("項目","项目","Item","品目","항목"),
+            "Description": ("描述","描述","Description","説明","설명"),
+            "Unit Price": ("單價","单价","Unit Price","単価","단가"),
+            "Qty": ("數量","数量","Qty","数量","수량"),
+            "數量": ("數量","数量","Qty","数量","수량"),
+            "Amt": ("金額","金额","Amount","金額","금액"),
+            "金額": ("金額","金额","Amount","金額","금액"),
+            "Currency": ("貨幣","货币","Currency","通貨","통화"),
+            "貨幣": ("貨幣","货币","Currency","通貨","통화"),
+            "Payment due": ("付款到期日","付款到期日","Payment Due","支払期限","결제 기한"),
+            "Paid date": ("已付日期","已付日期","Paid Date","支払日","결제일"),
+            "Paid Amount": ("已付金額","已付金额","Paid Amount","支払額","결제 금액"),
+            "Status": ("狀態","状态","Status","状態","상태"),
+            "狀態": ("狀態","状态","Status","状態","상태"),
+            "款式": ("款式","款式","Style","様式","스타일"),
+            "箱形": ("箱形","箱形","Box Shape","箱形","상자 형태"),
+            "尺寸": ("尺寸","尺寸","Size","サイズ","크기"),
+            "把手": ("把手","把手","Handle","取っ手","손잡이"),
+            "瞻仰鏡架": ("瞻仰鏡架","瞻仰镜架","Viewing Frame","閲覧フレーム","관람 프레임"),
+            "名牌": ("名牌","名牌","Nameplate","名札","명패"),
+            "襯布": ("襯布","衬布","Lining","裏地","안감"),
+            "棺材保護套": ("棺材保護套","棺材保护套","Casket Cover","棺カバー","관 보호 커버"),
+            "先人名字": ("先人名字","先人名字","Deceased Name","故人名","고인 이름"),
+            "轉運站/送貨": ("轉運站/送貨","转运站/送货","Transfer/Delivery","中継/配送","환승/배송"),
+            "送貨日期": ("送貨日期","送货日期","Delivery Date","配送日","배송일"),
+            "時間": ("時間","时间","Time","時間","시간"),
+            "提貨日期": ("提貨日期","提货日期","Pickup Date","引取日","픽업일"),
+            "Date of INV": ("發票日期","发票日期","Invoice Date","請求日","청구일"),
+            "單價(自動)": ("單價（自動）","单价（自动）","Unit Price (Auto)","単価（自動）","단가（자동）"),
+            "總額(自動)": ("總額（自動）","总额（自动）","Total (Auto)","合計（自動）","합계（자동）"),
+            "生產單編號": ("生產單編號","生产单编号","Production No.","生産番号","생산 번호"),
+            "Remarks": ("備註","备注","Remarks","備考","비고"),
+            "備註": ("備註","备注","Remarks","備考","비고"),
+            "Paid": ("已付","已付","Paid","支払済","결제 완료"),
+            "簡稱": ("簡稱","简称","Short Name","略称","약칭"),
+            "客戶名稱": ("客戶名稱","客户名称","Customer Name","顧客名","고객명"),
+            "中文公司名稱": ("中文公司名稱","中文公司名称","Chinese Company Name","中国語会社名","중국어 회사명"),
+            "聯絡電話": ("聯絡電話","联系电话","Contact Tel","連絡電話","연락 전화"),
+            "送貨時間": ("送貨時間","送货时间","Delivery Time","配送時間","배송 시간"),
+            "公司簡稱": ("公司簡稱","公司简称","Company Short Name","会社略称","회사 약칭"),
+            "付款條款": ("付款條款","付款条款","Payment Terms","支払条件","결제 조건"),
+            "類別": ("類別","类别","Category","分類","분류"),
+            "價錢": ("價錢","价钱","Price","価格","가격"),
+            "發票單號": ("發票單號","发票单号","Invoice No.","請求書番号","청구서 번호"),
+            "發票日期": ("發票日期","发票日期","Invoice Date","請求日","청구일"),
+            "發貨日期": ("發貨日期","发货日期","Delivery Date","出荷日","출고일"),
+            "已付/未付": ("已付/未付","已付/未付","Paid/Unpaid","支払済/未払","결제/미결제"),
+        }
+        _LANG_IDX = {"繁體中文": 0, "简体中文": 1, "English": 2, "日本語": 3, "한국어": 4}
+        def _col_label(c):
+            _t = _COL_LABELS.get(str(c))
+            return _t[_LANG_IDX.get(_lang, 0)] if _t else str(c)
+        _UI = {
+            "sort": ("排序","排序","Sort","並び替え","정렬"),
+            "asc": ("升序","升序","Ascending","昇順","오름차순"),
+            "desc": ("降序","降序","Descending","降順","내림차순"),
+            "gen_docs": ("生成文件","生成文件","Generate Documents","書類生成","문서 생성"),
+            "dl_invoice": ("下載發票","下载发票","Download Invoice","請求書ダウンロード","청구서 다운로드"),
+            "dl_delivery": ("下載送貨單","下载送货单","Download Delivery Note","納品書ダウンロード","배송서 다운로드"),
+            "dl_production": ("下載生產單/送貨清單","下载生产单/送货清单","Download Production/Delivery List","生産/配送リスト","생산/배송 목록"),
+            "total": ("總額","总额","Total","合計","합계"),
+            "sales_service": ("銷售 — 其他產品 / 服務","销售 — 其他产品 / 服务","Sales — Other Products / Services","販売 — その他製品/サービス","판매 — 기타 제품/서비스"),
+            "sales_casket": ("銷售 — 棺材","销售 — 棺材","Sales — Caskets","販売 — 棺","판매 — 관"),
+        }
+        def _ui(k):
+            return _UI[k][_LANG_IDX.get(_lang, 0)]
         _show_depts = [_dept_view]
         if _dept_view == "Sales":
             # 棺材係 Sales 入面第二個工作台, 唔係獨立部門 (部門權限照舊)
@@ -1092,6 +1188,8 @@ if t7 is not None:
                             "客戶資料": "CRM", "月結表": "月結", "價格表": "價格表"}[_sales_kind]]
         for _d in _show_depts:
             _title, _cols = _dept_pages[_d]
+            if _d == "Sales": _title = _ui("sales_service")
+            if _d == "Sales棺材": _title = _ui("sales_casket")
             st.subheader(_title)
             _key = f"dept_{_d}"
             if _key not in st.session_state or st.session_state.get(f"drive_loaded_{_d}") is not True:
@@ -1180,7 +1278,7 @@ if t7 is not None:
                         _log_action(f"{_d} 新增欄位", _new_col.strip())
                     st.rerun()
             _rm1, _rm2 = st.columns([3, 1])
-            _rm_col = _rm1.selectbox("刪除欄位", [c for c in st.session_state[_key].columns if c not in MANAGED_COLS] or ["（冇）"], key=f"rmcol_{_d}")
+            _rm_col = _rm1.selectbox("刪除欄位", [c for c in st.session_state[_key].columns if c not in MANAGED_COLS] or ["（冇）"], key=f"rmcol_{_d}", format_func=_col_label)
             _rm2.markdown("　")
             if _rm2.button("刪除欄", key=f"rmbtn_{_d}", use_container_width=True) and _rm_col in st.session_state[_key].columns:
                 st.session_state[_key] = st.session_state[_key].drop(columns=[_rm_col])
@@ -1229,7 +1327,7 @@ if t7 is not None:
                 for _w in sorted({w for _, _, ws in _prices for w in ws}):
                     st.warning(_w)
             _f1, _f2, _f3 = st.columns([1, 2, 1])
-            _fcol = _f1.selectbox("公式欄位", list(st.session_state[_key].columns), key=f"filtercol_{_d}")
+            _fcol = _f1.selectbox("公式欄位", list(st.session_state[_key].columns), key=f"filtercol_{_d}", format_func=_col_label)
             _fexpr = _f2.text_input("公式（例：Bank Saving HKD * -1）", key=f"fexpr_{_d}")
             if _f3.button("套用公式", key=f"fapply_{_d}") and _fexpr.strip():
                 try:
@@ -1243,7 +1341,7 @@ if t7 is not None:
                     st.error(str(_e))
             _all_cols = list(st.session_state[_key].columns)
             _show_cols = st.multiselect("顯示欄位", _all_cols,
-                                        default=_all_cols, key=f"showcols_{_d}_{abs(hash(tuple(_all_cols)))%999999}")
+                                        default=_all_cols, key=f"showcols_{_d}_{abs(hash(tuple(_all_cols)))%999999}", format_func=_col_label)
             if _d not in ("CRM","月結","價格表","Sales","Sales棺材"):
                 st.markdown("**" + T("tx_attachments") + "**")
                 st.caption(T("tx_attachments_note"))
@@ -1354,7 +1452,7 @@ if t7 is not None:
                     st.session_state[_key]=pd.concat([st.session_state[_key],_newrow],ignore_index=True)
                     st.rerun()
             _fc1,_fc2,_fc3,_fc4 = st.columns([2,2,2,1])
-            _fcol = _fc1.selectbox("篩選欄位", ["全部欄位"]+list(st.session_state[_key].columns), key=f"xfiltercol_{_d}")
+            _fcol = _fc1.selectbox("篩選欄位", ["全部欄位"]+list(st.session_state[_key].columns), key=f"xfiltercol_{_d}", format_func=lambda c: c if c == "全部欄位" else _col_label(c))
             _fvals = []
             if _fcol != "全部欄位":
                 _opts = sorted({str(v) for v in st.session_state[_key][_fcol].fillna("") if str(v).strip() not in ("","None","nan")})
@@ -1392,7 +1490,10 @@ if t7 is not None:
                         st.session_state["dept_CRM"] = ensure_workbench(pd.read_csv(_io3.StringIO(_crm_drive2["csv"]), dtype=str).fillna(""))
                     else:
                         st.session_state["dept_CRM"] = ensure_workbench(pd.DataFrame([{c: "" for c in CRM_COLS}]))
-                _cust_names = [o[0].split(" — ")[-1] for o in customer_options(st.session_state["dept_CRM"].to_dict("records"))]
+                _cust_names = []
+                for _o in customer_options(st.session_state["dept_CRM"].to_dict("records")):
+                    _nm = _o[0].split(" — ")[-1].strip()
+                    if _nm and _nm not in _cust_names: _cust_names.append(_nm)
                 for _cc in ("客戶", "Customer"):
                     if _cc in _editor_df.columns:
                         for _v in _editor_df[_cc].fillna("").astype(str):
@@ -1402,11 +1503,12 @@ if t7 is not None:
             _editor_df = _editor_df.replace({"None": "", "nan": "", "NaT": ""})
             _edited_raw = st.data_editor(_editor_df, num_rows="dynamic", use_container_width=True,
                                          key=f"editor_{_d}",
-                                         column_config={**{c: st.column_config.TextColumn(c, disabled=True) for c in MANAGED_COLS if c in _editor_df.columns},
-                                                        **{c: st.column_config.DateColumn(c, format="YYYY-MM-DD") for c in _editor_df.columns if any(k in str(c).lower() for k in ("date","日期","due"))},
-                                                        **({c: st.column_config.SelectboxColumn(c, options=_cust_names) for c in ("客戶","Customer") if c in _editor_df.columns and _cust_names and _d != "CRM"}),
+                                         column_config={**{c: st.column_config.TextColumn(_col_label(c)) for c in _editor_df.columns},
+                                                        **{c: st.column_config.TextColumn(_col_label(c), disabled=True) for c in MANAGED_COLS if c in _editor_df.columns},
+                                                        **{c: st.column_config.DateColumn(_col_label(c), format="YYYY-MM-DD") for c in _editor_df.columns if any(k in str(c).lower() for k in ("date","日期","due"))},
+                                                        **({c: st.column_config.SelectboxColumn(_col_label(c), options=_cust_names) for c in ("客戶","Customer") if c in _editor_df.columns and _cust_names and _d != "CRM"}),
                                                         **({"Sub": st.column_config.SelectboxColumn("Sub", options=_sub_names)} if "Sub" in _editor_df.columns and _sub_names and _d != "CRM" else {}),
-                                                        **({c: st.column_config.SelectboxColumn(c, options=list(opts)) for c, opts in {"款式":STYLE_PRICE,"箱形":BOX_PRICE,"尺寸":SIZE_PRICE,"瞻仰鏡架":MIRROR_PRICE,"棺材保護套":COVER_PRICE,"名牌":["要","不要"],"把手":["要","不要"],"襯布":["要","不要"]}.items() if c in _editor_df.columns} if _d=="Sales棺材" else {})})
+                                                        **({c: st.column_config.SelectboxColumn(_col_label(c), options=list(opts)) for c, opts in {"款式":STYLE_PRICE,"箱形":BOX_PRICE,"尺寸":SIZE_PRICE,"瞻仰鏡架":MIRROR_PRICE,"棺材保護套":COVER_PRICE,"名牌":["要","不要"],"把手":["要","不要"],"襯布":["要","不要"]}.items() if c in _editor_df.columns} if _d=="Sales棺材" else {})})
             _cell_changes = count_cell_changes(
                 _editor_df.fillna("").astype(str).values.tolist(),
                 _edited_raw.fillna("").astype(str).values.tolist())
@@ -1453,10 +1555,10 @@ if t7 is not None:
                 st.caption("已儲存版本暫存喺今次使用期間；要長遠保留，請下載已儲存 CSV，"
                            "下次上載返。未駁 Drive 永久保存，重新整理頁面會冇。")
             _s1, _s2, _s3 = st.columns(3)
-            _sort_col = _s1.selectbox("排序 Sorting", list(_edited.columns), key=f"sort_{_d}")
-            _sort_dir = _s2.selectbox("升 / 降", ["升序 Asc", "降序 Desc"], key=f"sortdir_{_d}")
-            if _s3.button("排序", key=f"sortbtn_{_d}"):
-                st.session_state[_key] = _edited.sort_values(_sort_col, ascending=_sort_dir.startswith("升"), na_position="last").reset_index(drop=True)
+            _sort_col = _s1.selectbox(_ui("sort"), list(_edited.columns), key=f"sort_{_d}", format_func=_col_label)
+            _sort_dir = _s2.selectbox(_ui("sort"), [_ui("asc"), _ui("desc")], key=f"sortdir_{_d}")
+            if _s3.button(_ui("sort"), key=f"sortbtn_{_d}"):
+                st.session_state[_key] = _edited.sort_values(_sort_col, ascending=(_sort_dir == _ui("asc")), na_position="last").reset_index(drop=True)
                 _log_action(f"{_d} 排序", _sort_col)
                 st.rerun()
             st.caption("顯示欄位：點擊 x 隱藏，如需再次顯示請於下拉選單選擇；拖曳標籤可調整次序。")
@@ -1467,34 +1569,58 @@ if t7 is not None:
             if len(_edited) or _vmode == "新增":
                 _vals = {}
                 _dd = {"款式":list(STYLE_PRICE),"箱形":list(BOX_PRICE),"尺寸":list(SIZE_PRICE),"瞻仰鏡架":list(MIRROR_PRICE),"棺材保護套":list(COVER_PRICE),"名牌":["要","不要"],"把手":["要","不要"],"襯布":["白色","香檳色","黃色","白色 / 香檳色"]}
-                _LABELS = {"Tel":"電話","Invoice Date":"發票日期","Customer":"客戶","Sub":"Sub","Address":"地址","Address 2":"地址2","Country":"國家/地區","Email":"電郵","Attn":"聯絡人","Delivery Address":"送貨地址","Delivery Attn":"送貨聯絡人","Invoice No.":"發票編號","Delivery Note No.":"送貨單編號","PO No.":"採購單編號","General description":"一般描述","Item":"項目","Description":"描述","Unit Price":"單價","Qty":"數量","Amt":"金額","Currency":"貨幣","Payment due":"付款到期日","Paid date":"已付日期","Paid Amount":"已付金額","Status":"狀態","Test1":"Test1"}
-                _ORDER = ["Invoice Date","訂購日期","Customer","客戶","Sub","Attn","聯絡人","Tel","電話","Email","Address","地址","Address 2","地址2","Country","國家/地區","Delivery Address","送貨地址","Delivery Attn","Invoice No.","INV NO.","Delivery Note No.","PO No.","General description","Item","Description","Unit Price","Qty","數量","Amt","Currency","Payment due","Paid date","Paid Amount","Status","狀態"]
+                _ORDER = {
+                    "Sales": ["Invoice Date","Customer","Sub","Attn","Tel","Email","Address","Address 2","Country","Delivery Attn","Delivery Address","Invoice No.","Delivery Note No.","PO No.","General description","Item","Description","Unit Price","Qty","Amt","Currency","Payment due","Paid date","Paid Amount","Status"],
+                    "Sales棺材": ["訂購日期","客戶","Sub","聯絡人","電話","款式","箱形","尺寸","把手","瞻仰鏡架","名牌","襯布","棺材保護套","數量","單價(自動)","總額(自動)","先人名字","轉運站/送貨","送貨地址","送貨日期","時間","提貨日期","Date of INV","INV NO.","生產單編號","Remarks","Paid"],
+                }.get(_d, [])
                 _sel_cust = st.session_state.get(f"vedit_{_d}_{_vmode}_{_row_idx}_Customer") or st.session_state.get(f"vedit_{_d}_{_vmode}_{_row_idx}_客戶") or ""
-                _sel_sub = st.session_state.get(f"vedit_{_d}_{_vmode}_{_row_idx}_Sub") or ""
+                _stored_sub = "" if _vmode == "新增" or not len(_edited) or "Sub" not in _edited.columns else str(_edited.iloc[int(_row_idx)]["Sub"]).strip()
+                if _stored_sub in ("None","nan","NaT"): _stored_sub = ""
+                _sel_sub = st.session_state.get(f"vedit_{_d}_{_vmode}_{_row_idx}_Sub") or _stored_sub
+                _crm_rows_v = st.session_state["dept_CRM"].to_dict("records") if "dept_CRM" in st.session_state else []
                 _crm_match = {}
-                if "dept_CRM" in st.session_state:
-                    for _r in st.session_state["dept_CRM"].to_dict("records"):
-                        if _sel_sub and str(_r.get("Sub","")).strip() == str(_sel_sub).strip(): _crm_match = _r; break
-                        if _sel_cust and str(_r.get("客戶名稱") or _r.get("簡稱") or "").strip() == str(_sel_cust).strip(): _crm_match = _r
-                _field_src = {"Address":"地址","Address 2":"地址2","Country":"國家/地區","Tel":"電話","Email":"電郵","Attn":"聯絡人","Delivery Address":"送貨地址","Delivery Attn":"聯絡人","聯絡人":"聯絡人","電話":"聯絡電話","送貨地址":"送貨地址","Sub":"Sub"}
+                for _r in _crm_rows_v:
+                    if _sel_sub and str(_r.get("Sub","")).strip() == str(_sel_sub).strip():
+                        _crm_match = _r; break
+                # Sub 選項只出揀咗嗰間公司嘅人（linkage 跟 Sub，唔係靠打名）
+                _sub_opts = [""]
+                _sub_person = {}
+                for _r in _crm_rows_v:
+                    _co = str(_r.get("客戶名稱") or _r.get("簡稱") or "").strip()
+                    _sb = str(_r.get("Sub") or "").strip()
+                    if _sb and _sb not in ("None","nan") and (not _sel_cust or _co == str(_sel_cust).strip() or str(_r.get("中文公司名稱") or "").strip() == str(_sel_cust).strip()):
+                        if _sb not in _sub_opts: _sub_opts.append(_sb)
+                        _sub_person[_sb] = str(_r.get("聯絡人") or "").strip()
+                if _stored_sub and _stored_sub not in _sub_opts: _sub_opts.append(_stored_sub)
+                # 新增：跟揀咗嘅 Sub 自動填；修改：只喺用戶轉咗 Sub 先更新聯絡資料，
+                # 客戶資料頁之後改咗唔會自動改現有訂單（快照，要手動更新）
+                _autofill = bool(_crm_match) and (_vmode == "新增" or str(_sel_sub).strip() != _stored_sub)
+                _field_src = {"Address":"地址","Address 2":"地址2","Country":"國家/地區","Tel":"電話","Email":"電郵","Attn":"聯絡人","Delivery Address":"送貨地址","Delivery Attn":"聯絡人","聯絡人":"聯絡人","電話":"聯絡電話","送貨地址":"送貨地址"}
                 for _c in sorted([c for c in _edited.columns if c not in MANAGED_COLS], key=lambda c: _ORDER.index(c) if c in _ORDER else 99):
                     _cur = "" if _vmode == "新增" or not len(_edited) else str(_edited.iloc[int(_row_idx)][_c])
-                    if _vmode == "新增" and _c in _field_src and _crm_match:
+                    if _autofill and _c in _field_src:
                         _cur = str(_crm_match.get(_field_src[_c]) or "")
                     if _cur in ("None","nan","NaT"): _cur = ""
-                    _vk = f"vedit_{_d}_{_vmode}_{_row_idx}_{_c}_{_sel_sub or _sel_cust}" if _c in _field_src else f"vedit_{_d}_{_vmode}_{_row_idx}_{_c}"
-                    if _c in _dd and _d == "Sales棺材":
+                    _vk = f"vedit_{_d}_{_vmode}_{_row_idx}_{_c}_{_sel_sub}" if _c in _field_src else f"vedit_{_d}_{_vmode}_{_row_idx}_{_c}"
+                    if _c == "Sub" and _d in ("Sales","Sales棺材"):
+                        if st.session_state.get(_vk) not in _sub_opts:
+                            st.session_state[_vk] = _cur if _cur in _sub_opts else ""
+                        _vals[_c] = st.selectbox("Sub", _sub_opts,
+                            index=_sub_opts.index(_cur) if _cur in _sub_opts else 0,
+                            format_func=lambda v: v if not v else (f"{v} — {_sub_person[v]}" if _sub_person.get(v) else v),
+                            key=_vk)
+                    elif _c in _dd and _d == "Sales棺材":
                         _opts = [""] + _dd[_c]
-                        _vals[_c] = st.selectbox(_LABELS.get(str(_c), str(_c)), _opts, index=_opts.index(_cur) if _cur in _opts else 0, key=_vk)
+                        _vals[_c] = st.selectbox(_col_label(_c), _opts, index=_opts.index(_cur) if _cur in _opts else 0, key=_vk)
                     elif _c in ("客戶","Customer") and _cust_names:
                         _opts = [""] + _cust_names
-                        _vals[_c] = st.selectbox(_LABELS.get(str(_c), str(_c)), _opts, index=_opts.index(_cur) if _cur in _opts else 0, key=_vk)
+                        _vals[_c] = st.selectbox(_col_label(_c), _opts, index=_opts.index(_cur) if _cur in _opts else 0, key=_vk)
                     elif any(k in str(_c).lower() for k in ("date","日期","due")):
                         _dv = pd.to_datetime(_cur, errors="coerce")
-                        _picked = st.date_input(_LABELS.get(str(_c), str(_c)), value=None if pd.isna(_dv) else _dv.date(), key=_vk)
+                        _picked = st.date_input(_col_label(_c), value=None if pd.isna(_dv) else _dv.date(), key=_vk)
                         _vals[_c] = _picked.isoformat() if _picked else ""
                     else:
-                        _vals[_c] = st.text_input(_LABELS.get(str(_c), str(_c)), value=_cur, key=_vk)
+                        _vals[_c] = st.text_input(_col_label(_c), value=_cur, key=_vk)
                 if st.button("儲存新增" if _vmode == "新增" else "儲存修改", key=f"vsave_{_d}"):
                     if _vmode == "新增":
                         st.session_state[_key] = ensure_workbench(pd.concat([st.session_state[_key], pd.DataFrame([_vals])], ignore_index=True))
@@ -1505,7 +1631,7 @@ if t7 is not None:
                     _log_action(f"{_d} 垂直{_vmode}一列", "")
                     st.success("已儲存"); st.rerun()
             if _d in ("Sales", "Sales棺材") and len(_edited):
-                st.markdown("**生成文件 Generate documents**")
+                st.markdown("**" + _ui("gen_docs") + "**")
                 _doc_row = st.number_input("生成文件行號", min_value=1,
                                            max_value=len(_edited), value=1,
                                            key=f"docrow_{_d}")
@@ -1525,15 +1651,15 @@ if t7 is not None:
                 else:
                     _inv_html, _total = casket_invoice_html(_rows)
                     _del_html = casket_production_html(_rows)
-                st.caption(f"總額 Total: {_total:,.2f}")
+                st.caption(f"{_ui('total')}: {_total:,.2f}")
                 st.markdown(_inv_html, unsafe_allow_html=True)
                 _dc1, _dc2 = st.columns(2)
-                _dc1.download_button("Download Invoice", data=_inv_html.encode("utf-8"),
+                _dc1.download_button(_ui("dl_invoice"), data=_inv_html.encode("utf-8"),
                                      file_name=f"invoice_{_inv_val or int(_doc_row)}.html",
                                      mime="text/html", key=f"dlinv_{_d}",
                                      on_click=_log_action,
                                      args=(f"生成 {_d} Invoice", _inv_val))
-                _dc2.download_button("Download 送貨單" if _d == "Sales" else "Download 生產單/送貨清單",
+                _dc2.download_button(_ui("dl_delivery") if _d == "Sales" else _ui("dl_production"),
                                      data=_del_html.encode("utf-8"),
                                      file_name=f"delivery_{_inv_val or int(_doc_row)}.html",
                                      mime="text/html", key=f"dldel_{_d}",
