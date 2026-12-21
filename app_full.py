@@ -1332,6 +1332,20 @@ if t7 is not None:
                         st.success(f"已填入第 {int(_cust_row)} 行：" + "、".join(_filled)); st.rerun()
                 else:
                     st.caption("客戶資料未有客：去上面「客戶資料」頁新增或上載 CSV。")
+                st.caption("訂單聯絡資料係開單時快照：客戶資料頁更新（人員流失、搬 office）唔會影響現有訂單。")
+                _mu1,_mu2 = st.columns([1,3])
+                _mu_row = _mu1.number_input("手動更新第幾行", min_value=1, value=1, key=f"manual_upd_row_{_d}")
+                if _mu2.button("手動更新此訂單聯絡資料（跟最新客戶資料）", key=f"manual_upd_{_d}"):
+                    _idx = int(_mu_row)-1
+                    if _idx < len(st.session_state[_key]):
+                        _sub = str(st.session_state[_key].iloc[_idx].get("Sub","")).strip()
+                        _match = [r for r in st.session_state["dept_CRM"].to_dict("records") if str(r.get("Sub","")).strip() == _sub and _sub]
+                        if _match:
+                            apply_customer(st.session_state[_key], _idx, dict(_match[0]), _d)
+                            _log_action(f"{_d} 手動更新訂單聯絡資料", f"第 {_mu_row} 行 {_sub}")
+                            st.success("已更新"); st.rerun()
+                        else:
+                            st.warning("此訂單未有 Sub 或客戶資料頁搵唔到對應 Sub")
             if _d in ("Sales","Sales棺材") and len(st.session_state[_key]):
                 _cp1,_cp2=st.columns(2)
                 _cp_row=_cp1.number_input("複製邊一行做新訂單",min_value=1,max_value=len(st.session_state[_key]),value=1,key=f"copyrow_{_d}")
