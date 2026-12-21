@@ -698,7 +698,13 @@ if _show(1):
             st.caption("詳細篩選、出件請去訂單管理頁。")
             st.divider()
         _ws_hits=[]
-        for _dk,_label in (("dept_Sales","銷售 — 其他產品 / 服務"),("dept_Sales棺材","銷售 — 棺材"),("dept_CRM","客戶資料")):
+        for _name in ("Sales","Sales棺材","CRM","Finance"):
+            if f"dept_{_name}" not in st.session_state:
+                _dr=_drive_worksheet("get_worksheet", _name)
+                if _dr and _dr.get("csv"):
+                    import io as _io2
+                    st.session_state[f"dept_{_name}"]=pd.read_csv(_io2.StringIO(_dr["csv"]), dtype=str).fillna("")
+        for _dk,_label in (("dept_Sales","銷售 — 其他產品 / 服務"),("dept_Sales棺材","銷售 — 棺材"),("dept_CRM","客戶資料"),("dept_Finance","財務")):
             _df=st.session_state.get(_dk)
             if _df is not None and len(_df):
                 _m=_df[_df.astype(str).apply(lambda r: q.lower().split("有")[0].strip() in " ".join(r).lower(), axis=1)]
