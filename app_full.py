@@ -1656,14 +1656,14 @@ if t7 is not None:
                                 st.session_state[_dk][_col] = st.session_state[_dk][_col].replace({_old: _new_nm})
                         _log_action("客戶改名同步訂單", f"{_old} -> {_new_nm}")
                 st.session_state["crm_prev_names"] = _now
-            if _d not in ("CRM","Sales","Sales棺材"):
+            if _d not in ("CRM","Sales","Sales棺材","月結"):
                 st.download_button(f"{_d} {T('download_csv')}", data=_edited.to_csv(index=False).encode("utf-8-sig"),
                                    file_name=f"{ {'CRM':'crm','Sales':'services','Sales棺材':'lahk'}.get(_d,_d) }_{__import__('datetime').date.today().isoformat()}.csv", mime="text/csv", key=f"dl_{_d}_csv",
                                    on_click=_log_action, args=(f"下載 {_d} CSV", f"{_d}.csv"))
             # 每個工作頁做完都有儲存：儲存此工作頁 = 以而家張表為準（修改/刪除都反映）；
             # 加入已儲存紀錄之後 = 新行順序加入、舊行更新（import bank statement 用）
             _sv1 = st.container()
-            if _sv1.button("儲存", key=f"savepage_{_d}", use_container_width=True):
+            if _d != "月結" and _sv1.button("儲存", key=f"savepage_{_d}", use_container_width=True):
                 _saved_key = f"saved_{_d}"
                 st.session_state[_saved_key], _blank_n = save_snapshot(_edited)
                 _drive_worksheet("save_worksheet", _d, st.session_state[_saved_key].to_csv(index=False))
