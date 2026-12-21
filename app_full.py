@@ -1266,8 +1266,24 @@ if t7 is not None:
                     _newrow=st.session_state[_key].iloc[[int(_cp_row)-1]].copy()
                     st.session_state[_key]=pd.concat([st.session_state[_key],_newrow],ignore_index=True)
                     st.rerun()
-            _filt = st.text_input("篩選 Filter", key=f"filter_{_d}", placeholder="輸入關鍵字篩選")
-            _editor_df = (st.session_state[_key][_show_cols] if _show_cols else st.session_state[_key]).copy()
+            _fc1,_fc2,_fc3 = st.columns(3)
+            _fcol = _fc1.selectbox("篩選欄位", ["全部欄位"]+list(st.session_state[_key].columns), key=f"fcol_{_d}")
+            _fvals = []
+            if _fcol != "全部欄位":
+                _opts = sorted({str(v) for v in st.session_state[_key][_fcol].fillna("") if str(v).strip() not in ("","None","nan")})
+                _fvals = _fc2.multiselect("篩選值（可多選）", _opts, key=f"fvals_{_d}_{_fcol}")
+            _filt = _fc3.text_input("篩選關鍵字", key=f"filter_{_d}", placeholder="輸入關鍵字篩選")
+            _full_df = st.session_state[_key].copy()
+            _mask = pd.Series(True, index=_full_df.index)
+            if _fvals:
+                _mask &= _full_df[_fcol].fillna("").astype(str).isin(_fvals)
+            if _filt.strip():
+                _cols_f = list(_full_df.columns) if _fcol=="全部欄位" else [_fcol]
+                _mask &= _full_df[_cols_f].fillna("").astype(str).apply(lambda r: any(_filt.strip().lower() in str(v).lower() for v in r), axis=1)
+            _visible_idx = list(_full_df.index[_mask])
+            if len(_visible_idx) < len(_full_df):
+                st.caption(f"篩選中：顯示 {len(_visible_idx)} / {len(_full_df)} 行")
+            _editor_df = (_full_df.loc[_visible_idx, _show_cols] if _show_cols else _full_df.loc[_visible_idx]).copy()
             for _c in _editor_df.columns:
                 if any(k in str(_c).lower() for k in ("date","日期","due")):
                     _editor_df[_c] = pd.to_datetime(_editor_df[_c], errors="coerce")
@@ -1281,7 +1297,17 @@ if t7 is not None:
                 _edited_raw.fillna("").astype(str).values.tolist())
             if _cell_changes:
                 _log_action(f"{_d} 表格修改", f"改咗 {_cell_changes} 格")
-            st.session_state[_key] = sync_editor(st.session_state[_key], _edited_raw)
+            if len(_visible_idx) < len(_full_df):
+                _merged = _full_df.copy()
+                for _pos, _idx in enumerate(_visible_idx):
+                    if _pos < len(_edited_raw):
+                        for _c in _edited_raw.columns:
+                            _merged.at[_idx, _c] = _edited_raw.iloc[_pos][_c]
+                if len(_edited_raw) > len(_visible_idx):
+                    _merged = pd.concat([_merged, _edited_raw.iloc[len(_visible_idx):]], ignore_index=True)
+                st.session_state[_key] = ensure_workbench(_merged)
+            else:
+                st.session_state[_key] = sync_editor(st.session_state[_key], _edited_raw)
             _edited = st.session_state[_key]
             if _d not in ("CRM","Sales","Sales棺材"):
                 st.download_button(f"{_d} {T('download_csv')}", data=_edited.to_csv(index=False).encode("utf-8-sig"),
