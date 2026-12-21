@@ -1480,7 +1480,7 @@ if t7 is not None:
                     if _vmode == "新增" and _c in _field_src and _crm_match:
                         _cur = str(_crm_match.get(_field_src[_c]) or "")
                     if _cur in ("None","nan","NaT"): _cur = ""
-                    _vk = f"vedit_{_d}_{_vmode}_{_row_idx}_{_c}"
+                    _vk = f"vedit_{_d}_{_vmode}_{_row_idx}_{_c}_{_sel_sub or _sel_cust}" if _c in _field_src else f"vedit_{_d}_{_vmode}_{_row_idx}_{_c}"
                     if _c in _dd and _d == "Sales棺材":
                         _opts = [""] + _dd[_c]
                         _vals[_c] = st.selectbox(str(_c), _opts, index=_opts.index(_cur) if _cur in _opts else 0, key=_vk)
