@@ -1946,11 +1946,13 @@ if t7 is not None:
                         st.session_state.pop(f"editor_{_d}", None); st.success("已儲存"); st.rerun()
             if _d in ("Sales", "Sales棺材") and len(_edited):
                 st.markdown("**" + _ui("gen_docs") + "**")
-                _doc_row = st.number_input(_tr("生成文件行號"), min_value=1,
-                                           max_value=len(_edited), value=1,
-                                           key=f"docrow_{_d}")
-                _sel = _edited.iloc[int(_doc_row) - 1]
                 _inv_key = "Invoice No." if _d == "Sales" else "INV NO."
+                _inv_input = st.text_input("輸入 Invoice No. 轉呢張單", key=f"docinv_{_d}").strip()
+                _match = _edited[_edited[_inv_key].astype(str).str.strip() == _inv_input] if _inv_input and _inv_key in _edited.columns else _edited.iloc[[]]
+                if _inv_input and not len(_match):
+                    st.warning("搵唔到呢張 Invoice")
+                _sel = _match.iloc[0] if len(_match) else _edited.iloc[0]
+                _doc_row = int(_match.index[0]) + 1 if len(_match) else 1
                 _inv_val = str(_sel.get(_inv_key, "")).strip()
                 if _inv_val and _inv_key in _edited.columns:
                     _group = _edited[_edited[_inv_key].astype(str).str.strip() == _inv_val]
