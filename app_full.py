@@ -1922,7 +1922,7 @@ if t7 is not None:
                                 st.session_state[_key].iloc[int(_row_idx), st.session_state[_key].columns.get_loc(_c)] = _v
                         _drive_worksheet("save_worksheet", _d, st.session_state[_key].to_csv(index=False))
                         _log_action(f"{_d} 垂直{_vmode}一列", "")
-                        st.success("已儲存"); st.rerun()
+                        st.session_state.pop(f"editor_{_d}", None); st.success("已儲存"); st.rerun()
             if _d in ("Sales", "Sales棺材") and len(_edited):
                 st.markdown("**" + _ui("gen_docs") + "**")
                 _doc_row = st.number_input(_tr("生成文件行號"), min_value=1,
