@@ -1913,6 +1913,9 @@ if t7 is not None:
                             _dv = pd.to_datetime(_cur, errors="coerce")
                             _picked = st.date_input(_col_label(_c), value=None if pd.isna(_dv) else _dv.date(), key=_vk)
                             _vals[_c] = _picked.isoformat() if _picked else ""
+                        elif _d == "Sales棺材" and _c in ("單價(自動)","總額(自動)"):
+                            _u,_t,_w = casket_total(_vals)
+                            _vals[_c] = st.text_input(_col_label(_c), value=f"{(_u if _c=='單價(自動)' else _t):,.0f}" if _u else "", key=_vk+f"_{_u}_{_t}")
                         else:
                             _vals[_c] = st.text_input(_col_label(_c), value=_cur, key=_vk)
                     if _d == "Sales棺材":
