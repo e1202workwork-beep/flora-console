@@ -14,6 +14,8 @@ FIELD_MAP = {
         "Tel": ["電話", "聯絡電話"],
         "Email": ["電郵"],
         "Attn": ["聯絡人"],
+        "Delivery Address": ["送貨地址", "地址"],
+        "Delivery Attn": ["聯絡人"],
     },
     "Sales棺材": {
         "客戶": ["中文公司名稱", "客戶名稱"],

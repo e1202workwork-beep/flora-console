@@ -1072,7 +1072,7 @@ if t7 is not None:
     with t7:
         _dept_pages = {
             # Service: 一行一個 item, 同 Invoice No. 嘅行生成時自動合併一張單
-            "Sales": ("Sales — 其他產品 / 服務", ["Invoice Date","Customer","Address","Address 2","Country","Tel","Email","Attn","Invoice No.","Delivery Note No.","PO No.","General description","Item","Description","Unit Price","Qty","Amt","Currency","Payment due","Paid date","Paid Amount","Status"]),
+            "Sales": ("Sales — 其他產品 / 服務", ["Invoice Date","Customer","Address","Address 2","Country","Tel","Email","Attn","Delivery Address","Delivery Attn","Invoice No.","Delivery Note No.","PO No.","General description","Item","Description","Unit Price","Qty","Amt","Currency","Payment due","Paid date","Paid Amount","Status"]),
             # 棺材: 欄位跟棺checklist, 單價/總額由 price list 公式自動計
             "Sales棺材": ("Sales — 棺材", ["訂購日期","客戶","聯絡人","電話","款式","數量","箱形","尺寸","把手","瞻仰鏡架","名牌","襯布","棺材保護套","先人名字","轉運站/送貨","送貨日期","時間","送貨地址","提貨日期","Date of INV","INV NO.","單價(自動)","總額(自動)","生產單編號","Remarks","Paid"]),
             "CRM": ("客戶資料", CRM_COLS),
