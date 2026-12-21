@@ -99,7 +99,8 @@ def sync_editor(old, edited):
         if col not in out.columns:
             out[col] = old[col].reindex(out.index)
     out = out.fillna("")
-    return ensure_workbench(out)
+    _order = [c for c in old.columns if c in out.columns] + [c for c in out.columns if c not in old.columns]
+    return ensure_workbench(out[_order])
 
 
 def append_saved(saved, current):
@@ -1111,6 +1112,8 @@ if t7 is not None:
             st.session_state[_key] = ensure_workbench(st.session_state[_key])
             _top1, _top2, _top3 = st.columns(3)
             _up = _top1.file_uploader("上載 CSV", type=["csv"], key=f"upload_{_d}")
+            if _up is None:
+                st.session_state.pop(f"upload_seen_{_d}", None)
             _top2.markdown("下載 CSV")
             _top2.download_button("⬇ 下載 CSV", use_container_width=True, data=st.session_state[_key].to_csv(index=False).encode("utf-8-sig"),
                                   file_name=f"{ {'CRM':'crm','Sales':'services','Sales棺材':'lahk'}.get(_d,_d) }_{__import__('datetime').date.today().isoformat()}.csv", mime="text/csv", key=f"dl_top_{_d}",
@@ -1323,8 +1326,21 @@ if t7 is not None:
                 if any(k in str(_c).lower() for k in ("date","日期","due")):
                     _editor_df[_c] = pd.to_datetime(_editor_df[_c], errors="coerce")
             _cust_names = []
-            if "dept_CRM" in st.session_state:
+            if any(c in _editor_df.columns for c in ("客戶", "Customer")):
+                if "dept_CRM" not in st.session_state:
+                    _crm_drive2 = _drive_worksheet("get_worksheet", "CRM")
+                    if _crm_drive2 and _crm_drive2.get("csv"):
+                        import io as _io3
+                        st.session_state["dept_CRM"] = ensure_workbench(pd.read_csv(_io3.StringIO(_crm_drive2["csv"]), dtype=str).fillna(""))
+                    else:
+                        st.session_state["dept_CRM"] = ensure_workbench(pd.DataFrame([{c: "" for c in CRM_COLS}]))
                 _cust_names = [o[0].split(" — ")[-1] for o in customer_options(st.session_state["dept_CRM"].to_dict("records"))]
+                for _cc in ("客戶", "Customer"):
+                    if _cc in _editor_df.columns:
+                        for _v in _editor_df[_cc].fillna("").astype(str):
+                            _v = _v.strip()
+                            if _v and _v not in ("None", "nan", "NaT") and _v not in _cust_names:
+                                _cust_names.append(_v)
             _editor_df = _editor_df.replace({"None": "", "nan": "", "NaT": ""})
             _edited_raw = st.data_editor(_editor_df, num_rows="dynamic", use_container_width=True,
                                          key=f"editor_{_d}",
