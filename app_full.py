@@ -1352,23 +1352,24 @@ if t7 is not None:
                     st.success(f"{_up.name}: {len(_new)} rows")
                 except Exception as _e:
                     st.error(str(_e))
-            with st.form(key=f"addcol_form_{_d}"):
-                _new_col = st.text_input("新增欄位", placeholder="欄位名")
-                if st.form_submit_button("＋ 加欄") and _new_col.strip():
-                    if _new_col.strip() not in st.session_state[_key].columns:
-                        _df_new = st.session_state[_key].copy()
-                        _df_new[_new_col.strip()] = ""
-                        st.session_state[_key] = _df_new
-                        _log_action(f"{_d} 新增欄位", _new_col.strip())
+            if _d != "月結":
+                with st.form(key=f"addcol_form_{_d}"):
+                    _new_col = st.text_input("新增欄位", placeholder="欄位名")
+                    if st.form_submit_button("＋ 加欄") and _new_col.strip():
+                        if _new_col.strip() not in st.session_state[_key].columns:
+                            _df_new = st.session_state[_key].copy()
+                            _df_new[_new_col.strip()] = ""
+                            st.session_state[_key] = _df_new
+                            _log_action(f"{_d} 新增欄位", _new_col.strip())
+                        st.rerun()
+                _rm1, _rm2 = st.columns([3, 1])
+                _rm_col = _rm1.selectbox("刪除欄位", [c for c in st.session_state[_key].columns if c not in MANAGED_COLS] or ["（冇）"], key=f"rmcol_{_d}", format_func=_col_label)
+                _rm2.markdown("　")
+                if _rm2.button("刪除欄", key=f"rmbtn_{_d}", use_container_width=True) and _rm_col in st.session_state[_key].columns:
+                    st.session_state[_key] = st.session_state[_key].drop(columns=[_rm_col])
+                    _log_action(f"{_d} 刪除欄位", _rm_col)
                     st.rerun()
-            _rm1, _rm2 = st.columns([3, 1])
-            _rm_col = _rm1.selectbox("刪除欄位", [c for c in st.session_state[_key].columns if c not in MANAGED_COLS] or ["（冇）"], key=f"rmcol_{_d}", format_func=_col_label)
-            _rm2.markdown("　")
-            if _rm2.button("刪除欄", key=f"rmbtn_{_d}", use_container_width=True) and _rm_col in st.session_state[_key].columns:
-                st.session_state[_key] = st.session_state[_key].drop(columns=[_rm_col])
-                _log_action(f"{_d} 刪除欄位", _rm_col)
-                st.rerun()
-            st.session_state[_key] = ensure_workbench(st.session_state[_key])
+                st.session_state[_key] = ensure_workbench(st.session_state[_key])
             _cols_order = ["No.", TX_ID] + [c for c in st.session_state[_key].columns if c not in ("No.", TX_ID)]
             st.session_state[_key] = st.session_state[_key][_cols_order]
             if _d == "Sales棺材":
@@ -1410,19 +1411,20 @@ if t7 is not None:
                 st.session_state[_key] = ensure_workbench(_dfm)
                 for _w in sorted({w for _, _, ws in _prices for w in ws}):
                     st.warning(_w)
-            _f1, _f2, _f3 = st.columns([1, 2, 1])
-            _fcol = _f1.selectbox("公式欄位", list(st.session_state[_key].columns), key=f"filtercol_{_d}", format_func=_col_label)
-            _fexpr = _f2.text_input("公式（例：Bank Saving HKD * -1）", key=f"fexpr_{_d}")
-            if _f3.button("套用公式", key=f"fapply_{_d}") and _fexpr.strip():
-                try:
-                    _dfx = st.session_state[_key].copy()
-                    for _c in _dfx.columns:
-                        _dfx[_c] = pd.to_numeric(_dfx[_c], errors="ignore")
-                    st.session_state[_key][_fcol] = _dfx.eval(_fexpr)
-                    _log_action(f"{_d} 套用公式", f"{_fcol} = {_fexpr}")
-                    st.success("公式已套用"); st.rerun()
-                except Exception as _e:
-                    st.error(str(_e))
+            if _d != "月結":
+                _f1, _f2, _f3 = st.columns([1, 2, 1])
+                _fcol = _f1.selectbox("公式欄位", list(st.session_state[_key].columns), key=f"filtercol_{_d}", format_func=_col_label)
+                _fexpr = _f2.text_input("公式（例：Bank Saving HKD * -1）", key=f"fexpr_{_d}")
+                if _f3.button("套用公式", key=f"fapply_{_d}") and _fexpr.strip():
+                    try:
+                        _dfx = st.session_state[_key].copy()
+                        for _c in _dfx.columns:
+                            _dfx[_c] = pd.to_numeric(_dfx[_c], errors="ignore")
+                        st.session_state[_key][_fcol] = _dfx.eval(_fexpr)
+                        _log_action(f"{_d} 套用公式", f"{_fcol} = {_fexpr}")
+                        st.success("公式已套用"); st.rerun()
+                    except Exception as _e:
+                        st.error(str(_e))
             _all_cols = list(st.session_state[_key].columns)
             if _d == "CRM":
                 _lang_view = st.radio("內容語言", ["繁中", "簡中", "英文"], horizontal=True, key="crm_lang_view")
@@ -1560,7 +1562,6 @@ if t7 is not None:
                     _mdf = _mdf[(_od >= pd.Timestamp(_m_dates[0])) & (_od <= pd.Timestamp(_m_dates[1]))]
                 if _m_paid != "全部":
                     _mdf = _mdf[_mdf.get("已付/未付", pd.Series("",index=_mdf.index)).fillna("").astype(str).str.contains("已付" if _m_paid=="已付款" else "未付")]
-                st.download_button("下載月結表", data=_mdf.to_csv(index=False).encode("utf-8-sig"), file_name=f"月結表_{__import__('datetime').date.today().isoformat()}.csv", mime="text/csv", key="dl_monthly")
             _fc1,_fc2,_fc3,_fc4 = st.columns([2,2,2,1])
             _fcol = _fc1.selectbox("篩選欄位", ["全部欄位"]+list(st.session_state[_key].columns), key=f"xfiltercol_{_d}", format_func=lambda c: c if c == "全部欄位" else _col_label(c))
             _fvals = []
