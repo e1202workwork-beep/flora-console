@@ -1993,7 +1993,15 @@ if t7 is not None:
                                      on_click=_log_action,
                                      args=(f"生成 {_d} Invoice", _inv_val))
                 import io as _io_xl
-                _tpl = st.file_uploader("上載 Invoice Template Excel", type=["xlsx"], key=f"tpl_{_d}")
+                _tpl = st.file_uploader("上載 Invoice Template Excel（存 Drive，更新直接 replace）", type=["xlsx"], key=f"tpl_{_d}")
+                if _tpl:
+                    import base64 as _b64
+                    _drive_worksheet("save_worksheet", "invoice_template", _b64.b64encode(_tpl.getvalue()).decode())
+                else:
+                    _saved_tpl = _drive_worksheet("get_worksheet", "invoice_template")
+                    if _saved_tpl and _saved_tpl.get("csv"):
+                        import base64 as _b64, io as _io_tpl
+                        _tpl = _io_tpl.BytesIO(_b64.b64decode(_saved_tpl["csv"]))
                 _xl = _io_xl.BytesIO()
                 if _tpl:
                     import openpyxl as _op
