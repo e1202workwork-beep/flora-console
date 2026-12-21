@@ -120,7 +120,7 @@ def _nonblank_rows(df):
     if not content_cols:
         return out.iloc[0:0].copy(), len(out)
     mask = out[content_cols].fillna("").astype(str).apply(
-        lambda row: any(v.strip() for v in row), axis=1)
+        lambda row: any(str(v).strip() not in ("", "nan", "NaT", "None") for v in row), axis=1)
     kept = ensure_workbench(out[mask].reset_index(drop=True))
     return kept, int((~mask).sum())
 
