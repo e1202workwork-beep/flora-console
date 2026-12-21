@@ -707,7 +707,7 @@ if _show(1):
         for _dk,_label in (("dept_Sales","銷售 — 其他產品 / 服務"),("dept_Sales棺材","銷售 — 棺材"),("dept_CRM","客戶資料"),("dept_Finance","財務")):
             _df=st.session_state.get(_dk)
             if _df is not None and len(_df):
-                _m=_df[_df.astype(str).apply(lambda r: q.lower().split("有")[0].strip() in " ".join(map(str,r)).lower(), axis=1)]
+                _m=_df[_df.astype(str).apply(lambda r: q.lower().replace("有冇"," ").replace("any order"," ").replace("order"," ").split()[0].strip("?？") if q.split() else q.lower() in " ".join(map(str,r)).lower(), axis=1)]
                 if len(_m): _ws_hits.append((_label,_m))
         for _label,_m in _ws_hits:
             st.markdown(f"**{_label}**：{len(_m)} 行")
