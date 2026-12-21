@@ -1992,6 +1992,10 @@ if t7 is not None:
                                      mime="text/html", key=f"dlinv_{_d}",
                                      on_click=_log_action,
                                      args=(f"生成 {_d} Invoice", _inv_val))
+                import io as _io_xl
+                _xl = _io_xl.BytesIO()
+                pd.DataFrame(_rows).to_excel(_xl, index=False)
+                st.download_button("下載 Excel（可改）", data=_xl.getvalue(), file_name=f"invoice_{_inv_val or int(_doc_row)}.xlsx", mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", key=f"dlxl_{_d}")
                 _dc2.download_button(_ui("dl_delivery") if _d == "Sales" else _ui("dl_production"),
                                      data=_del_html.encode("utf-8"),
                                      file_name=f"delivery_{_inv_val or int(_doc_row)}.html",
