@@ -1915,6 +1915,9 @@ if t7 is not None:
                             _vals[_c] = _picked.isoformat() if _picked else ""
                         else:
                             _vals[_c] = st.text_input(_col_label(_c), value=_cur, key=_vk)
+                    if _d == "Sales棺材":
+                        _u,_t,_w = casket_total(_vals)
+                        if _u: st.caption(f"單價（自動）: {_u:,.0f}　總額（自動）: {_t:,.0f}")
                     if st.button(_tr("儲存新增") if _vmode == "新增" else _tr("儲存修改"), key=f"vsave_{_d}"):
                         if _vmode == "新增":
                             st.session_state[_key] = ensure_workbench(pd.concat([st.session_state[_key], pd.DataFrame([_vals])], ignore_index=True))
