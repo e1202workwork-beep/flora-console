@@ -1795,7 +1795,7 @@ if t7 is not None:
                                 _cust_names.append(_v)
             _editor_df = _editor_df.loc[:, ~_editor_df.columns.duplicated()].replace({"None": "", "nan": "", "NaT": ""})
             _edited_raw = st.data_editor(_editor_df, num_rows="dynamic", use_container_width=True,
-                                         key=f"editor_{_d}",
+                                         key=f"editor_{_d}_{abs(hash(tuple(_editor_df.columns)))%99999}",
                                          column_config={**{c: st.column_config.TextColumn(_col_label(c)) for c in _editor_df.columns},
                                                         **{c: st.column_config.TextColumn(_col_label(c), disabled=True) for c in MANAGED_COLS if c in _editor_df.columns},
                                                         **{c: st.column_config.DateColumn(_col_label(c), format="YYYY-MM-DD") for c in _editor_df.columns if any(k in str(c).lower() for k in ("date","日期","due"))},
