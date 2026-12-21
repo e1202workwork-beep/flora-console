@@ -178,7 +178,7 @@ SAMPLE_EXCEL = os.path.join(BASE, "data", "sample_orders.xlsx")
 SAMPLE_TEMPLATE = os.path.join(BASE, "templates", "order_template.docx")
 KNOWLEDGE_DOCS_DIR = os.path.join(BASE, "knowledge_docs")
 
-st.set_page_config(page_title="控制台 - 4 合 1", layout="wide")
+st.set_page_config(page_title="全企工作台 AllDesk", layout="wide")
 from i18n import LANGUAGES, STRINGS
 _col_title, _col_lang = st.columns([5, 1])
 with _col_lang:
