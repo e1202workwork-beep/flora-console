@@ -63,6 +63,19 @@ def ensure_workbench(df):
     return out
 
 
+DEFAULT_TRANSFER_STATION = {"名稱": "紅磡中轉站",
+    "地址": "紅磡 漆咸道北 (請到達前1小時致電 9493 6341 樂 查詢取貨地點)",
+    "電話": "9493 6341", "開放時間": "上午10點30分至下午4點", "備註": ""}
+
+
+def replace_from_upload(new_df):
+    """上載完全取代原有表: 行同欄位全部跟上載檔, 系統有但檔冇嘅欄唔保留
+    (No. / Transaction ID / Attachment 三個管理欄除外, 由 ensure_workbench 補)。"""
+    order = [c for c in new_df.columns if c not in MANAGED_COLS]
+    out = ensure_workbench(new_df.copy())
+    return out[[NO, TX_ID] + order + [ATTACHMENT]]
+
+
 def pad_rows(df, n):
     """用戶揀第 n 行加附件但表未有嗰行: 補空白行到 n（上限防打錯大數）。"""
     out = ensure_workbench(df)
@@ -1424,7 +1437,7 @@ if t7 is not None:
                     import io as _io
                     st.session_state[_key] = pd.read_csv(_io.StringIO(_drive["csv"]), dtype=str).fillna("")
                 elif _d == "中轉站":
-                    st.session_state[_key] = pd.DataFrame([{"名稱":"紅磡中轉站","地址":"紅磡 漆咸道北 (請到達前1小時致電 9493 6341 樂 查詢取貨地點)","電話":"9493 6341","開放時間":"上午10點30分至下午4點","備註":""}])
+                    st.session_state[_key] = pd.DataFrame([DEFAULT_TRANSFER_STATION])
                 elif _d == "價格表":
                     _rows=[]
                     for _cat,_opts in [("款式",STYLE_PRICE),("箱形",BOX_PRICE),("尺寸",SIZE_PRICE),("瞻仰鏡架",MIRROR_PRICE),("棺材保護套",COVER_PRICE)]:
@@ -1489,18 +1502,14 @@ if t7 is not None:
                     if _expect and _prefix in set(_DL_NAME.values()) and _prefix != _expect:
                         raise ValueError("upload page mismatch")
                     _new = pd.read_csv(_up, dtype={TX_ID: str}) if _up.name.lower().endswith(".csv") else pd.read_excel(_up)
-                    _up_order = list(_new.columns)
-                    _new = ensure_workbench(_new)
-                    _existing_ids = set(st.session_state[_key][TX_ID].astype(str)) if TX_ID in st.session_state[_key].columns else set()
-                    _dup = [i for i in _new[TX_ID].astype(str) if i in _existing_ids]
-                    if _dup: st.warning(f"重複 Transaction ID（{len(_dup)} 個），已跳過重複行：{', '.join(_dup[:5])}")
-                    _new = _new[~_new[TX_ID].astype(str).isin(_existing_ids)]
-                    _merged_up = pd.concat([st.session_state[_key], _new], ignore_index=True)
-                    _ord = [NO, TX_ID] + [c for c in _up_order if c not in MANAGED_COLS and c in _merged_up.columns] + [c for c in _merged_up.columns if c not in MANAGED_COLS and c not in _up_order] + [ATTACHMENT]
-                    st.session_state[_key] = ensure_workbench(_merged_up[_ord])
-                    _drive_worksheet("save_worksheet", _d, st.session_state[_key].to_csv(index=False))
-                    _log_action(f"上載 {_d} CSV", f"{_up.name} | {len(_new)} 行")
-                    st.success(f"{_up.name}: {len(_new)} rows")
+                    # 上載完全取代原有: 唔合併、唔保留舊行、系統有但 CSV 冇嘅欄唔保留
+                    st.session_state[_key] = replace_from_upload(_new)
+                    _saved = _drive_worksheet("save_worksheet", _d, st.session_state[_key].to_csv(index=False))
+                    _log_action(f"上載 {_d} CSV（完全取代）", f"{_up.name} | {len(st.session_state[_key])} 行")
+                    if _saved and _saved.get("ok"):
+                        st.success(f"{_up.name}: 已完全取代，共 {len(st.session_state[_key])} 行")
+                    else:
+                        st.warning(f"{_up.name}: 已取代畫面資料，但未確認存入 Drive，請再撳儲存。")
                 except ValueError:
                     pass
                 except Exception as _e:
@@ -1791,7 +1800,7 @@ if t7 is not None:
                                                         **{c: st.column_config.DateColumn(_col_label(c), format="YYYY-MM-DD") for c in _editor_df.columns if any(k in str(c).lower() for k in ("date","日期","due"))},
                                                         **({c: st.column_config.SelectboxColumn(_col_label(c), options=_cust_names) for c in ("客戶","Customer") if c in _editor_df.columns and _cust_names and _d != "CRM"}),
                                                         **({"Sub": st.column_config.SelectboxColumn("Sub", options=_sub_names)} if "Sub" in _editor_df.columns and _sub_names and _d != "CRM" else {}),
-                                                        **({c: st.column_config.SelectboxColumn(_col_label(c), options=list(opts)) for c, opts in {"款式":STYLE_PRICE,"箱形":BOX_PRICE,"尺寸":SIZE_PRICE,"瞻仰鏡架":MIRROR_PRICE,"棺材保護套":COVER_PRICE,"名牌":["要","不要"],"把手":["要","不要"],"襯布":["白色","香檳色","黃色","白色 / 香檳色"]}.items() if c in _editor_df.columns} if _d=="Sales棺材" else {})})
+                                                        **({c: st.column_config.SelectboxColumn(_col_label(c), options=list(opts)) for c, opts in {"款式":STYLE_PRICE,"箱形":BOX_PRICE,"尺寸":SIZE_PRICE,"瞻仰鏡架":MIRROR_PRICE,"棺材保護套":COVER_PRICE,"名牌":["要","不要"],"把手":["要","不要"],"襯布":["白色","香檳色","黃色","白色 / 香檳色"],"中轉站":["", DEFAULT_TRANSFER_STATION["名稱"]]}.items() if c in _editor_df.columns} if _d=="Sales棺材" else {})})
             _cell_changes = count_cell_changes(
                 _editor_df.fillna("").astype(str).values.tolist(),
                 _edited_raw.fillna("").astype(str).values.tolist())
@@ -1852,10 +1861,10 @@ if t7 is not None:
                 _row_idx = int(_row_no) - 1
                 if len(_edited) or _vmode == "新增":
                     _vals = {}
-                    _dd = {"款式":list(STYLE_PRICE),"箱形":list(BOX_PRICE),"尺寸":list(SIZE_PRICE),"瞻仰鏡架":list(MIRROR_PRICE),"棺材保護套":list(COVER_PRICE),"名牌":["要","不要"],"把手":["要","不要"],"襯布":["白色","香檳色","黃色","白色 / 香檳色"]}
+                    _dd = {"中轉站":["", DEFAULT_TRANSFER_STATION["名稱"]],"款式":list(STYLE_PRICE),"箱形":list(BOX_PRICE),"尺寸":list(SIZE_PRICE),"瞻仰鏡架":list(MIRROR_PRICE),"棺材保護套":list(COVER_PRICE),"名牌":["要","不要"],"把手":["要","不要"],"襯布":["白色","香檳色","黃色","白色 / 香檳色"]}
                     _ORDER = {
                         "Sales": ["Invoice Date","Customer","Sub","Attn","Tel","Email","Address","Address 2","Country","Delivery Attn","Delivery Address","Invoice No.","Delivery Note No.","PO No.","General description","Item","Description","Unit Price","Qty","Amt","Currency","Payment due","Paid date","Paid Amount","Status"],
-                        "Sales棺材": ["訂購日期","客戶","Sub","聯絡人","電話","款式","箱形","尺寸","把手","瞻仰鏡架","名牌","襯布","棺材保護套","數量","單價(自動)","總額(自動)","先人名字","轉運站/送貨","送貨地址","送貨日期","時間","提貨日期","Date of INV","INV NO.","生產單編號","Remarks","Paid"],
+                        "Sales棺材": ["訂購日期","客戶","Sub","聯絡人","電話","款式","箱形","尺寸","把手","瞻仰鏡架","名牌","襯布","棺材保護套","數量","單價(自動)","總額(自動)","先人名字","轉運站/送貨","中轉站","送貨地址","送貨日期","時間","提貨日期","Date of INV","INV NO.","生產單編號","Remarks","Paid"],
                     }.get(_d, [])
                     _sel_cust = st.session_state.get(f"vedit_{_d}_{_vmode}_{_row_idx}_Customer") or st.session_state.get(f"vedit_{_d}_{_vmode}_{_row_idx}_客戶") or ""
                     _stored_sub = "" if _vmode == "新增" or not len(_edited) or "Sub" not in _edited.columns else str(_edited.iloc[int(_row_idx)]["Sub"]).strip()
@@ -1894,7 +1903,7 @@ if t7 is not None:
                                 format_func=lambda v: v if not v else (f"{v} — {_sub_person[v]}" if _sub_person.get(v) else v),
                                 key=_vk)
                         elif _c in _dd and _d == "Sales棺材":
-                            _opts = [""] + _dd[_c]
+                            _opts = [""] + [o for o in _dd[_c] if o]
                             _vals[_c] = st.selectbox(_col_label(_c), _opts, index=_opts.index(_cur) if _cur in _opts else 0, key=_vk)
                         elif _c in ("客戶","Customer") and _cust_names:
                             _opts = [""] + _cust_names
@@ -1934,13 +1943,24 @@ if t7 is not None:
                     _del_html = service_delivery_html(_rows)
                 else:
                     _inv_html, _total = casket_invoice_html(_rows)
-                    _st_name = str(_rows[0].get("中轉站") or "").strip() if _rows else ""
-                    if _st_name and "dept_中轉站" in st.session_state:
-                        for _sr in st.session_state["dept_中轉站"].to_dict("records"):
-                            if str(_sr.get("名稱") or "").strip() == _st_name:
-                                for _rr in _rows:
-                                    _rr["中轉站地址"] = f"{_st_name} {_sr.get('地址','')}"; _rr["中轉站開放時間"] = _sr.get("開放時間","")
-                    _del_html = casket_production_html(_rows)
+                    _del_rows = [dict(_r) for _r in _rows]
+                    _st_name = str(_del_rows[0].get("中轉站") or "").strip() if _del_rows else ""
+                    if _st_name:
+                        # 未入過中轉站頁都要搵到: 先讀 Drive, 冇就用預設紅磡站,
+                        # 揀咗中轉站就唔可以跌返去客人地址
+                        _stations = [DEFAULT_TRANSFER_STATION]
+                        if "dept_中轉站" in st.session_state:
+                            _stations = st.session_state["dept_中轉站"].to_dict("records") or _stations
+                        else:
+                            _st_drive = _drive_worksheet("get_worksheet", "中轉站")
+                            if _st_drive and _st_drive.get("csv"):
+                                import io as _io_st
+                                _stations = pd.read_csv(_io_st.StringIO(_st_drive["csv"]), dtype=str).fillna("").to_dict("records") or _stations
+                        _sr = next((r for r in _stations if str(r.get("名稱") or "").strip() == _st_name), DEFAULT_TRANSFER_STATION)
+                        for _rr in _del_rows:
+                            _rr["中轉站地址"] = f"{_st_name} {_sr.get('地址','')}"
+                            _rr["中轉站開放時間"] = _sr.get("開放時間", "")
+                    _del_html = casket_production_html(_del_rows)
                 st.caption(f"{_ui('total')}: {_total:,.2f}")
                 st.markdown(_inv_html, unsafe_allow_html=True)
                 _dc1, _dc2 = st.columns(2)
