@@ -26,14 +26,14 @@ FIELD_MAP = {
 
 def _clean(v):
     s = "" if v is None else str(v).strip()
-    return "" if s.lower() == "nan" else s
+    return "" if s.lower() in ("nan","none","nat") else s
 
 
 def customer_options(crm_rows):
     """[(顯示名, row_dict)], 跳過冇客戶名稱嘅空行。顯示名用簡稱方便搵。"""
     out = []
     for r in crm_rows:
-        name = _clean(r.get("客戶名稱")) or _clean(r.get("中文公司名稱"))
+        name = _clean(r.get("客戶名稱")) or _clean(r.get("中文公司名稱")) or _clean(r.get("簡稱")) or _clean(r.get("公司簡稱")) or _clean(r.get("Customer"))
         if not name:
             continue
         short = _clean(r.get("簡稱")) or _clean(r.get("公司簡稱"))
