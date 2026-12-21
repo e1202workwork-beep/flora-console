@@ -1550,7 +1550,7 @@ if t7 is not None:
                     st.rerun()
             if _d == "月結":
                 _m1,_m2,_m3 = st.columns(3)
-                _m_companies = sorted({str(v).strip() for v in st.session_state[_key].get("客戶", []) if str(v).strip() not in ("","None","nan")})
+                _m_companies = sorted({str(v).strip() for v in (st.session_state["dept_CRM"].get("客戶名稱", []) if "dept_CRM" in st.session_state else []) if str(v).strip() not in ("","None","nan")} | {str(v).strip() for v in st.session_state[_key].get("客戶", []) if str(v).strip() not in ("","None","nan")})
                 _m_sel = _m1.multiselect("選公司（可多選）", _m_companies, key="monthly_companies")
                 _m_dates = _m2.date_input("開單日期範圍", value=(), key="monthly_dates")
                 _m_paid = _m3.selectbox("付款狀態", ["全部","已付款","未付款"], key="monthly_paid")
