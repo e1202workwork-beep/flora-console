@@ -1552,17 +1552,19 @@ if t7 is not None:
                 _rows=[]
                 for _r in (st.session_state.get("dept_Sales", pd.DataFrame()).to_dict("records") if "dept_Sales" in st.session_state else []):
                     if str(_r.get("Customer") or "").strip() in ("","None"): continue
-                    _rows.append({"客戶":_r.get("Customer"),"發票單號":_r.get("Invoice No."),"訂單日期":_r.get("Invoice Date"),"發票日期":_r.get("Invoice Date"),"貨幣":_r.get("Currency"),"金額":_r.get("Amt"),"發貨日期":"","已付/未付":"已付" if str(_r.get("Paid date") or "").strip() not in ("","None") else "未付","備註":_r.get("Status")})
+                    _rows.append({"客戶":_r.get("Customer"),"發票單號":_r.get("Invoice No."),"訂單日期":_r.get("Invoice Date"),"發票日期":_r.get("Invoice Date"),"貨幣":_r.get("Currency"),"金額":_r.get("Amt"),"發貨日期":"","已付/未付":"已付" if str(_r.get("Paid date") or "").strip() not in ("","None") else "未付","聯絡人":_r.get("Attn"),"備註":_r.get("Status")})
                 for _r in (st.session_state.get("dept_Sales棺材", pd.DataFrame()).to_dict("records") if "dept_Sales棺材" in st.session_state else []):
                     if str(_r.get("客戶") or "").strip() in ("","None"): continue
-                    _rows.append({"客戶":_r.get("客戶"),"發票單號":_r.get("INV NO."),"訂單日期":_r.get("訂購日期"),"發票日期":_r.get("Date of INV"),"貨幣":"HKD","金額":_r.get("總額(自動)"),"發貨日期":_r.get("送貨日期"),"已付/未付":"已付" if str(_r.get("Paid") or "").strip() in ("已付","Paid","Y") else "未付","備註":_r.get("Remarks")})
+                    _rows.append({"客戶":_r.get("客戶"),"發票單號":_r.get("INV NO."),"訂單日期":_r.get("訂購日期"),"發票日期":_r.get("Date of INV"),"貨幣":"HKD","金額":_r.get("總額(自動)"),"發貨日期":_r.get("送貨日期"),"已付/未付":"已付" if str(_r.get("Paid") or "").strip() in ("已付","Paid","Y") else "未付","聯絡人":_r.get("聯絡人"),"備註":_r.get("Remarks")})
                 if _rows: st.session_state[_key]=ensure_workbench(pd.DataFrame(_rows))
-                _m1,_m2,_m3 = st.columns(3)
+                _m1,_m2,_m3,_m4 = st.columns(4)
                 _m_companies = sorted({str(v).strip() for v in (st.session_state["dept_CRM"].get("客戶名稱", []) if "dept_CRM" in st.session_state else []) if str(v).strip() not in ("","None","nan")} | {str(v).strip() for v in st.session_state[_key].get("客戶", []) if str(v).strip() not in ("","None","nan")})
                 _m_sel = _m1.multiselect("選公司（可多選）", _m_companies, key="monthly_companies")
                 _m_dates = _m2.date_input("開單日期範圍", value=(), key="monthly_dates")
+                _m_contacts = sorted({str(v).strip() for v in st.session_state[_key].get("聯絡人", []) if str(v).strip() not in ("","None","nan")})
+                _m_contact = _m4.multiselect("選聯絡人（可多選）", _m_contacts, key="monthly_contacts")
                 _m_paid = _m3.selectbox("付款狀態", ["全部","已付款","未付款"], key="monthly_paid")
-                st.session_state["monthly_filter"] = (_m_sel, _m_dates, _m_paid)
+                st.session_state["monthly_filter"] = (_m_sel, _m_dates, _m_paid, _m_contact)
                 _mdf = st.session_state[_key].copy()
                 if _m_sel: _mdf = _mdf[_mdf["客戶"].fillna("").astype(str).isin(_m_sel)]
                 if isinstance(_m_dates,(list,tuple)) and len(_m_dates)==2:
@@ -1591,7 +1593,8 @@ if t7 is not None:
                 _cols_f = list(_full_df.columns) if _fcol=="全部欄位" else [_fcol]
                 _mask &= _full_df[_cols_f].fillna("").astype(str).apply(lambda r: any(_filt.strip().lower() in str(v).lower() for v in r), axis=1)
             if _d == "月結" and "monthly_filter" in st.session_state:
-                _ms,_md,_mp = st.session_state["monthly_filter"]
+                _ms,_md,_mp,_mc = st.session_state["monthly_filter"]
+                if _mc: _mask &= _full_df["聯絡人"].fillna("").astype(str).isin(_mc)
                 if _ms: _mask &= _full_df["客戶"].fillna("").astype(str).isin(_ms)
                 if isinstance(_md,(list,tuple)) and len(_md)==2:
                     _od = pd.to_datetime(_full_df.get("訂單日期"), errors="coerce")
