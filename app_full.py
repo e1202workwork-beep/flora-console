@@ -1546,6 +1546,13 @@ if t7 is not None:
                         _newrow.iloc[0, _newrow.columns.get_loc("Sub")] = f"{_base}_{_n}"
                     st.session_state[_key]=ensure_workbench(pd.concat([st.session_state[_key],_newrow],ignore_index=True))
                     st.rerun()
+            if _d == "月結":
+                _m1,_m2,_m3 = st.columns(3)
+                _m_companies = sorted({str(v).strip() for v in st.session_state[_key].get("客戶", []) if str(v).strip() not in ("","None","nan")})
+                _m_sel = _m1.multiselect("選公司（可多選）", _m_companies, key="monthly_companies")
+                _m_dates = _m2.date_input("開單日期範圍", value=(), key="monthly_dates")
+                _m_paid = _m3.selectbox("付款狀態", ["全部","已付款","未付款"], key="monthly_paid")
+                st.session_state["monthly_filter"] = (_m_sel, _m_dates, _m_paid)
             _fc1,_fc2,_fc3,_fc4 = st.columns([2,2,2,1])
             _fcol = _fc1.selectbox("篩選欄位", ["全部欄位"]+list(st.session_state[_key].columns), key=f"xfiltercol_{_d}", format_func=lambda c: c if c == "全部欄位" else _col_label(c))
             _fvals = []
@@ -1566,6 +1573,14 @@ if t7 is not None:
             if _filt.strip():
                 _cols_f = list(_full_df.columns) if _fcol=="全部欄位" else [_fcol]
                 _mask &= _full_df[_cols_f].fillna("").astype(str).apply(lambda r: any(_filt.strip().lower() in str(v).lower() for v in r), axis=1)
+            if _d == "月結" and "monthly_filter" in st.session_state:
+                _ms,_md,_mp = st.session_state["monthly_filter"]
+                if _ms: _mask &= _full_df["客戶"].fillna("").astype(str).isin(_ms)
+                if isinstance(_md,(list,tuple)) and len(_md)==2:
+                    _od = pd.to_datetime(_full_df.get("訂單日期"), errors="coerce")
+                    _mask &= (_od >= pd.Timestamp(_md[0])) & (_od <= pd.Timestamp(_md[1]))
+                if _mp != "全部":
+                    _mask &= _full_df.get("已付/未付", pd.Series("",index=_full_df.index)).fillna("").astype(str).str.contains("已付" if _mp=="已付款" else "未付")
             _visible_idx = list(_full_df.index[_mask])
             if len(_visible_idx) < len(_full_df):
                 st.caption(f"篩選中：顯示 {len(_visible_idx)} / {len(_full_df)} 行")
