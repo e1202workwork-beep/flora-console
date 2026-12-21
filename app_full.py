@@ -1553,6 +1553,14 @@ if t7 is not None:
                 _m_dates = _m2.date_input("開單日期範圍", value=(), key="monthly_dates")
                 _m_paid = _m3.selectbox("付款狀態", ["全部","已付款","未付款"], key="monthly_paid")
                 st.session_state["monthly_filter"] = (_m_sel, _m_dates, _m_paid)
+                _mdf = st.session_state[_key].copy()
+                if _m_sel: _mdf = _mdf[_mdf["客戶"].fillna("").astype(str).isin(_m_sel)]
+                if isinstance(_m_dates,(list,tuple)) and len(_m_dates)==2:
+                    _od = pd.to_datetime(_mdf.get("訂單日期"), errors="coerce")
+                    _mdf = _mdf[(_od >= pd.Timestamp(_m_dates[0])) & (_od <= pd.Timestamp(_m_dates[1]))]
+                if _m_paid != "全部":
+                    _mdf = _mdf[_mdf.get("已付/未付", pd.Series("",index=_mdf.index)).fillna("").astype(str).str.contains("已付" if _m_paid=="已付款" else "未付")]
+                st.download_button("下載月結表", data=_mdf.to_csv(index=False).encode("utf-8-sig"), file_name=f"月結表_{__import__('datetime').date.today().isoformat()}.csv", mime="text/csv", key="dl_monthly")
             _fc1,_fc2,_fc3,_fc4 = st.columns([2,2,2,1])
             _fcol = _fc1.selectbox("篩選欄位", ["全部欄位"]+list(st.session_state[_key].columns), key=f"xfiltercol_{_d}", format_func=lambda c: c if c == "全部欄位" else _col_label(c))
             _fvals = []
