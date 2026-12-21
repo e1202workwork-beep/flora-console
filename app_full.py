@@ -1424,6 +1424,12 @@ if t7 is not None:
                 except Exception as _e:
                     st.error(str(_e))
             _all_cols = list(st.session_state[_key].columns)
+            if _d == "CRM":
+                _lang_view = st.radio("內容語言", ["繁中", "簡中", "英文"], horizontal=True, key="crm_lang_view")
+                _hide = {"繁中": ["英文公司名稱","英文地址","簡體公司名稱","簡體地址"],
+                         "簡中": ["英文公司名稱","英文地址"],
+                         "英文": ["簡體公司名稱","簡體地址"]}[_lang_view]
+                _all_cols = [c for c in _all_cols if c not in _hide]
             _show_cols = st.multiselect("顯示欄位", _all_cols,
                                         default=_all_cols, key=f"showcols_{_d}_{abs(hash(tuple(_all_cols)))%999999}", format_func=_col_label)
             if _d not in ("CRM","月結","價格表","Sales","Sales棺材"):
