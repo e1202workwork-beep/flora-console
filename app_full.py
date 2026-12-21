@@ -1526,12 +1526,16 @@ if t7 is not None:
                             st.success("已更新"); st.rerun()
                         else:
                             st.warning("此訂單未有 Sub 或客戶資料頁搵唔到對應 Sub")
-            if _d in ("Sales","Sales棺材") and len(st.session_state[_key]):
+            if _d in ("Sales","Sales棺材","CRM") and len(st.session_state[_key]):
                 _cp1,_cp2=st.columns(2)
                 _cp_row=_cp1.number_input("複製邊一行做新訂單",min_value=1,max_value=len(st.session_state[_key]),value=1,key=f"copyrow_{_d}")
                 if _cp2.button("複製成行",key=f"copybtn_{_d}"):
                     _newrow=st.session_state[_key].iloc[[int(_cp_row)-1]].copy()
-                    st.session_state[_key]=pd.concat([st.session_state[_key],_newrow],ignore_index=True)
+                    if _d == "CRM" and "Sub" in _newrow.columns:
+                        _base = str(_newrow.iloc[0].get("簡稱") or _newrow.iloc[0].get("客戶名稱") or "").strip()
+                        _n = sum(1 for v in st.session_state[_key].get("簡稱", []) if str(v).strip() == _base) + 1
+                        _newrow.iloc[0, _newrow.columns.get_loc("Sub")] = f"{_base}_{_n}"
+                    st.session_state[_key]=ensure_workbench(pd.concat([st.session_state[_key],_newrow],ignore_index=True))
                     st.rerun()
             _fc1,_fc2,_fc3,_fc4 = st.columns([2,2,2,1])
             _fcol = _fc1.selectbox("篩選欄位", ["全部欄位"]+list(st.session_state[_key].columns), key=f"xfiltercol_{_d}", format_func=lambda c: c if c == "全部欄位" else _col_label(c))
@@ -1645,7 +1649,7 @@ if t7 is not None:
                 st.rerun()
             st.caption("顯示欄位：點擊 x 隱藏，如需再次顯示請於下拉選單選擇；拖曳標籤可調整次序。")
             st.markdown("**修改 / 新增一列（垂直填寫）**")
-            _vmode = st.radio("模式", ["修改", "新增"], horizontal=True, key=f"vmode_{_d}") if _d in ("Sales","Sales棺材") else "修改"
+            _vmode = st.radio("模式", ["修改", "新增"], horizontal=True, key=f"vmode_{_d}")
             _row_no = st.number_input("第幾列", min_value=1, max_value=max(len(_edited),1), value=1, key=f"editrow_{_d}") if _vmode == "修改" else 1
             _row_idx = int(_row_no) - 1
             if len(_edited) or _vmode == "新增":
