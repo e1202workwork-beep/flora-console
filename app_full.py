@@ -1230,7 +1230,7 @@ if t7 is not None:
             _all_cols = list(st.session_state[_key].columns)
             _show_cols = st.multiselect("顯示欄位", _all_cols,
                                         default=_all_cols, key=f"showcols_{_d}_{abs(hash(tuple(_all_cols)))%999999}")
-            if _d not in ("CRM","月結","價格表"):
+            if _d not in ("CRM","月結","價格表","Sales","Sales棺材"):
                 st.markdown("**" + T("tx_attachments") + "**")
                 st.caption(T("tx_attachments_note"))
                 _att1, _att2 = st.columns([1, 3])
