@@ -1149,7 +1149,7 @@ if t7 is not None:
                     if _dup: st.warning(f"重複 Transaction ID（{len(_dup)} 個），已跳過重複行：{', '.join(_dup[:5])}")
                     _new = _new[~_new[TX_ID].astype(str).isin(_existing_ids)]
                     _merged_up = pd.concat([st.session_state[_key], _new], ignore_index=True)
-                    _ord = [NO, TX_ID] + [c for c in _up_order if c not in MANAGED_COLS and c in _merged_up.columns] + [c for c in _merged_up.columns if c not in _up_order and c not in MANAGED_COLS] + [ATTACHMENT]
+                    _ord = [NO, TX_ID] + [c for c in _up_order if c not in MANAGED_COLS and c in _merged_up.columns] + [ATTACHMENT]
                     st.session_state[_key] = ensure_workbench(_merged_up[_ord])
                     _drive_worksheet("save_worksheet", _d, st.session_state[_key].to_csv(index=False))
                     _log_action(f"上載 {_d} CSV", f"{_up.name} | {len(_new)} 行")
@@ -1165,6 +1165,13 @@ if t7 is not None:
                         st.session_state[_key] = _df_new
                         _log_action(f"{_d} 新增欄位", _new_col.strip())
                     st.rerun()
+            _rm1, _rm2 = st.columns([3, 1])
+            _rm_col = _rm1.selectbox("刪除欄位", [c for c in st.session_state[_key].columns if c not in MANAGED_COLS] or ["（冇）"], key=f"rmcol_{_d}")
+            _rm2.markdown("　")
+            if _rm2.button("刪除欄", key=f"rmbtn_{_d}", use_container_width=True) and _rm_col in st.session_state[_key].columns:
+                st.session_state[_key] = st.session_state[_key].drop(columns=[_rm_col])
+                _log_action(f"{_d} 刪除欄位", _rm_col)
+                st.rerun()
             st.session_state[_key] = ensure_workbench(st.session_state[_key])
             _cols_order = ["No.", TX_ID] + [c for c in st.session_state[_key].columns if c not in ("No.", TX_ID)]
             st.session_state[_key] = st.session_state[_key][_cols_order]
