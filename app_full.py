@@ -190,6 +190,42 @@ st.session_state.ui_lang = _lang
 def T(key):
     return STRINGS.get(key, {}).get(_lang, STRINGS.get(key, {}).get("繁體中文", key))
 
+_LANG_IDX = {"繁體中文": 0, "简体中文": 1, "English": 2, "日本語": 3, "한국어": 4}
+_TR = {"銷售工作台":("銷售工作台","销售工作台","Sales Workbench","販売ワークベンチ","판매 워크벤치"),
+"其他產品 / 服務":("其他產品 / 服務","其他产品 / 服务","Other Products / Services","その他製品/サービス","기타 제품/서비스"),
+"棺材":("棺材","棺材","Caskets","棺","관"),"客戶資料":("客戶資料","客户资料","Customers","顧客情報","고객 정보"),
+"月結表":("月結表","月结表","Monthly Statement","月次明細","월별 명세"),"價格表":("價格表","价格表","Price List","価格表","가격표"),
+"上載 CSV":("上載 CSV","上传 CSV","Upload CSV","CSVアップロード","CSV 업로드"),
+"下載 CSV":("下載 CSV","下载 CSV","Download CSV","CSVダウンロード","CSV 다운로드"),
+"新增欄位":("新增欄位","新增栏位","Add Column","列を追加","열 추가"),"欄位名":("欄位名","栏位名","Column Name","列名","열 이름"),
+"＋ 加欄":("＋ 加欄","＋ 加栏","＋ Add","＋ 追加","＋ 추가"),"刪除欄位":("刪除欄位","删除栏位","Delete Column","列を削除","열 삭제"),
+"刪除欄":("刪除欄","删除栏","Delete","削除","삭제"),"公式欄位":("公式欄位","公式栏位","Formula Column","数式列","수식 열"),
+"套用公式":("套用公式","套用公式","Apply Formula","数式を適用","수식 적용"),"顯示欄位":("顯示欄位","显示栏位","Show Columns","表示列","표시 열"),
+"訂單資料":("訂單資料","订单资料","Order Details","注文情報","주문 정보"),"公司名":("公司名","公司名","Company","会社名","회사명"),
+"人名 / Sub":("人名 / Sub","人名 / Sub","Contact / Sub","担当者 / Sub","담당자 / Sub"),
+"填入第幾行":("填入第幾行","填入第几行","Fill Row","行番号","행 번호"),"自動填入":("自動填入","自动填入","Auto Fill","自動入力","자동 입력"),
+"儲存":("儲存","保存","Save","保存","저장"),"篩選欄位":("篩選欄位","筛选栏位","Filter Column","フィルター列","필터 열"),
+"全部欄位":("全部欄位","全部栏位","All Columns","すべての列","모든 열"),"篩選關鍵字":("篩選關鍵字","筛选关键字","Filter Keyword","フィルターキーワード","필터 키워드"),
+"取消篩選":("取消篩選","取消筛选","Clear Filter","フィルター解除","필터 취소"),
+"篩選值（可多選）":("篩選值（可多選）","筛选值（可多选）","Filter Values","フィルター値","필터 값"),
+"輸入關鍵字篩選":("輸入關鍵字篩選","输入关键字筛选","Type to filter","キーワードで絞り込み","키워드 필터"),
+"模式":("模式","模式","Mode","モード","모드"),"修改":("修改","修改","Edit","編集","수정"),"新增":("新增","新增","Add","追加","추가"),
+"第幾列":("第幾列","第几行","Row","行","행"),"儲存新增":("儲存新增","保存新增","Save New","新規保存","새로 저장"),
+"儲存修改":("儲存修改","保存修改","Save Changes","変更を保存","변경 저장"),
+"修改 / 新增一列（垂直填寫）":("修改 / 新增一列（垂直填寫）","修改 / 新增一行（垂直填写）","Edit / Add a Row (Vertical)","行の編集/追加（縦）","행 수정/추가 (세로)"),
+"選聯絡人（可多選）":("選聯絡人（可多選）","选联系人（可多选）","Select Contacts","連絡先を選択","연락처 선택"),
+"付款狀態":("付款狀態","付款状态","Payment Status","支払い状態","결제 상태"),
+"全部":("全部","全部","All","すべて","전체"),"已付款":("已付款","已付款","Paid","支払済み","결제 완료"),
+"未付款":("未付款","未付款","Unpaid","未払い","미결제"),"內容語言":("內容語言","内容语言","Content Language","コンテンツ言語","콘텐츠 언어"),
+"上載銀行月結單 (PDF)":("上載銀行月結單 (PDF)","上传银行月结单 (PDF)","Upload Bank Statement (PDF)","銀行明細アップロード (PDF)","은행 명세서 업로드 (PDF)"),
+"生成文件行號":("生成文件行號","生成文件行号","Document Row","書類の行","문서 행")}
+def _tr(k):
+    return _TR.get(k,(k,k,k,k,k))[_LANG_IDX.get(_lang,0)]
+_DL_NAME = {"CRM":"crm","Sales":"services","Sales棺材":"casket","月結":"monthly","價格表":"pricelist","Finance":"finance","Marketing":"marketing","Procurement":"procurement","HR":"hr","Admin":"admin"}
+def _dl_file(d):
+    import datetime as _dt
+    return f"{_DL_NAME.get(d,'worksheet')}_{_dt.date.today().isoformat()}.csv"
+
 
 with _col_title:
     st.title(T("title"))
@@ -1085,7 +1121,7 @@ if _show(3):
                                                最近訂單=("日期", "max")).reset_index().sort_values("生意額", ascending=False)
             st.dataframe(_crm, use_container_width=True)
             st.download_button("下載 CRM CSV", data=_crm.to_csv(index=False).encode("utf-8-sig"),
-                               file_name="crm.csv", mime="text/csv", key="dl_crm_csv",
+                               file_name="crm_summary_" + __import__("datetime").date.today().isoformat() + ".csv", mime="text/csv", key="dl_crm_csv",
                                on_click=_log_action, args=("下載 CRM CSV", "crm.csv"))
 
 if _show(4):
@@ -1305,7 +1341,6 @@ if t7 is not None:
             "負責人": ("負責人","负责人","Owner","担当者","담당자"),
             "提醒": ("提醒","提醒","Reminder","リマインダー","알림"),
         }
-        _LANG_IDX = {"繁體中文": 0, "简体中文": 1, "English": 2, "日本語": 3, "한국어": 4}
         def _col_label(c):
             _t = _COL_LABELS.get(str(c))
             return _t[_LANG_IDX.get(_lang, 0)] if _t else str(c)
@@ -1328,34 +1363,11 @@ if t7 is not None:
         }
         def _ui(k):
             return _UI[k][_LANG_IDX.get(_lang, 0)]
-        _TR = {"銷售工作台":("銷售工作台","销售工作台","Sales Workbench","販売ワークベンチ","판매 워크벤치"),
-        "上載 CSV":("上載 CSV","上传 CSV","Upload CSV","CSVアップロード","CSV 업로드"),
-        "下載 CSV":("下載 CSV","下载 CSV","Download CSV","CSVダウンロード","CSV 다운로드"),
-        "新增欄位":("新增欄位","新增栏位","Add Column","列を追加","열 추가"),
-        "欄位名":("欄位名","栏位名","Column Name","列名","열 이름"),
-        "＋ 加欄":("＋ 加欄","＋ 加栏","＋ Add","＋ 追加","＋ 추가"),
-        "刪除欄位":("刪除欄位","删除栏位","Delete Column","列を削除","열 삭제"),
-        "刪除欄":("刪除欄","删除栏","Delete","削除","삭제"),
-        "公式欄位":("公式欄位","公式栏位","Formula Column","数式列","수식 열"),
-        "套用公式":("套用公式","套用公式","Apply Formula","数式を適用","수식 적용"),
-        "顯示欄位":("顯示欄位","显示栏位","Show Columns","表示列","표시 열"),
-        "訂單資料":("訂單資料","订单资料","Order Details","注文情報","주문 정보"),
-        "公司名":("公司名","公司名","Company","会社名","회사명"),
-        "人名 / Sub":("人名 / Sub","人名 / Sub","Contact / Sub","担当者 / Sub","담당자 / Sub"),
-        "填入第幾行":("填入第幾行","填入第几行","Fill Row","行番号","행 번호"),
-        "自動填入":("自動填入","自动填入","Auto Fill","自動入力","자동 입력"),
-        "儲存":("儲存","保存","Save","保存","저장"),
-        "篩選欄位":("篩選欄位","筛选栏位","Filter Column","フィルター列","필터 열"),
-        "全部欄位":("全部欄位","全部栏位","All Columns","すべての列","모든 열"),
-        "篩選關鍵字":("篩選關鍵字","筛选关键字","Filter Keyword","フィルターキーワード","필터 키워드"),
-        "取消篩選":("取消篩選","取消筛选","Clear Filter","フィルター解除","필터 취소")}
-        def _tr(k):
-            return _TR.get(k,(k,k,k,k,k))[_LANG_IDX.get(_lang,0)]
         _show_depts = [_dept_view]
         if _dept_view == "Sales":
             # 棺材係 Sales 入面第二個工作台, 唔係獨立部門 (部門權限照舊)
             _sales_kind = st.radio(_tr("銷售工作台"), ["其他產品 / 服務", "棺材", "客戶資料", "月結表", "價格表"],
-                                   horizontal=True, key="sales_kind")
+                                   horizontal=True, key="sales_kind", format_func=_tr)
             _show_depts = [{"其他產品 / 服務": "Sales", "棺材": "Sales棺材",
                             "客戶資料": "CRM", "月結表": "月結", "價格表": "價格表"}[_sales_kind]]
         for _d in _show_depts:
@@ -1410,11 +1422,11 @@ if t7 is not None:
             _up = _top1.file_uploader(_tr("上載 CSV"), type=["csv"], key=f"upload_{_d}")
             if _up is None:
                 st.session_state.pop(f"upload_seen_{_d}", None)
-            _top2.markdown(_tr("下載 CSV"))
-            _top2.download_button("⬇ 下載 " + {"CRM":"crm","Sales":"services","Sales棺材":"casket"}.get(_d,_d) + " CSV", use_container_width=True, data=st.session_state[_key].to_csv(index=False).encode("utf-8-sig"),
-                                  file_name=f"{ {'CRM':'crm','Sales':'services','Sales棺材':'casket'}.get(_d,_d) }_{__import__('datetime').date.today().isoformat()}.csv", mime="text/csv", key=f"dl_top_{_d}",
+            _top2.markdown("　")
+            _top2.download_button("⬇ " + _tr("下載 CSV"), use_container_width=True, data=st.session_state[_key].to_csv(index=False).encode("utf-8-sig"),
+                                  file_name=_dl_file(_d), mime="text/csv", key=f"dl_top_{_d}",
                                   on_click=_log_action, args=(f"下載 {_d} CSV", f"{_d}.csv"))
-            _bank_top = _top3.file_uploader("上載銀行月結單 (PDF)", type=["pdf"], key=f"bank_top_{_d}") if _d == "Finance" else None
+            _bank_top = _top3.file_uploader(_tr("上載銀行月結單 (PDF)"), type=["pdf"], key=f"bank_top_{_d}") if _d == "Finance" else None
             if _bank_top is not None and st.session_state.get("bank_seen") != (_bank_top.name, _bank_top.size):
                 st.session_state.bank_seen = (_bank_top.name, _bank_top.size)
                 try:
@@ -1427,7 +1439,13 @@ if t7 is not None:
                     st.error(str(_e))
             if _up is not None and st.session_state.get(f"upload_seen_{_d}") != (_up.name, _up.size, _up.file_id if hasattr(_up,"file_id") else ""):
                 st.session_state[f"upload_seen_{_d}"] = (_up.name, _up.size, _up.file_id if hasattr(_up,"file_id") else "")
+                _expect = _DL_NAME.get(_d)
+                _prefix = _up.name.lower().rsplit(".",1)[0].split("_")[0].split("-")[0].split(" ")[0]
+                if _expect and _prefix in set(_DL_NAME.values()) and _prefix != _expect:
+                    st.error(f"呢個檔案係 {_prefix} 嘅，唔係呢頁（{_expect}）。冇入錯頁，請去返 {_prefix} 嗰頁上載。")
                 try:
+                    if _expect and _prefix in set(_DL_NAME.values()) and _prefix != _expect:
+                        raise ValueError("upload page mismatch")
                     _new = pd.read_csv(_up, dtype={TX_ID: str}) if _up.name.lower().endswith(".csv") else pd.read_excel(_up)
                     _up_order = list(_new.columns)
                     _new = ensure_workbench(_new)
@@ -1436,11 +1454,13 @@ if t7 is not None:
                     if _dup: st.warning(f"重複 Transaction ID（{len(_dup)} 個），已跳過重複行：{', '.join(_dup[:5])}")
                     _new = _new[~_new[TX_ID].astype(str).isin(_existing_ids)]
                     _merged_up = pd.concat([st.session_state[_key], _new], ignore_index=True)
-                    _ord = [NO, TX_ID] + [c for c in _up_order if c not in MANAGED_COLS and c in _merged_up.columns] + [ATTACHMENT]
+                    _ord = [NO, TX_ID] + [c for c in _up_order if c not in MANAGED_COLS and c in _merged_up.columns] + [c for c in _merged_up.columns if c not in MANAGED_COLS and c not in _up_order] + [ATTACHMENT]
                     st.session_state[_key] = ensure_workbench(_merged_up[_ord])
                     _drive_worksheet("save_worksheet", _d, st.session_state[_key].to_csv(index=False))
                     _log_action(f"上載 {_d} CSV", f"{_up.name} | {len(_new)} 行")
                     st.success(f"{_up.name}: {len(_new)} rows")
+                except ValueError:
+                    pass
                 except Exception as _e:
                     st.error(str(_e))
             if _d != "月結":
@@ -1518,7 +1538,7 @@ if t7 is not None:
                         st.error(str(_e))
             _all_cols = list(st.session_state[_key].columns)
             if _d == "CRM":
-                _lang_view = st.radio("內容語言", ["繁中", "簡中", "英文"], horizontal=True, key="crm_lang_view")
+                _lang_view = st.radio(_tr("內容語言"), ["繁中", "簡中", "英文"], horizontal=True, key="crm_lang_view")
                 _hide = {"繁中": ["英文公司名稱","英文地址","簡體公司名稱","簡體地址"],
                          "簡中": ["客戶名稱","地址","地址2","中文公司名稱","英文公司名稱","英文地址"],
                          "英文": ["客戶名稱","地址","地址2","中文公司名稱","簡體公司名稱","簡體地址"]}[_lang_view]
@@ -1577,7 +1597,7 @@ if t7 is not None:
                         st.session_state["dept_CRM"] = ensure_workbench(pd.DataFrame([{c: "" for c in CRM_COLS}]))
                 _cust_opts = customer_options(
                     st.session_state["dept_CRM"].to_dict("records"))
-                st.markdown("**訂單資料**")
+                st.markdown("**" + _tr("訂單資料") + "**")
                 _crm_rows = [r for r in st.session_state["dept_CRM"].to_dict("records") if str(r.get("客戶名稱") or r.get("簡稱") or "").strip() not in ("","None","nan")]
                 _companies = sorted({str(r.get("客戶名稱") or r.get("簡稱")).strip() for r in _crm_rows})
                 if _companies:
@@ -1653,8 +1673,8 @@ if t7 is not None:
                 _m_sel = _m1.multiselect("選公司（可多選）", _m_companies, key="monthly_companies")
                 _m_dates = _m2.date_input("開單日期範圍", value=(), key="monthly_dates")
                 _m_contacts = sorted({str(v).strip() for v in st.session_state[_key].get("聯絡人", []) if str(v).strip() not in ("","None","nan")})
-                _m_contact = _m4.multiselect("選聯絡人（可多選）", _m_contacts, key="monthly_contacts")
-                _m_paid = _m3.selectbox("付款狀態", ["全部","已付款","未付款"], key="monthly_paid")
+                _m_contact = _m4.multiselect(_tr("選聯絡人（可多選）"), _m_contacts, key="monthly_contacts")
+                _m_paid = _m3.selectbox(_tr("付款狀態"), ["全部","已付款","未付款"], key="monthly_paid", format_func=_tr)
                 st.session_state["monthly_filter"] = (_m_sel, _m_dates, _m_paid, _m_contact)
                 _mdf = st.session_state[_key].copy()
                 if _m_sel: _mdf = _mdf[_mdf["客戶"].fillna("").astype(str).isin(_m_sel)]
@@ -1668,8 +1688,8 @@ if t7 is not None:
             _fvals = []
             if _fcol != _tr("全部欄位"):
                 _opts = sorted({str(v) for v in st.session_state[_key][_fcol].fillna("") if str(v).strip() not in ("","None","nan")})
-                _fvals = _fc2.multiselect("篩選值（可多選）", _opts, key=f"filtervals_{_d}_{_fcol}")
-            _filt = _fc3.text_input(_tr("篩選關鍵字"), key=f"filter_{_d}", placeholder="輸入關鍵字篩選")
+                _fvals = _fc2.multiselect(_tr("篩選值（可多選）"), _opts, key=f"filtervals_{_d}_{_fcol}")
+            _filt = _fc3.text_input(_tr("篩選關鍵字"), key=f"filter_{_d}", placeholder=_tr("輸入關鍵字篩選"))
             def _clear_filter(_dd=_d):
                 for _k in list(st.session_state.keys()):
                     if _k.startswith((f"xfiltercol_{_dd}", f"filtervals_{_dd}", f"filter_{_dd}")):
@@ -1760,12 +1780,12 @@ if t7 is not None:
                 st.session_state["crm_prev_names"] = _now
             if _d not in ("CRM","Sales","Sales棺材","月結"):
                 st.download_button(f"{_d} {T('download_csv')}", data=_edited.to_csv(index=False).encode("utf-8-sig"),
-                                   file_name=f"{ {'CRM':'crm','Sales':'services','Sales棺材':'casket'}.get(_d,_d) }_{__import__('datetime').date.today().isoformat()}.csv", mime="text/csv", key=f"dl_{_d}_csv",
+                                   file_name=_dl_file(_d), mime="text/csv", key=f"dl_{_d}_csv",
                                    on_click=_log_action, args=(f"下載 {_d} CSV", f"{_d}.csv"))
             # 每個工作頁做完都有儲存：儲存此工作頁 = 以而家張表為準（修改/刪除都反映）；
             # 加入已儲存紀錄之後 = 新行順序加入、舊行更新（import bank statement 用）
             _sv1 = st.container()
-            if _d != "月結" and _sv1.button("儲存", key=f"savepage_{_d}", use_container_width=True):
+            if _d != "月結" and _sv1.button(_tr("儲存"), key=f"savepage_{_d}", use_container_width=True):
                 _saved_key = f"saved_{_d}"
                 st.session_state[_saved_key], _blank_n = save_snapshot(_edited)
                 _drive_worksheet("save_worksheet", _d, st.session_state[_saved_key].to_csv(index=False))
@@ -1784,9 +1804,9 @@ if t7 is not None:
                 st.rerun()
             st.caption("顯示欄位：點擊 x 隱藏，如需再次顯示請於下拉選單選擇；拖曳標籤可調整次序。")
             if _d != "月結":
-                st.markdown("**修改 / 新增一列（垂直填寫）**")
-                _vmode = st.radio("模式", ["修改", "新增"], horizontal=True, key=f"vmode_{_d}")
-                _row_no = st.number_input("第幾列", min_value=1, max_value=max(len(_edited),1), value=1, key=f"editrow_{_d}") if _vmode == "修改" else 1
+                st.markdown("**" + _tr("修改 / 新增一列（垂直填寫）") + "**")
+                _vmode = st.radio(_tr("模式"), ["修改", "新增"], horizontal=True, key=f"vmode_{_d}", format_func=_tr)
+                _row_no = st.number_input(_tr("第幾列"), min_value=1, max_value=max(len(_edited),1), value=1, key=f"editrow_{_d}") if _vmode == "修改" else 1
                 _row_idx = int(_row_no) - 1
                 if len(_edited) or _vmode == "新增":
                     _vals = {}
@@ -1843,7 +1863,7 @@ if t7 is not None:
                             _vals[_c] = _picked.isoformat() if _picked else ""
                         else:
                             _vals[_c] = st.text_input(_col_label(_c), value=_cur, key=_vk)
-                    if st.button("儲存新增" if _vmode == "新增" else "儲存修改", key=f"vsave_{_d}"):
+                    if st.button(_tr("儲存新增") if _vmode == "新增" else _tr("儲存修改"), key=f"vsave_{_d}"):
                         if _vmode == "新增":
                             st.session_state[_key] = ensure_workbench(pd.concat([st.session_state[_key], pd.DataFrame([_vals])], ignore_index=True))
                         else:
@@ -1854,7 +1874,7 @@ if t7 is not None:
                         st.success("已儲存"); st.rerun()
             if _d in ("Sales", "Sales棺材") and len(_edited):
                 st.markdown("**" + _ui("gen_docs") + "**")
-                _doc_row = st.number_input("生成文件行號", min_value=1,
+                _doc_row = st.number_input(_tr("生成文件行號"), min_value=1,
                                            max_value=len(_edited), value=1,
                                            key=f"docrow_{_d}")
                 _sel = _edited.iloc[int(_doc_row) - 1]
