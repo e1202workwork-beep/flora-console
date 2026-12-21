@@ -1072,9 +1072,9 @@ if t7 is not None:
     with t7:
         _dept_pages = {
             # Service: 一行一個 item, 同 Invoice No. 嘅行生成時自動合併一張單
-            "Sales": ("Sales — 其他產品 / 服務", ["Invoice Date","Customer","Address","Address 2","Country","Tel","Email","Attn","Delivery Address","Delivery Attn","Invoice No.","Delivery Note No.","PO No.","General description","Item","Description","Unit Price","Qty","Amt","Currency","Payment due","Paid date","Paid Amount","Status"]),
+            "Sales": ("Sales — 其他產品 / 服務", ["Invoice Date","Customer","Sub","Address","Address 2","Country","Tel","Email","Attn","Delivery Address","Delivery Attn","Invoice No.","Delivery Note No.","PO No.","General description","Item","Description","Unit Price","Qty","Amt","Currency","Payment due","Paid date","Paid Amount","Status"]),
             # 棺材: 欄位跟棺checklist, 單價/總額由 price list 公式自動計
-            "Sales棺材": ("Sales — 棺材", ["訂購日期","客戶","聯絡人","電話","款式","數量","箱形","尺寸","把手","瞻仰鏡架","名牌","襯布","棺材保護套","先人名字","轉運站/送貨","送貨日期","時間","送貨地址","提貨日期","Date of INV","INV NO.","單價(自動)","總額(自動)","生產單編號","Remarks","Paid"]),
+            "Sales棺材": ("Sales — 棺材", ["訂購日期","客戶","Sub","聯絡人","電話","款式","數量","箱形","尺寸","把手","瞻仰鏡架","名牌","襯布","棺材保護套","先人名字","轉運站/送貨","送貨日期","時間","送貨地址","提貨日期","Date of INV","INV NO.","單價(自動)","總額(自動)","生產單編號","Remarks","Paid"]),
             "CRM": ("客戶資料", CRM_COLS),
             "價格表": ("價格表", ["類別","項目","價錢"]), "月結": ("月結表", ["客戶","發票單號","訂單日期","發票日期","貨幣","金額","發貨日期","已付/未付","備註"]),
             "Marketing": ("Marketing 工作台 — 活動 / 名單 / 成效", ["宣傳活動", "日期", "渠道", "名單來源", "查詢數", "成交數", "成本", "備註"]),
@@ -1118,6 +1118,20 @@ if t7 is not None:
                 for _c in _keep:
                     if _c not in _cdf.columns: _cdf[_c] = ""
                 st.session_state[_key] = ensure_workbench(_cdf[_keep])
+            if _d == "CRM":
+                _cdf2 = st.session_state[_key].copy()
+                if "Sub" not in _cdf2.columns: _cdf2.insert(2, "Sub", "")
+                _counts = {}
+                for _i, _r in enumerate(_cdf2.to_dict("records")):
+                    _base = str(_r.get("簡稱") or _r.get("客戶名稱") or "").strip()
+                    if not _base or _base in ("None","nan"): continue
+                    _counts[_base] = _counts.get(_base, 0) + 1
+                    if not str(_r.get("Sub") or "").strip() or str(_r.get("Sub")).strip() in ("None","nan"):
+                        _cdf2.iat[_i, _cdf2.columns.get_loc("Sub")] = f"{_base}_{_counts[_base]}"
+                _subs = [str(v).strip() for v in _cdf2["Sub"] if str(v).strip() not in ("","None","nan")]
+                _dup_subs = sorted({v for v in _subs if _subs.count(v) > 1})
+                if _dup_subs: st.warning("Sub 重複：" + ", ".join(_dup_subs))
+                st.session_state[_key] = ensure_workbench(_cdf2)
             st.session_state[_key] = ensure_workbench(st.session_state[_key])
             _top1, _top2, _top3 = st.columns(3)
             _up = _top1.file_uploader("上載 CSV", type=["csv"], key=f"upload_{_d}")
@@ -1341,6 +1355,9 @@ if t7 is not None:
             for _c in _editor_df.columns:
                 if any(k in str(_c).lower() for k in ("date","日期","due")):
                     _editor_df[_c] = pd.to_datetime(_editor_df[_c], errors="coerce")
+            _sub_names = []
+            if "dept_CRM" in st.session_state and "Sub" in st.session_state["dept_CRM"].columns:
+                _sub_names = [str(v).strip() for v in st.session_state["dept_CRM"]["Sub"] if str(v).strip() not in ("","None","nan")]
             _cust_names = []
             if any(c in _editor_df.columns for c in ("客戶", "Customer")):
                 if "dept_CRM" not in st.session_state:
@@ -1363,6 +1380,7 @@ if t7 is not None:
                                          column_config={**{c: st.column_config.TextColumn(c, disabled=True) for c in MANAGED_COLS if c in _editor_df.columns},
                                                         **{c: st.column_config.DateColumn(c, format="YYYY-MM-DD") for c in _editor_df.columns if any(k in str(c).lower() for k in ("date","日期","due"))},
                                                         **({c: st.column_config.SelectboxColumn(c, options=_cust_names) for c in ("客戶","Customer") if c in _editor_df.columns and _cust_names and _d != "CRM"}),
+                                                        **({"Sub": st.column_config.SelectboxColumn("Sub", options=_sub_names)} if "Sub" in _editor_df.columns and _sub_names and _d != "CRM" else {}),
                                                         **({c: st.column_config.SelectboxColumn(c, options=list(opts)) for c, opts in {"款式":STYLE_PRICE,"箱形":BOX_PRICE,"尺寸":SIZE_PRICE,"瞻仰鏡架":MIRROR_PRICE,"棺材保護套":COVER_PRICE,"名牌":["要","不要"],"把手":["要","不要"],"襯布":["要","不要"]}.items() if c in _editor_df.columns} if _d=="Sales棺材" else {})})
             _cell_changes = count_cell_changes(
                 _editor_df.fillna("").astype(str).values.tolist(),

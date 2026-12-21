@@ -1,6 +1,6 @@
 """客戶資料 (CRM) -> 開單自動填入。欄位跟 LAHK Excel customer 頁, 不含任何真客戶資料。"""
 
-CRM_COLS = ["簡稱", "客戶名稱", "地址", "地址2", "國家/地區", "電話", "電郵",
+CRM_COLS = ["簡稱", "Sub", "客戶名稱", "地址", "地址2", "國家/地區", "電話", "電郵",
             "聯絡人", "中文公司名稱", "聯絡電話", "送貨地址", "送貨時間",
             "公司簡稱", "付款條款", "備註"]
 
@@ -8,6 +8,7 @@ CRM_COLS = ["簡稱", "客戶名稱", "地址", "地址2", "國家/地區", "電
 FIELD_MAP = {
     "Sales": {
         "Customer": ["客戶名稱"],
+        "Sub": ["Sub"],
         "Address": ["地址"],
         "Address 2": ["地址2"],
         "Country": ["國家/地區"],
@@ -19,6 +20,7 @@ FIELD_MAP = {
     },
     "Sales棺材": {
         "客戶": ["中文公司名稱", "客戶名稱"],
+        "Sub": ["Sub"],
         "聯絡人": ["聯絡人"],
         "電話": ["聯絡電話", "電話"],
         "送貨地址": ["送貨地址"],
@@ -39,7 +41,8 @@ def customer_options(crm_rows):
         if not name:
             continue
         short = _clean(r.get("簡稱")) or _clean(r.get("公司簡稱"))
-        out.append((f"{short} — {name}" if short and short != name else name, r))
+        sub = _clean(r.get("Sub"))
+        out.append((f"{sub} — {name}" if sub else (f"{short} — {name}" if short and short != name else name), r))
     return out
 
 
