@@ -2047,12 +2047,12 @@ if t7 is not None:
                     try:
                         _xl_bytes, _tpl_total = fill_invoice_template(_tpl_bytes, _rows, _customer, _d)
                         _pdf_bytes = workbook_to_pdf(_xl_bytes)
-                        _dc1.download_button(_tr("下載 Excel（跟 template，可改）"), data=_xl_bytes,
+                        _dc1.download_button("下載 Invoice (Excel)", data=_xl_bytes,
                                              file_name=f"invoice_{_inv_val or int(_doc_row)}.xlsx",
                                              mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                                              key=f"dlxl_{_d}", on_click=_log_action,
                                              args=(f"生成 {_d} Invoice Excel", _inv_val))
-                        _dc2.download_button(_tr("下載 PDF（跟 template）"), data=_pdf_bytes,
+                        _dc2.download_button("下載 Invoice (PDF)", data=_pdf_bytes,
                                              file_name=f"invoice_{_inv_val or int(_doc_row)}.pdf",
                                              mime="application/pdf", key=f"dlpdf_{_d}",
                                              on_click=_log_action,
@@ -2061,12 +2061,21 @@ if t7 is not None:
                         st.error(f"Template 生成失敗: {_tpl_err}")
                 else:
                     st.warning(_tr("未有 template：上載一次你份 Invoice Template Excel，之後 Excel 同 PDF 都跟嗰個版式出。"))
-                _dc3.download_button(_ui("dl_delivery") if _d == "Sales" else _ui("dl_production"),
-                                     data=_del_html.encode("utf-8"),
-                                     file_name=f"delivery_{_inv_val or int(_doc_row)}.html",
-                                     mime="text/html", key=f"dldel_{_d}",
-                                     on_click=_log_action,
-                                     args=(f"生成 {_d} 送貨文件", _inv_val))
+                _ptpl = st.file_uploader("上載生產訂單 Template Excel（上載一次 keep 起）", type=["xlsx"], key=f"ptpl_{_d}")
+                if _ptpl:
+                    _drive_template("save_template", _d+"_production", _b64_tpl.b64encode(_ptpl.getvalue()).decode())
+                    st.session_state[f"ptpl_bytes_{_d}"] = _ptpl.getvalue()
+                elif f"ptpl_bytes_{_d}" not in st.session_state:
+                    _sp = _drive_template("get_template", _d+"_production")
+                    st.session_state[f"ptpl_bytes_{_d}"] = _b64_tpl.b64decode((_sp or {}).get("content_b64") or "") if (_sp or {}).get("content_b64") else b""
+                _ptpl_bytes = st.session_state.get(f"ptpl_bytes_{_d}") or b""
+                if _ptpl_bytes:
+                    try:
+                        _pxl, _ = fill_invoice_template(_ptpl_bytes, _rows, _customer if _tpl_bytes else {}, _d)
+                        _dc3.download_button("下載生產訂單 (Excel)", data=_pxl, file_name=f"production_{_inv_val or int(_doc_row)}.xlsx", mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", key=f"dlpxl_{_d}")
+                        st.download_button("下載生產訂單 (PDF)", data=workbook_to_pdf(_pxl), file_name=f"production_{_inv_val or int(_doc_row)}.pdf", mime="application/pdf", key=f"dlppdf_{_d}")
+                    except Exception as _pe:
+                        st.error(f"生產訂單 Template 生成失敗: {_pe}")
             if _d == "Finance":
                 from finance_tools import receivables as _receivables, payroll as _payroll_calc
                 from finance_tools import balance_summary as _balance_summary
