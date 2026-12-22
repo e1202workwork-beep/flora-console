@@ -1054,7 +1054,8 @@ if _show(2):
 if _show(3):
   with t3:
     st.subheader(T("orders"))
-    for _sd, _label in [("Sales","銷售 — 其他產品 / 服務"),("Sales棺材","銷售 — 棺材")]:
+    _sel = st.radio("選擇", ["銷售 — 其他產品 / 服務","銷售 — 棺材"], key="query_orders_sel")
+    for _sd, _label in [("Sales","銷售 — 其他產品 / 服務"),("Sales棺材","銷售 — 棺材")] if _sel=="銷售 — 其他產品 / 服務" else [("Sales棺材","銷售 — 棺材")]:
         st.markdown("**"+_label+"**")
         _sdf = st.session_state.get(f"dept_{_sd}")
         if _sdf is None:
@@ -1069,7 +1070,16 @@ if _show(3):
             if _pay_cols:
                 _rn = st.number_input(_label+" 第幾列付款", min_value=1, max_value=len(_sdf), value=1, key=f"payrow_{_sd}")
                 for _pc in _pay_cols:
-                    _nv = st.text_input(_pc, value=str(_sdf.iloc[int(_rn)-1][_pc]), key=f"pay_{_sd}_{_pc}_{_rn}")
+                    _cur = str(_sdf.iloc[int(_rn)-1][_pc])
+                    if _pc in ("Paid","Status","付款狀態"):
+                        _nv = st.selectbox("已付 / 未付", ["未付","已付"], index=1 if _cur in ("已付","Paid","paid") else 0, key=f"pay_{_sd}_{_pc}_{_rn}")
+                    elif "date" in _pc.lower() or "日期" in _pc:
+                        _nv = str(st.date_input("付款日期", value=None, key=f"pay_{_sd}_{_pc}_{_rn}") or _cur)
+                    elif "Amount" in _pc or "金額" in _pc:
+                        _cc = st.selectbox("貨幣", ["HKD","USD","RMB","JPY","EUR"], key=f"paycur_{_sd}_{_rn}")
+                        _nv = _cc + " " + st.text_input("付款金額", value=_cur, key=f"pay_{_sd}_{_pc}_{_rn}")
+                    else:
+                        _nv = st.text_input(_pc, value=_cur, key=f"pay_{_sd}_{_pc}_{_rn}")
                     _sdf.iat[int(_rn)-1, _sdf.columns.get_loc(_pc)] = _nv
                 if st.button("儲存付款資料", key=f"paysave_{_sd}"):
                     st.session_state[f"dept_{_sd}"] = _sdf
