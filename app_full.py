@@ -185,7 +185,7 @@ def upsert_saved(saved, current):
     return ensure_workbench(saved), added, updated, blank
 
 from sales_docs import (BOX_PRICE, COVER_PRICE, MIRROR_PRICE, SIZE_PRICE, STYLE_PRICE, casket_invoice_html, casket_production_html, casket_total,
-                        service_delivery_html, service_invoice_html)
+                        fill_invoice_template, service_delivery_html, service_invoice_html, workbook_to_pdf)
 from crm_tools import CRM_COLS, apply_customer, customer_options
 
 BASE = os.path.dirname(os.path.abspath(__file__))
@@ -233,7 +233,16 @@ _TR = {"銷售工作台":("銷售工作台","销售工作台","Sales Workbench",
 "全部":("全部","全部","All","すべて","전체"),"已付款":("已付款","已付款","Paid","支払済み","결제 완료"),
 "未付款":("未付款","未付款","Unpaid","未払い","미결제"),"驗證成功後，可使用所有已授權資料夾。":("驗證成功後，可使用所有已授權資料夾。","验证成功后，可使用所有已授权资料夹。","After verification, you can use all authorised folders.","認証後、許可されたフォルダを使用できます。","인증 후 허용된 폴더를 사용할 수 있습니다."),"驗證碼已寄去你 email，10 分鐘內有效。":("驗證碼已寄去你 email，10 分鐘內有效。","验证码已寄去你 email，10 分钟内有效。","Code sent to your email, valid for 10 minutes.","コードをメール送信しました。10分間有効です。","코드를 이메일로 보냈습니다. 10분간 유효합니다."),"內容語言":("內容語言","内容语言","Content Language","コンテンツ言語","콘텐츠 언어"),
 "上載銀行月結單 (PDF)":("上載銀行月結單 (PDF)","上传银行月结单 (PDF)","Upload Bank Statement (PDF)","銀行明細アップロード (PDF)","은행 명세서 업로드 (PDF)"),
-"生成文件行號":("生成文件行號","生成文件行号","Document Row","書類の行","문서 행")}
+"生成文件行號":("生成文件行號","生成文件行号","Document Row","書類の行","문서 행"),
+"輸入 Invoice No. 轉呢張單":("輸入 Invoice No. 轉呢張單","输入 Invoice No. 转这张单","Enter Invoice No. to generate","Invoice No. を入力","Invoice No. 입력"),
+"搵唔到呢張 Invoice":("搵唔到呢張 Invoice","找不到这张 Invoice","Invoice not found","Invoice が見つかりません","Invoice를 찾을 수 없습니다"),
+"上載 Invoice Template Excel（上載一次會存起，之後自動用）":("上載 Invoice Template Excel（上載一次會存起，之後自動用）","上传 Invoice Template Excel（上传一次会保存，之后自动用）","Upload Invoice Template Excel (saved for next time)","Invoice Template Excel をアップロード（保存されます）","Invoice Template Excel 업로드 (저장됨)"),
+"下載 Excel（跟 template，可改）":("下載 Excel（跟 template，可改）","下载 Excel（跟 template，可改）","Download Excel (template format, editable)","Excel ダウンロード（template 形式）","Excel 다운로드 (template 형식)"),
+"下載 PDF（跟 template）":("下載 PDF（跟 template）","下载 PDF（跟 template）","Download PDF (template format)","PDF ダウンロード（template 形式）","PDF 다운로드 (template 형식)"),
+"未有 template：上載一次你份 Invoice Template Excel，之後 Excel 同 PDF 都跟嗰個版式出。":("未有 template：上載一次你份 Invoice Template Excel，之後 Excel 同 PDF 都跟嗰個版式出。","未有 template：上传一次你的 Invoice Template Excel，之后 Excel 和 PDF 都跟那个版式出。","No template yet: upload your Invoice Template Excel once; Excel and PDF will follow its layout.","Template がありません：一度アップロードしてください。","Template 없음: 한 번 업로드하세요."),
+"已解鎖 60 分鐘":("已解鎖 60 分鐘","已解锁 60 分钟","Unlocked for 60 minutes","60分間ロック解除","60분간 잠금 해제"),
+"已登入":("已登入","已登录","Signed in","ログイン中","로그인됨"),
+"剩":("剩","剩","remaining","残り","남음"),"分鐘":("分鐘","分钟","minutes","分","분")}
 def _tr(k):
     return _TR.get(k,(k,k,k,k,k))[_LANG_IDX.get(_lang,0)]
 _DL_NAME = {"CRM":"crm","Sales":"services","Sales棺材":"casket","月結":"monthly","價格表":"pricelist","Finance":"finance","Marketing":"marketing","Procurement":"procurement","HR":"hr","Admin":"admin"}
@@ -350,6 +359,19 @@ def _drive_worksheet(action, name, csv_text=None):
         payload={"token":token,"action":action,"name":name}
         if csv_text is not None: payload["csv"]=csv_text
         r=_rq.post(url,json=payload,timeout=60)
+        return r.json()
+    except Exception:
+        return None
+
+def _drive_template(action, dept, content_b64=None):
+    try:
+        import requests as _rq
+        from drive_upload import _secret
+        url, token = _secret("APPS_SCRIPT_UPLOAD_URL"), _secret("APPS_SCRIPT_UPLOAD_TOKEN")
+        if not url or not token: return None
+        payload = {"token": token, "action": action, "name": dept}
+        if content_b64 is not None: payload["content_b64"] = content_b64
+        r = _rq.post(url, json=payload, timeout=60)
         return r.json()
     except Exception:
         return None
@@ -1184,7 +1206,7 @@ if _show(4):
     email = st.text_input("Email", value=st.session_state.email or "", key="confidential_email")
     st.caption(_tr("驗證成功後，可使用所有已授權資料夾。"))
     if st.button(T("send_code")):
-        res = request_otp(email, demo_mode=True)
+        res = request_otp(email, demo_mode=True, lang=_lang)
         _log_action("索取登入驗證碼" if res.get("ok") else "索取驗證碼失敗",
                     "", email=email.strip().lower() or None)
         if res.get("ok"):
@@ -1215,7 +1237,7 @@ if _show(4):
                 st.session_state.email = res["email"]
                 st.query_params["s"] = res["session_token"]
                 st.session_state.otp_pending = False
-                st.success(f"已解鎖 60 分鐘: {res['folders']}")
+                st.success(f"{_tr('已解鎖 60 分鐘')}: {res['folders']}")
                 st.rerun()
             else:
                 _log_action("登入失敗", res.get("error", ""),
@@ -1224,7 +1246,7 @@ if _show(4):
     if st.session_state.session_token:
         chk = check_session(st.session_state.session_token)
         if chk.get("ok"):
-            st.success(f"已登入: {chk['email']} | 剩 {chk['seconds_left'] // 60} 分鐘")
+            st.success(f"{_tr('已登入')}: {chk['email']} | {_tr('剩')} {chk['seconds_left'] // 60} {_tr('分鐘')}")
 
 if t7 is not None:
     with t7:
@@ -1947,10 +1969,10 @@ if t7 is not None:
             if _d in ("Sales", "Sales棺材") and len(_edited):
                 st.markdown("**" + _ui("gen_docs") + "**")
                 _inv_key = "Invoice No." if _d == "Sales" else "INV NO."
-                _inv_input = st.text_input("輸入 Invoice No. 轉呢張單", key=f"docinv_{_d}").strip()
+                _inv_input = st.text_input(_tr("輸入 Invoice No. 轉呢張單"), key=f"docinv_{_d}").strip()
                 _match = _edited[_edited[_inv_key].astype(str).str.strip() == _inv_input] if _inv_input and _inv_key in _edited.columns else _edited.iloc[[]]
                 if _inv_input and not len(_match):
-                    st.warning("搵唔到呢張 Invoice")
+                    st.warning(_tr("搵唔到呢張 Invoice"))
                 _sel = _match.iloc[0] if len(_match) else _edited.iloc[0]
                 _doc_row = int(_match.index[0]) + 1 if len(_match) else 1
                 _inv_val = str(_sel.get(_inv_key, "")).strip()
@@ -1961,16 +1983,10 @@ if t7 is not None:
                 _rows = _group.to_dict("records")
                 st.caption(f"此訂單共 {len(_rows)} 行（與 {_inv_key} 自動合併）"
                            if _inv_val else "未填單號，只使用已選擇的一行")
-                if _d == "Sales":
-                    _inv_html, _total = service_invoice_html(_rows)
-                    _del_html = service_delivery_html(_rows)
-                else:
-                    _inv_html, _total = casket_invoice_html(_rows)
-                    _del_rows = [dict(_r) for _r in _rows]
-                    _st_name = str(_del_rows[0].get("中轉站") or "").strip() if _del_rows else ""
+                if _d == "Sales棺材":
+                    # 中轉站資料入埋 invoice 行, 唔好淨係送貨單先有
+                    _st_name = str(_rows[0].get("中轉站") or "").strip() if _rows else ""
                     if _st_name:
-                        # 未入過中轉站頁都要搵到: 先讀 Drive, 冇就用預設紅磡站,
-                        # 揀咗中轉站就唔可以跌返去客人地址
                         _stations = [DEFAULT_TRANSFER_STATION]
                         if "dept_中轉站" in st.session_state:
                             _stations = st.session_state["dept_中轉站"].to_dict("records") or _stations
@@ -1980,46 +1996,72 @@ if t7 is not None:
                                 import io as _io_st
                                 _stations = pd.read_csv(_io_st.StringIO(_st_drive["csv"]), dtype=str).fillna("").to_dict("records") or _stations
                         _sr = next((r for r in _stations if str(r.get("名稱") or "").strip() == _st_name), DEFAULT_TRANSFER_STATION)
-                        for _rr in _del_rows:
-                            _rr["中轉站地址"] = f"{_st_name} {_sr.get('地址','')}"
+                        for _rr in _rows:
+                            _rr["中轉站地址"] = f"{_st_name} {_sr.get('地址','')}".strip()
                             _rr["中轉站開放時間"] = _sr.get("開放時間", "")
-                    _del_html = casket_production_html(_del_rows)
+                if _d == "Sales":
+                    _inv_html, _total = service_invoice_html(_rows)
+                    _del_html = service_delivery_html(_rows)
+                else:
+                    _inv_html, _total = casket_invoice_html(_rows)
+                    _del_html = casket_production_html(_rows)
                 st.caption(f"{_ui('total')}: {_total:,.2f}")
-                st.markdown(_inv_html, unsafe_allow_html=True)
-                _dc1, _dc2 = st.columns(2)
-                _dc1.download_button(_ui("dl_invoice"), data=_inv_html.encode("utf-8"),
-                                     file_name=f"invoice_{_inv_val or int(_doc_row)}.html",
-                                     mime="text/html", key=f"dlinv_{_d}",
-                                     on_click=_log_action,
-                                     args=(f"生成 {_d} Invoice", _inv_val))
-                import io as _io_xl
-                _tpl = st.file_uploader("上載 Invoice Template Excel（存 Drive，更新直接 replace）", type=["xlsx"], key=f"tpl_{_d}")
-                if _tpl:
-                    import base64 as _b64
-                    _drive_worksheet("save_worksheet", "invoice_template", _b64.b64encode(_tpl.getvalue()).decode())
+                # 跟用戶 template 出 Excel + PDF: template 上載一次存 Drive
+                # Confidential (有銀行資料, 唔入公開 repo), 之後自動載入。
+                # 冇 template 就唔出原始行列 Excel 扮 invoice。
+                import base64 as _b64_tpl
+                _tpl_key = f"invoice_template_{_d}"
+                _tpl = st.file_uploader(_tr("上載 Invoice Template Excel（上載一次會存起，之後自動用）"),
+                                        type=["xlsx"], key=f"tpl_{_d}")
+                if _tpl is not None:
+                    _tpl_bytes = _tpl.getvalue()
+                    if st.session_state.get(_tpl_key) != _tpl_bytes:
+                        st.session_state[_tpl_key] = _tpl_bytes
+                        _drive_template("save_template", _d, _b64_tpl.b64encode(_tpl_bytes).decode())
+                        _log_action(f"上載 {_d} Invoice Template", _tpl.name)
+                elif _tpl_key not in st.session_state:
+                    _saved_tpl = _drive_template("get_template", _d)
+                    _saved_b64 = (_saved_tpl or {}).get("content_b64") or ""
+                    st.session_state[_tpl_key] = _b64_tpl.b64decode(_saved_b64) if _saved_b64 else b""
+                _tpl_bytes = st.session_state.get(_tpl_key) or b""
+                _dc1, _dc2, _dc3 = st.columns(3)
+                if _tpl_bytes:
+                    # CRM 客戶資料補 template 抬頭 (地址/國家/電郵等)
+                    _customer = {}
+                    _crm_df = st.session_state.get("dept_CRM")
+                    if _crm_df is None:
+                        _crm_drive = _drive_worksheet("get_worksheet", "CRM")
+                        if _crm_drive and _crm_drive.get("csv"):
+                            import io as _io_crm
+                            _crm_df = pd.read_csv(_io_crm.StringIO(_crm_drive["csv"]), dtype=str).fillna("")
+                            st.session_state["dept_CRM"] = ensure_workbench(_crm_df)
+                            _crm_df = st.session_state["dept_CRM"]
+                    if _crm_df is not None and len(_crm_df):
+                        _want = {str(_rows[0].get(k) or "").strip() for k in ("客戶", "Customer", "Sub")} - {""}
+                        for _cr in _crm_df.to_dict("records"):
+                            _names = {str(_cr.get(k) or "").strip() for k in
+                                      ("簡稱", "Sub", "客戶名稱", "中文公司名稱", "英文公司名稱", "公司簡稱")} - {""}
+                            if _want & _names:
+                                _customer = _cr
+                                break
+                    try:
+                        _xl_bytes, _tpl_total = fill_invoice_template(_tpl_bytes, _rows, _customer, _d)
+                        _pdf_bytes = workbook_to_pdf(_xl_bytes)
+                        _dc1.download_button(_tr("下載 Excel（跟 template，可改）"), data=_xl_bytes,
+                                             file_name=f"invoice_{_inv_val or int(_doc_row)}.xlsx",
+                                             mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                                             key=f"dlxl_{_d}", on_click=_log_action,
+                                             args=(f"生成 {_d} Invoice Excel", _inv_val))
+                        _dc2.download_button(_tr("下載 PDF（跟 template）"), data=_pdf_bytes,
+                                             file_name=f"invoice_{_inv_val or int(_doc_row)}.pdf",
+                                             mime="application/pdf", key=f"dlpdf_{_d}",
+                                             on_click=_log_action,
+                                             args=(f"生成 {_d} Invoice PDF", _inv_val))
+                    except Exception as _tpl_err:
+                        st.error(f"Template 生成失敗: {_tpl_err}")
                 else:
-                    _saved_tpl = _drive_worksheet("get_worksheet", "invoice_template")
-                    if _saved_tpl and _saved_tpl.get("csv"):
-                        import base64 as _b64, io as _io_tpl
-                        _tpl = _io_tpl.BytesIO(_b64.b64decode(_saved_tpl["csv"]))
-                _xl = _io_xl.BytesIO()
-                if _tpl:
-                    import openpyxl as _op
-                    _wb = _op.load_workbook(_tpl)
-                    _ws = _wb.active
-                    _r0 = _rows[0] if _rows else {}
-                    for _row in _ws.iter_rows():
-                        for _cell in _row:
-                            if isinstance(_cell.value, str) and "{{" in _cell.value:
-                                _v = _cell.value
-                                for _k, _val in _r0.items():
-                                    _v = _v.replace("{{"+str(_k)+"}}", str(_val or ""))
-                                _cell.value = _v
-                    _wb.save(_xl)
-                else:
-                    pd.DataFrame(_rows).to_excel(_xl, index=False)
-                st.download_button("下載 Excel（可改）", data=_xl.getvalue(), file_name=f"invoice_{_inv_val or int(_doc_row)}.xlsx", mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", key=f"dlxl_{_d}")
-                _dc2.download_button(_ui("dl_delivery") if _d == "Sales" else _ui("dl_production"),
+                    st.warning(_tr("未有 template：上載一次你份 Invoice Template Excel，之後 Excel 同 PDF 都跟嗰個版式出。"))
+                _dc3.download_button(_ui("dl_delivery") if _d == "Sales" else _ui("dl_production"),
                                      data=_del_html.encode("utf-8"),
                                      file_name=f"delivery_{_inv_val or int(_doc_row)}.html",
                                      mime="text/html", key=f"dldel_{_d}",
