@@ -708,7 +708,9 @@ def workbook_to_pdf(xlsx_bytes):
                 for i, line in enumerate(lines[:max(1, int(h / line_h) + 1)]):
                     tw = pdfmetrics.stringWidth(line, font, size)
                     tx = x + 2
-                    if align == "center":
+                    if line.strip() == "INVOICE":
+                        tx = (page_w - tw) / 2
+                    elif align == "center":
                         tx = x + (w - tw) / 2
                     elif align == "right":
                         tx = x + w - tw - 2
