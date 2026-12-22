@@ -1891,81 +1891,81 @@ if t7 is not None:
                 st.rerun()
             st.caption("顯示欄位：點擊 x 隱藏，如需再次顯示請於下拉選單選擇；拖曳標籤可調整次序。")
             if _d != "月結":
-                st.markdown("**" + _tr("修改 / 新增一列（垂直填寫）") + "**")
-                _vmode = st.radio(_tr("模式"), ["修改", "新增"], horizontal=True, key=f"vmode_{_d}", format_func=_tr)
-                _row_no = st.number_input(_tr("第幾列"), min_value=1, max_value=max(len(_edited),1), value=1, key=f"editrow_{_d}") if _vmode == "修改" else 1
-                _row_idx = int(_row_no) - 1
-                if len(_edited) or _vmode == "新增":
-                    _vals = {}
-                    _dd = {"中轉站":["", DEFAULT_TRANSFER_STATION["名稱"]],"款式":list(STYLE_PRICE),"箱形":list(BOX_PRICE),"尺寸":list(SIZE_PRICE),"瞻仰鏡架":list(MIRROR_PRICE),"棺材保護套":list(COVER_PRICE),"名牌":["要","不要"],"把手":["要","不要"],"襯布":["白色","香檳色","黃色","白色 / 香檳色"]}
-                    _ORDER = {
-                        "Sales": ["Invoice Date","Customer","Sub","Attn","Tel","Email","Address","Address 2","Country","Delivery Attn","Delivery Address","Invoice No.","Delivery Note No.","PO No.","General description","Item","Description","Unit Price","Qty","Amt","Currency","Payment due","Paid date","Paid Amount","Status"],
-                        "Sales棺材": ["訂購日期","客戶","Sub","聯絡人","電話","款式","箱形","尺寸","把手","瞻仰鏡架","名牌","襯布","棺材保護套","數量","單價(自動)","單價（自動）","總額(自動)","總額（自動）","先人名字","轉運站/送貨","中轉站","送貨地址","送貨日期","時間","提貨日期","Date of INV","INV NO.","生產單編號","Remarks","Paid"],
-                    }.get(_d, [])
-                    _sel_cust = st.session_state.get(f"vedit_{_d}_{_vmode}_{_row_idx}_Customer") or st.session_state.get(f"vedit_{_d}_{_vmode}_{_row_idx}_客戶") or ""
-                    _stored_sub = "" if _vmode == "新增" or not len(_edited) or "Sub" not in _edited.columns else str(_edited.iloc[int(_row_idx)]["Sub"]).strip()
-                    if _stored_sub in ("None","nan","NaT"): _stored_sub = ""
-                    _sel_sub = st.session_state.get(f"vedit_{_d}_{_vmode}_{_row_idx}_Sub") or _stored_sub
-                    _crm_rows_v = st.session_state["dept_CRM"].to_dict("records") if "dept_CRM" in st.session_state else []
-                    _crm_match = {}
-                    for _r in _crm_rows_v:
-                        if _sel_sub and str(_r.get("Sub","")).strip() == str(_sel_sub).strip():
-                            _crm_match = _r; break
-                    # Sub 選項只出揀咗嗰間公司嘅人（linkage 跟 Sub，唔係靠打名）
-                    _sub_opts = [""]
-                    _sub_person = {}
-                    for _r in _crm_rows_v:
-                        _co = str(_r.get("客戶名稱") or _r.get("簡稱") or "").strip()
-                        _sb = str(_r.get("Sub") or "").strip()
-                        if _sb and _sb not in ("None","nan") and (not _sel_cust or _co == str(_sel_cust).strip() or str(_r.get("中文公司名稱") or "").strip() == str(_sel_cust).strip()):
-                            if _sb not in _sub_opts: _sub_opts.append(_sb)
-                            _sub_person[_sb] = str(_r.get("聯絡人") or "").strip()
-                    if _stored_sub and _stored_sub not in _sub_opts: _sub_opts.append(_stored_sub)
-                    # 新增：跟揀咗嘅 Sub 自動填；修改：只喺用戶轉咗 Sub 先更新聯絡資料，
-                    # 客戶資料頁之後改咗唔會自動改現有訂單（快照，要手動更新）
-                    _autofill = bool(_crm_match) and (_vmode == "新增" or str(_sel_sub).strip() != _stored_sub)
-                    _field_src = {"Address":"地址","Address 2":"地址2","Country":"國家/地區","Tel":"電話","Email":"電郵","Attn":"聯絡人","Delivery Address":"送貨地址","Delivery Attn":"聯絡人","聯絡人":"聯絡人","電話":"聯絡電話","送貨地址":"送貨地址"}
-                    for _c in sorted([c for c in _edited.columns if c not in MANAGED_COLS], key=lambda c: _ORDER.index(c) if c in _ORDER else 99):
-                        _cur = "" if _vmode == "新增" or not len(_edited) else str(_edited.iloc[int(_row_idx)][_c])
-                        if _autofill and _c in _field_src:
-                            _cur = str(_crm_match.get(_field_src[_c]) or "")
-                        if _cur in ("None","nan","NaT"): _cur = ""
-                        _vk = f"vedit_{_d}_{_vmode}_{_row_idx}_{_c}_{_sel_sub}" if _c in _field_src else f"vedit_{_d}_{_vmode}_{_row_idx}_{_c}"
-                        if _c == "Sub" and _d in ("Sales","Sales棺材"):
-                            if st.session_state.get(_vk) not in _sub_opts:
-                                st.session_state[_vk] = _cur if _cur in _sub_opts else ""
-                            _vals[_c] = st.selectbox("Sub", _sub_opts,
-                                index=_sub_opts.index(_cur) if _cur in _sub_opts else 0,
-                                format_func=lambda v: v if not v else (f"{v} — {_sub_person[v]}" if _sub_person.get(v) else v),
-                                key=_vk)
-                        elif _c in _dd and _d == "Sales棺材":
-                            _opts = [""] + [o for o in _dd[_c] if o]
-                            _vals[_c] = st.selectbox(_col_label(_c), _opts, index=_opts.index(_cur) if _cur in _opts else 0, key=_vk)
-                        elif _c in ("客戶","Customer") and _cust_names:
-                            _opts = [""] + _cust_names
-                            _vals[_c] = st.selectbox(_col_label(_c), _opts, index=_opts.index(_cur) if _cur in _opts else 0, key=_vk)
-                        elif any(k in str(_c).lower() for k in ("date","日期","due")):
-                            _dv = pd.to_datetime(_cur, errors="coerce")
-                            _picked = st.date_input(_col_label(_c), value=None if pd.isna(_dv) else _dv.date(), key=_vk)
-                            _vals[_c] = _picked.isoformat() if _picked else ""
-                        elif _d == "Sales棺材" and _c in ("單價(自動)","總額(自動)","單價（自動）","總額（自動）"):
-                            # 上載 CSV 欄名可能係全形括號, 半形/全形都要認, 唔係計價格會空白
+                with st.expander(_tr("修改 / 新增一列（垂直填寫）"), expanded=False):
+                    _vmode = st.radio(_tr("模式"), ["修改", "新增"], horizontal=True, key=f"vmode_{_d}", format_func=_tr)
+                    _row_no = st.number_input(_tr("第幾列"), min_value=1, max_value=max(len(_edited),1), value=1, key=f"editrow_{_d}") if _vmode == "修改" else 1
+                    _row_idx = int(_row_no) - 1
+                    if len(_edited) or _vmode == "新增":
+                        _vals = {}
+                        _dd = {"中轉站":["", DEFAULT_TRANSFER_STATION["名稱"]],"款式":list(STYLE_PRICE),"箱形":list(BOX_PRICE),"尺寸":list(SIZE_PRICE),"瞻仰鏡架":list(MIRROR_PRICE),"棺材保護套":list(COVER_PRICE),"名牌":["要","不要"],"把手":["要","不要"],"襯布":["白色","香檳色","黃色","白色 / 香檳色"]}
+                        _ORDER = {
+                            "Sales": ["Invoice Date","Customer","Sub","Attn","Tel","Email","Address","Address 2","Country","Delivery Attn","Delivery Address","Invoice No.","Delivery Note No.","PO No.","General description","Item","Description","Unit Price","Qty","Amt","Currency","Payment due","Paid date","Paid Amount","Status"],
+                            "Sales棺材": ["訂購日期","客戶","Sub","聯絡人","電話","款式","箱形","尺寸","把手","瞻仰鏡架","名牌","襯布","棺材保護套","數量","單價(自動)","單價（自動）","總額(自動)","總額（自動）","先人名字","轉運站/送貨","中轉站","送貨地址","送貨日期","時間","提貨日期","Date of INV","INV NO.","生產單編號","Remarks","Paid"],
+                        }.get(_d, [])
+                        _sel_cust = st.session_state.get(f"vedit_{_d}_{_vmode}_{_row_idx}_Customer") or st.session_state.get(f"vedit_{_d}_{_vmode}_{_row_idx}_客戶") or ""
+                        _stored_sub = "" if _vmode == "新增" or not len(_edited) or "Sub" not in _edited.columns else str(_edited.iloc[int(_row_idx)]["Sub"]).strip()
+                        if _stored_sub in ("None","nan","NaT"): _stored_sub = ""
+                        _sel_sub = st.session_state.get(f"vedit_{_d}_{_vmode}_{_row_idx}_Sub") or _stored_sub
+                        _crm_rows_v = st.session_state["dept_CRM"].to_dict("records") if "dept_CRM" in st.session_state else []
+                        _crm_match = {}
+                        for _r in _crm_rows_v:
+                            if _sel_sub and str(_r.get("Sub","")).strip() == str(_sel_sub).strip():
+                                _crm_match = _r; break
+                        # Sub 選項只出揀咗嗰間公司嘅人（linkage 跟 Sub，唔係靠打名）
+                        _sub_opts = [""]
+                        _sub_person = {}
+                        for _r in _crm_rows_v:
+                            _co = str(_r.get("客戶名稱") or _r.get("簡稱") or "").strip()
+                            _sb = str(_r.get("Sub") or "").strip()
+                            if _sb and _sb not in ("None","nan") and (not _sel_cust or _co == str(_sel_cust).strip() or str(_r.get("中文公司名稱") or "").strip() == str(_sel_cust).strip()):
+                                if _sb not in _sub_opts: _sub_opts.append(_sb)
+                                _sub_person[_sb] = str(_r.get("聯絡人") or "").strip()
+                        if _stored_sub and _stored_sub not in _sub_opts: _sub_opts.append(_stored_sub)
+                        # 新增：跟揀咗嘅 Sub 自動填；修改：只喺用戶轉咗 Sub 先更新聯絡資料，
+                        # 客戶資料頁之後改咗唔會自動改現有訂單（快照，要手動更新）
+                        _autofill = bool(_crm_match) and (_vmode == "新增" or str(_sel_sub).strip() != _stored_sub)
+                        _field_src = {"Address":"地址","Address 2":"地址2","Country":"國家/地區","Tel":"電話","Email":"電郵","Attn":"聯絡人","Delivery Address":"送貨地址","Delivery Attn":"聯絡人","聯絡人":"聯絡人","電話":"聯絡電話","送貨地址":"送貨地址"}
+                        for _c in sorted([c for c in _edited.columns if c not in MANAGED_COLS], key=lambda c: _ORDER.index(c) if c in _ORDER else 99):
+                            _cur = "" if _vmode == "新增" or not len(_edited) else str(_edited.iloc[int(_row_idx)][_c])
+                            if _autofill and _c in _field_src:
+                                _cur = str(_crm_match.get(_field_src[_c]) or "")
+                            if _cur in ("None","nan","NaT"): _cur = ""
+                            _vk = f"vedit_{_d}_{_vmode}_{_row_idx}_{_c}_{_sel_sub}" if _c in _field_src else f"vedit_{_d}_{_vmode}_{_row_idx}_{_c}"
+                            if _c == "Sub" and _d in ("Sales","Sales棺材"):
+                                if st.session_state.get(_vk) not in _sub_opts:
+                                    st.session_state[_vk] = _cur if _cur in _sub_opts else ""
+                                _vals[_c] = st.selectbox("Sub", _sub_opts,
+                                    index=_sub_opts.index(_cur) if _cur in _sub_opts else 0,
+                                    format_func=lambda v: v if not v else (f"{v} — {_sub_person[v]}" if _sub_person.get(v) else v),
+                                    key=_vk)
+                            elif _c in _dd and _d == "Sales棺材":
+                                _opts = [""] + [o for o in _dd[_c] if o]
+                                _vals[_c] = st.selectbox(_col_label(_c), _opts, index=_opts.index(_cur) if _cur in _opts else 0, key=_vk)
+                            elif _c in ("客戶","Customer") and _cust_names:
+                                _opts = [""] + _cust_names
+                                _vals[_c] = st.selectbox(_col_label(_c), _opts, index=_opts.index(_cur) if _cur in _opts else 0, key=_vk)
+                            elif any(k in str(_c).lower() for k in ("date","日期","due")):
+                                _dv = pd.to_datetime(_cur, errors="coerce")
+                                _picked = st.date_input(_col_label(_c), value=None if pd.isna(_dv) else _dv.date(), key=_vk)
+                                _vals[_c] = _picked.isoformat() if _picked else ""
+                            elif _d == "Sales棺材" and _c in ("單價(自動)","總額(自動)","單價（自動）","總額（自動）"):
+                                # 上載 CSV 欄名可能係全形括號, 半形/全形都要認, 唔係計價格會空白
+                                _u,_t,_w = casket_total(_vals)
+                                _vals[_c] = st.text_input(_col_label(_c), value=f"{(_u if _c.startswith('單價') else _t):,.0f}" if _u else "", key=_vk+f"_{_u}_{_t}")
+                            else:
+                                _vals[_c] = st.text_input(_col_label(_c), value=_cur, key=_vk)
+                        if _d == "Sales棺材":
                             _u,_t,_w = casket_total(_vals)
-                            _vals[_c] = st.text_input(_col_label(_c), value=f"{(_u if _c.startswith('單價') else _t):,.0f}" if _u else "", key=_vk+f"_{_u}_{_t}")
-                        else:
-                            _vals[_c] = st.text_input(_col_label(_c), value=_cur, key=_vk)
-                    if _d == "Sales棺材":
-                        _u,_t,_w = casket_total(_vals)
-                        if _u: st.caption(f"單價（自動）: {_u:,.0f}　總額（自動）: {_t:,.0f}")
-                    if st.button(_tr("儲存新增") if _vmode == "新增" else _tr("儲存修改"), key=f"vsave_{_d}"):
-                        if _vmode == "新增":
-                            st.session_state[_key] = ensure_workbench(pd.concat([st.session_state[_key], pd.DataFrame([_vals])], ignore_index=True))
-                        else:
-                            for _c, _v in _vals.items():
-                                st.session_state[_key].iloc[int(_row_idx), st.session_state[_key].columns.get_loc(_c)] = _v
-                        _drive_worksheet("save_worksheet", _d, st.session_state[_key].to_csv(index=False))
-                        _log_action(f"{_d} 垂直{_vmode}一列", "")
-                        st.session_state.pop(f"editor_{_d}", None); st.success("已儲存"); st.rerun()
+                            if _u: st.caption(f"單價（自動）: {_u:,.0f}　總額（自動）: {_t:,.0f}")
+                        if st.button(_tr("儲存新增") if _vmode == "新增" else _tr("儲存修改"), key=f"vsave_{_d}"):
+                            if _vmode == "新增":
+                                st.session_state[_key] = ensure_workbench(pd.concat([st.session_state[_key], pd.DataFrame([_vals])], ignore_index=True))
+                            else:
+                                for _c, _v in _vals.items():
+                                    st.session_state[_key].iloc[int(_row_idx), st.session_state[_key].columns.get_loc(_c)] = _v
+                            _drive_worksheet("save_worksheet", _d, st.session_state[_key].to_csv(index=False))
+                            _log_action(f"{_d} 垂直{_vmode}一列", "")
+                            st.session_state.pop(f"editor_{_d}", None); st.success("已儲存"); st.rerun()
             if _d in ("Sales", "Sales棺材") and len(_edited):
                 st.markdown("**" + _ui("gen_docs") + "**")
                 _inv_key = "Invoice No." if _d == "Sales" else "INV NO."
