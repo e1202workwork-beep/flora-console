@@ -392,6 +392,11 @@ def _fill_casket_sheet(ws, row, customer):
     }
     for coord, value in values.items():
         ws[coord] = value
+    # template 殘留 {{...}} 標記一律清走, 唔好出街俾客睇到
+    for _row in ws.iter_rows():
+        for _cell in _row:
+            if isinstance(_cell.value, str) and "{{" in _cell.value and "}}" in _cell.value:
+                _cell.value = ""
     ws["M20"] = "=K20*L20"
     ws["M40"] = "=SUM(M20:M39)"
     return unit * qty
@@ -433,8 +438,50 @@ def fill_invoice_template(template_bytes, rows, customer=None, dept="Sales棺材
     return out.getvalue(), total
 
 
-def _cell_display(ws, cell, depth=0):
+def _format_value(value, fmt):
+    """跟 Excel number_format 顯示 (日期/金額/編號), 唔好自己發明格式。"""
     import datetime as _dt
+    import re as _re
+    fmt = str(fmt or "General")
+    if isinstance(value, (_dt.datetime, _dt.date)):
+        if "yyyy" in fmt and "年" in fmt:
+            return value.strftime("%Y年%m月%d日")
+        if "mmm" in fmt:
+            return value.strftime("%-d-%b-%Y")
+        if "yyyy" in fmt or "yy" in fmt:
+            out = fmt
+            out = _re.sub(r"\[\$[^\]]*\]", "", out)
+            out = out.replace("yyyy", "%Y").replace("yy", "%y")
+            out = out.replace("mm", "%m").replace("m", "%-m")
+            out = out.replace("dd", "%d").replace("d", "%-d")
+            out = out.replace("\\", "").replace('"', "")
+            try:
+                return value.strftime(out)
+            except Exception:
+                return value.strftime("%Y-%m-%d")
+        return value.strftime("%Y-%m-%d")
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        if "#,##0.00" in fmt:
+            text = f"{abs(value):,.2f}"
+            if "$" in fmt:
+                text = "$    " + text
+            return f"({text})" if value < 0 else text
+        if "#,##0" in fmt:
+            return f"{value:,.0f}"
+        if fmt.strip() == "0.":
+            return f"{value:.0f}."
+        if fmt.strip() in ("0", "0.0", "0.00"):
+            dec = len(fmt.strip().split(".")[1]) if "." in fmt else 0
+            return f"{value:.{dec}f}"
+        if "%" in fmt:
+            return f"{value * 100:.0f}%"
+        if value == int(value):
+            return f"{value:,.0f}" if abs(value) >= 10000 else f"{value:.0f}"
+        return f"{value:g}"
+    return str(value).replace("\\n", "\n")
+
+
+def _cell_display(ws, cell, depth=0):
     import re as _re
     value = cell.value
     if value is None:
@@ -450,17 +497,15 @@ def _cell_display(ws, cell, depth=0):
         if m:
             a = _num(_cell_display(ws, ws[m.group(1)], depth + 1))
             b = _num(_cell_display(ws, ws[m.group(2)], depth + 1))
-            return f"{a * b:,.0f}"
+            return _format_value(a * b, cell.number_format)
         m = _re.fullmatch(r"SUM\(([A-Z]+)(\d+):([A-Z]+)(\d+)\)", expr, _re.I)
         if m:
             col, r1, r2 = m.group(1), int(m.group(2)), int(m.group(4))
-            return f"{sum(_num(_cell_display(ws, ws[f'{col}{r}'], depth + 1)) for r in range(r1, r2 + 1)):,.0f}"
+            return _format_value(
+                sum(_num(_cell_display(ws, ws[f"{col}{r}"], depth + 1))
+                    for r in range(r1, r2 + 1)), cell.number_format)
         return ""
-    if isinstance(value, (_dt.datetime, _dt.date)):
-        return value.strftime("%Y-%m-%d")
-    if isinstance(value, float) and value == int(value):
-        return f"{value:,.0f}"
-    return str(value).replace("\\n", "\n")
+    return _format_value(value, cell.number_format)
 
 
 def workbook_to_pdf(xlsx_bytes):
@@ -508,16 +553,28 @@ def workbook_to_pdf(xlsx_bytes):
         widths = []
         for col in range(min_col, max_col + 1):
             dim = ws.column_dimensions.get(get_column_letter(col))
-            widths.append(((dim.width if dim and dim.width else 8.43) * 7 + 5))
+            # Excel 欄寬單位 -> pixel (寬*7+5) -> point (*72/96)
+            widths.append(((dim.width if dim and dim.width else 8.43) * 7 + 5) * 0.75)
         heights = []
         for row in range(min_row, max_row + 1):
             dim = ws.row_dimensions.get(row)
             heights.append(dim.height if dim and dim.height else 15)
-        margin = 28
-        scale = min((page_w - 2 * margin) / sum(widths),
-                    (page_h - 2 * margin) / sum(heights), 1.0)
-        x0 = (page_w - sum(widths) * scale) / 2
-        y_top = page_h - margin
+        # 跟 template 嘅列印設定: 邊界 (吋) 同縮放 %, 唔好自己 fit 到邊
+        _m = ws.page_margins
+        margin_l = (_m.left if _m and _m.left is not None else 0.7) * 72
+        margin_r = (_m.right if _m and _m.right is not None else 0.7) * 72
+        margin_t = (_m.top if _m and _m.top is not None else 0.75) * 72
+        margin_b = (_m.bottom if _m and _m.bottom is not None else 0.75) * 72
+        _ps = ws.page_setup
+        if _ps and _ps.orientation == "landscape":
+            page_w, page_h = A4[1], A4[0]
+            pdf.setPageSize((page_w, page_h))
+        scale = (_ps.scale / 100.0) if _ps and _ps.scale else 1.0
+        scale = min(scale,
+                    (page_w - margin_l - margin_r) / sum(widths),
+                    (page_h - margin_t - margin_b) / sum(heights))
+        x0 = margin_l + max(0, (page_w - margin_l - margin_r - sum(widths) * scale) / 2)
+        y_top = page_h - margin_t
         xs = [x0]
         for w in widths:
             xs.append(xs[-1] + w * scale)
@@ -540,8 +597,8 @@ def workbook_to_pdf(xlsx_bytes):
                     from reportlab.lib.utils import ImageReader
                     pdf.drawImage(ImageReader(_io.BytesIO(data)),
                                   xs[anchor.col] + anchor.colOff / 9525 * scale,
-                                  ys[anchor.row] - anchor.rowOff / 9525 * scale - img.height * scale,
-                                  width=img.width * scale, height=img.height * scale,
+                                  ys[anchor.row] - anchor.rowOff / 9525 * scale - img.height * 0.75 * scale,
+                                  width=img.width * 0.75 * scale, height=img.height * 0.75 * scale,
                                   mask="auto", preserveAspectRatio=True)
             except Exception:
                 pass
@@ -567,16 +624,27 @@ def workbook_to_pdf(xlsx_bytes):
                     except Exception:
                         pass
                 border = cell.border
-                pdf.setStrokeColorRGB(0.4, 0.4, 0.4)
-                pdf.setLineWidth(0.5)
-                if border.left and border.left.style:
-                    pdf.line(x, y, x, y + h)
-                if border.right and border.right.style:
-                    pdf.line(x + w, y, x + w, y + h)
-                if border.top and border.top.style:
-                    pdf.line(x, y + h, x + w, y + h)
-                if border.bottom and border.bottom.style:
-                    pdf.line(x, y, x + w, y)
+                _bw = {"thin": 0.6, "medium": 1.6, "thick": 2.6,
+                       "hair": 0.3, "dotted": 0.6, "dashed": 0.6,
+                       "double": 1.2}
+                for _side, _x1, _y1, _x2, _y2 in (
+                        (border.left, x, y, x, y + h),
+                        (border.right, x + w, y, x + w, y + h),
+                        (border.top, x, y + h, x + w, y + h),
+                        (border.bottom, x, y, x + w, y)):
+                    if _side and _side.style:
+                        pdf.setStrokeColorRGB(0, 0, 0)
+                        try:
+                            _brgb = str(_side.color.rgb)
+                            if len(_brgb) == 8 and _brgb != "00000000":
+                                pdf.setStrokeColorRGB(
+                                    int(_brgb[2:4], 16) / 255,
+                                    int(_brgb[4:6], 16) / 255,
+                                    int(_brgb[6:8], 16) / 255)
+                        except Exception:
+                            pass
+                        pdf.setLineWidth(_bw.get(_side.style, 0.6) * max(scale, 0.5))
+                        pdf.line(_x1, _y1, _x2, _y2)
                 text = _cell_display(ws, cell)
                 if not text:
                     continue
@@ -585,17 +653,22 @@ def workbook_to_pdf(xlsx_bytes):
                         continue  # 白字格 (template 內部數量格), 唔出 PDF
                 except Exception:
                     pass
-                size = max(6, (cell.font.size or 11) * scale) if cell.font else 9
+                size = (cell.font.size or 11) * scale if cell.font else 9 * scale
                 pdf.setFont(font, size)
-                pdf.setFillColorRGB(0, 0, 0)
+                _fc = (0, 0, 0)
                 try:
-                    _rgb = str(cell.font.color.rgb)
-                    if len(_rgb) == 8 and _rgb != "00000000":
-                        pdf.setFillColorRGB(int(_rgb[2:4], 16) / 255,
-                                            int(_rgb[4:6], 16) / 255,
-                                            int(_rgb[6:8], 16) / 255)
+                    _col = cell.font.color
+                    if _col is not None and _col.type == "rgb" and _col.rgb:
+                        _rgb = str(_col.rgb)
+                        if len(_rgb) == 8 and _rgb != "00000000":
+                            _fc = (int(_rgb[2:4], 16) / 255,
+                                   int(_rgb[4:6], 16) / 255,
+                                   int(_rgb[6:8], 16) / 255)
+                    elif _col is not None and _col.theme == 10:
+                        _fc = (0.02, 0.39, 0.75)  # hyperlink 藍
                 except Exception:
                     pass
+                pdf.setFillColorRGB(*_fc)
                 # Excel 冇開自動換行嘅格, 文字會溢入右邊空格, PDF 照跟
                 if not (cell.alignment and cell.alignment.wrap_text):
                     if cell.alignment and cell.alignment.horizontal == "right":
@@ -625,9 +698,13 @@ def workbook_to_pdf(xlsx_bytes):
                             line += ch
                     lines.append(line)
                 line_h = size * 1.25
-                start_y = y + h - line_h
-                if cell.alignment and cell.alignment.vertical == "center":
+                _vert = cell.alignment.vertical if cell.alignment else None
+                if _vert == "center":
                     start_y = y + (h + len(lines) * line_h) / 2 - line_h
+                elif _vert == "top":
+                    start_y = y + h - size * 1.05
+                else:  # Excel 預設靠底
+                    start_y = y + size * 0.3 + (len(lines) - 1) * line_h
                 for i, line in enumerate(lines[:max(1, int(h / line_h) + 1)]):
                     tw = pdfmetrics.stringWidth(line, font, size)
                     tx = x + 2
@@ -635,14 +712,36 @@ def workbook_to_pdf(xlsx_bytes):
                         tx = x + (w - tw) / 2
                     elif align == "right":
                         tx = x + w - tw - 2
-                    if cell.font and cell.font.bold:
-                        _t = pdf.beginText(tx, start_y - i * line_h)
-                        _t.setFont(font, size)
-                        _t.setTextRenderMode(2)
-                        _t.textLine(line)
-                        pdf.drawText(_t)
+                    # 粗體用微移重印, 唔用 text object render mode
+                    # (嗰個會漏色同描邊去之後所有字)
+                    pdf.setFillColorRGB(*_fc)
+                    if line.startswith("$") and align == "center":
+                        pdf.drawString(x + 3, start_y - i * line_h, "$")
+                        _amt = line[1:].strip()
+                        pdf.drawString(x + w - pdfmetrics.stringWidth(_amt, font, size) - 3,
+                                       start_y - i * line_h, _amt)
+                    elif cell.font and cell.font.bold:
+                        pdf.drawString(tx, start_y - i * line_h, line)
+                        pdf.drawString(tx + size * 0.045, start_y - i * line_h, line)
                     else:
                         pdf.drawString(tx, start_y - i * line_h, line)
+                    if cell.font and cell.font.underline:
+                        pdf.setStrokeColorRGB(*_fc)
+                        pdf.setLineWidth(max(0.4, size * 0.06))
+                        pdf.line(tx, start_y - i * line_h - size * 0.12,
+                                 tx + tw, start_y - i * line_h - size * 0.12)
+        try:
+            _foot = ws.oddFooter.right.text if ws.oddFooter else None
+            if _foot:
+                pdf.setFont(font, 7)
+                pdf.setFillColorRGB(0, 0, 0)
+                pdf.drawRightString(page_w - margin_r, margin_b * 0.55, _foot)
+            _foot_c = ws.oddFooter.center.text if ws.oddFooter else None
+            if _foot_c:
+                pdf.setFont(font, 7)
+                pdf.drawCentredString(page_w / 2, margin_b * 0.55, _foot_c)
+        except Exception:
+            pass
         pdf.showPage()
     pdf.save()
     return out.getvalue()
