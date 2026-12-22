@@ -741,7 +741,7 @@ elif st.session_state.get("session_token") and check_session(st.session_state.se
     if 3 in _user_steps: _allowed += [6]
     _visible = sorted(set(_allowed))
 else:
-    # 未登入收起訂單管理 (Flora 2026-12-16 揀)
+    # 未登入收起查詢訂單 (Flora 2026-12-16 揀)
     _visible = [1, 2, 4]
 _all_labels = {1: T("tab1"), 2: T("tab2"), 3: T("tab3"), 4: T("tab4"), 5: T("tab5"), 6: "Dashboard", 7: T("workbench")}
 _tabs = st.tabs([_all_labels[i] for i in _visible])
@@ -804,7 +804,7 @@ if _show(1):
             for _, row in order_matches.iterrows():
                 ctx = row_to_context(row)
                 st.write(f"{ctx['訂單編號']} — {ctx['客戶名稱']}，金額 ${ctx['金額']}，日期 {ctx['日期']}，狀態 {ctx['狀態']}，Email {ctx['Email']}")
-            st.caption("詳細篩選、出件請去訂單管理頁。")
+            st.caption("詳細篩選、出件請去查詢訂單頁。")
             st.divider()
         _ws_hits=[]
         for _name in ("Sales","Sales棺材","CRM","Finance"):
@@ -1054,6 +1054,27 @@ if _show(2):
 if _show(3):
   with t3:
     st.subheader(T("orders"))
+    for _sd, _label in [("Sales","銷售 — 其他產品 / 服務"),("Sales棺材","銷售 — 棺材")]:
+        st.markdown("**"+_label+"**")
+        _sdf = st.session_state.get(f"dept_{_sd}")
+        if _sdf is None:
+            _dr = _drive_worksheet("get_worksheet", _sd)
+            if _dr and _dr.get("csv"):
+                import io as _io2
+                _sdf = ensure_workbench(pd.read_csv(_io2.StringIO(_dr["csv"]), dtype=str).fillna(""))
+                st.session_state[f"dept_{_sd}"] = _sdf
+        if _sdf is not None and len(_sdf):
+            st.dataframe(_sdf, use_container_width=True, hide_index=True)
+            _pay_cols = [c for c in ["Paid","Status","Paid date","Paid Amount","Payment Method","付款狀態","付款日期","付款金額","付款方法"] if c in _sdf.columns]
+            if _pay_cols:
+                _rn = st.number_input(_label+" 第幾列付款", min_value=1, max_value=len(_sdf), value=1, key=f"payrow_{_sd}")
+                for _pc in _pay_cols:
+                    _nv = st.text_input(_pc, value=str(_sdf.iloc[int(_rn)-1][_pc]), key=f"pay_{_sd}_{_pc}_{_rn}")
+                    _sdf.iat[int(_rn)-1, _sdf.columns.get_loc(_pc)] = _nv
+                if st.button("儲存付款資料", key=f"paysave_{_sd}"):
+                    st.session_state[f"dept_{_sd}"] = _sdf
+                    _drive_worksheet("save_worksheet", _sd, _sdf.to_csv(index=False))
+                    st.success("已儲存")
     is_conf = st.checkbox("呢份訂單係 Confidential 檔", value=False)
     if is_conf and not is_unlocked():
         st.warning("Confidential 訂單要先喺「登入」頁解鎖, 先可以用 Mail Merge。")
