@@ -1065,7 +1065,12 @@ if _show(3):
                 _sdf = ensure_workbench(pd.read_csv(_io2.StringIO(_dr["csv"]), dtype=str).fillna(""))
                 st.session_state[f"dept_{_sd}"] = _sdf
         if _sdf is not None and len(_sdf):
-            st.dataframe(_sdf, use_container_width=True, hide_index=True)
+            _pf = st.selectbox("篩選已付 / 未付", ["全部","已付","未付"], key=f"payfilter_{_sd}")
+            _show_df = _sdf
+            _pc0 = next((c for c in ["Paid","Status","付款狀態"] if c in _sdf.columns), None)
+            if _pf != "全部" and _pc0:
+                _show_df = _sdf[_sdf[_pc0].astype(str).str.contains(_pf)]
+            st.dataframe(_show_df, use_container_width=True, hide_index=True)
             _pay_cols = [c for c in ["Paid","Status","Paid date","Paid Amount","Payment Method","付款狀態","付款日期","付款金額","付款方法"] if c in _sdf.columns]
             if _pay_cols:
                 _rn = st.number_input(_label+" 第幾列付款", min_value=1, max_value=len(_sdf), value=1, key=f"payrow_{_sd}")
@@ -1085,152 +1090,6 @@ if _show(3):
                     st.session_state[f"dept_{_sd}"] = _sdf
                     _drive_worksheet("save_worksheet", _sd, _sdf.to_csv(index=False))
                     st.success("已儲存")
-    is_conf = st.checkbox("呢份訂單係 Confidential 檔", value=False)
-    if is_conf and not is_unlocked():
-        st.warning("Confidential 訂單要先喺「登入」頁解鎖, 先可以用 Mail Merge。")
-    uploaded = st.file_uploader("上載訂單 CSV", type=["csv"], key="orders")
-    if uploaded and st.session_state.get("orders_upload_seen") != (uploaded.name, uploaded.size):
-        st.session_state.orders_upload_seen = (uploaded.name, uploaded.size)
-        df = pd.read_csv(uploaded, dtype={"訂單編號": str})
-        st.session_state.orders_df = df
-        _log_action("上載訂單 CSV", f"{uploaded.name} | {len(df)} 行")
-    elif "orders_df" in st.session_state and not st.session_state.orders_df.empty:
-        df = st.session_state.orders_df
-    else:
-        df = load_orders(SAMPLE_EXCEL)
-        st.session_state.orders_df = df
-    if not uploaded:
-        st.info("用緊示範檔 data/sample_orders.xlsx。")
-    q_no = st.text_input("單號")
-    q_customer = st.text_input("客戶名")
-    q_email = st.text_input("Email")
-    q_status = st.selectbox("狀態", ["全部"] + sorted(df["狀態"].astype(str).unique().tolist()))
-    filtered = filter_orders(df, order_no=q_no, customer=q_customer, email=q_email, status=q_status)
-    # 搜尋結果逐行顯示, 「修改」掣就喺狀態右面同一行 (st.dataframe 唔可以放掣, 所以唔用表)
-    hdr = st.columns([1.1, 1.1, 1.6, 0.8, 0.9, 0.8, 0.7])
-    for h, c in zip(["訂單編號", "客戶名稱", "Email", "金額", "日期", "狀態", ""], hdr):
-        c.markdown(f"**{h}**")
-    for _, row in filtered.iterrows():
-        ono = str(row["訂單編號"])
-        cols = st.columns([1.1, 1.1, 1.6, 0.8, 0.9, 0.8, 0.7])
-        cols[0].write(ono)
-        cols[1].write(str(row["客戶名稱"]))
-        cols[2].write("" if pd.isna(row["Email"]) else str(row["Email"]))
-        try:
-            cols[3].write(f"{float(row['金額']):,.0f}")
-        except (TypeError, ValueError):
-            cols[3].write(str(row["金額"]))
-        cols[4].write(str(row["日期"])[:10])
-        cols[5].write(str(row["狀態"]))
-        if is_unlocked():
-            if cols[6].button("修改", key=f"row_edit_{ono}_{row.name}"):
-                st.session_state.edit_order_no = ono
-                st.session_state.edit_notice = f"已選擇 {ono}（{row['客戶名稱']}），請於下方編輯區修改。"
-                st.toast(f"已選擇 {ono}，請於下方修改")
-                st.rerun()
-        else:
-            cols[6].write("🔒")
-    if st.session_state.get("edit_notice"):
-        st.success(st.session_state.edit_notice)
-    issues = validate_orders(filtered)
-    if issues:
-        st.warning(f"發現 {len(issues)} 個問題, 出件前請先修正:")
-        st.dataframe(pd.DataFrame(issues), use_container_width=True)
-    else:
-        st.success("檢查通過。")
-    if not filtered.empty:
-        st.json(row_to_context(filtered.iloc[0]))
-        sel_idx = st.multiselect("勾選要產生文件的列", options=list(filtered.index), default=list(filtered.index))
-        if st.button("批量產生 .docx 並打包 .zip"):
-            files, zip_path = batch_merge(filtered.loc[sel_idx], SAMPLE_TEMPLATE, os.path.join(BASE, "output"))
-            _log_action("批量產生訂單文件", f"{len(files)} 份 .docx / {os.path.basename(zip_path)}")
-            st.success(f"已產生 {len(files)} 份: {os.path.basename(zip_path)}")
-            with open(zip_path, "rb") as f:
-                st.download_button("下載 .zip", f, file_name=os.path.basename(zip_path),
-                                   on_click=_log_action, args=("下載訂單文件 zip", os.path.basename(zip_path)))
-    st.divider()
-    st.subheader("修改 / 新增訂單資料")
-    if not is_unlocked():
-        st.warning("修改或新增訂單須先於「登入」頁以電郵及驗證碼解鎖，解鎖後才會顯示修改按鈕。「查詢」及上方搜尋、產生文件功能無須解鎖。")
-    else:
-        st.caption("修改會即時更新上方表格及「查詢」搜尋，但只於本次使用期間有效；如需永久保存，請下載 CSV 並上載至 GitHub 取代舊檔。")
-        if "edit_order_no" not in st.session_state or st.session_state.edit_order_no not in df["訂單編號"].astype(str).tolist():
-            st.session_state.edit_order_no = str(df["訂單編號"].iloc[0]) if not df.empty else ""
-        status_options = ["待處理", "已確認", "已完成", "已取消"]
-        edit_no = st.session_state.edit_order_no
-        st.markdown(f"**正在編輯：{edit_no}**（點擊上方該行狀態右側的「修改」，此處即顯示該訂單）")
-        edit_rows = df[df["訂單編號"].astype(str) == edit_no]
-        if edit_rows.empty:
-            st.info("請點擊上方該行狀態右側的「修改」。")
-        else:
-            edit_row = edit_rows.iloc[0]
-            if len(edit_rows) > 1:
-                st.warning(f"此單號有 {len(edit_rows)} 行重複，儲存時將一併修改。")
-            # key 入面加埋單號, 轉單嗰陣表單會出返嗰張單嘅正確資料, 唔會留住上一張單嘅值
-            new_customer = st.text_input("客戶名稱", value=str(edit_row["客戶名稱"]), key=f"edit_customer_{edit_no}")
-            new_email = st.text_input("Email", value="" if pd.isna(edit_row["Email"]) else str(edit_row["Email"]), key=f"edit_email_{edit_no}")
-            try:
-                new_amount_default = float(edit_row["金額"])
-            except (TypeError, ValueError):
-                new_amount_default = 0.0
-            new_amount = st.number_input("金額", value=new_amount_default, key=f"edit_amount_{edit_no}")
-            status_default = str(edit_row["狀態"])
-            new_status = st.selectbox("狀態", options=status_options,
-                                      index=status_options.index(status_default) if status_default in status_options else 0,
-                                      key=f"edit_status_{edit_no}")
-            if st.button("儲存修改", key="save_edit"):
-                st.session_state.orders_df.loc[edit_rows.index, "客戶名稱"] = new_customer
-                st.session_state.orders_df.loc[edit_rows.index, "Email"] = new_email
-                st.session_state.orders_df.loc[edit_rows.index, "金額"] = new_amount
-                st.session_state.orders_df.loc[edit_rows.index, "狀態"] = new_status
-                _log_action("修改訂單", f"{edit_no} | {new_customer} | 金額 {new_amount:,.2f} | {new_status}")
-                st.success(f"已更新 {edit_no}：客戶 {new_customer}，金額 ${new_amount:,.2f}，狀態 {new_status}")
-                st.rerun()
-        st.divider()
-        st.markdown("**一次過新增多張單**")
-        st.caption("貼上資料，每行一張單，格式：單號, 客戶, Email, 金額, 狀態（逗號 / Tab 分隔都得，Email / 狀態可以留空，單號齋打數字會自動加 ORD-）。例如：\n1006, 陳小文, chan2@example.com, 9000, 待處理\n1007, 王大明, , 12000, 已確認")
-        bulk_text = st.text_area("貼上訂單資料", height=120, key="bulk_text",
-                                 placeholder="1006, 陳小文, chan2@example.com, 9000, 待處理")
-        if st.button("解析並預覽", key="parse_bulk"):
-            preview, skipped = parse_bulk_orders(bulk_text)
-            st.session_state.bulk_preview = preview
-            if skipped:
-                st.warning(f"有 {len(skipped)} 行未能辨識，已跳過：{skipped}")
-            if preview.empty:
-                st.error("未能解析任何訂單，請檢查格式；每行至少須包含單號及客戶名稱。")
-        if "bulk_preview" in st.session_state and not st.session_state.bulk_preview.empty:
-            st.markdown("**預覽 — 如有錯誤可直接於格內修改，確認無誤後再按「確認新增」**")
-            edited = st.data_editor(st.session_state.bulk_preview, num_rows="dynamic",
-                                    use_container_width=True, key="bulk_editor")
-            if st.button("確認新增此批訂單", key="confirm_bulk"):
-                existing = set(st.session_state.orders_df["訂單編號"].astype(str).tolist())
-                to_add = edited[~edited["訂單編號"].astype(str).isin(existing)]
-                dups = edited[edited["訂單編號"].astype(str).isin(existing)]["訂單編號"].tolist()
-                if not to_add.empty:
-                    st.session_state.orders_df = pd.concat([st.session_state.orders_df, to_add], ignore_index=True)
-                st.session_state.bulk_preview = pd.DataFrame()
-                if dups:
-                    st.warning(f"已跳過重複單號：{dups}")
-                _log_action("新增訂單（批量）",
-                            f"新增 {len(to_add)} 張" + (f" | 跳過重複: {dups}" if dups else ""))
-                st.success(f"已新增 {len(to_add)} 張單。")
-                st.rerun()
-        if "orders_df" in st.session_state:
-            st.download_button(_tr("下載 CSV"), data=st.session_state.orders_df.to_csv(index=False).encode("utf-8-sig"),
-                               file_name="orders.csv", mime="text/csv", key="download_orders_csv",
-                               on_click=_log_action, args=("下載訂單 CSV", "orders.csv"))
-        # --- 第二步部門工作台 ---
-        _df = st.session_state.orders_df.copy()
-        _df["金額"] = pd.to_numeric(_df["金額"], errors="coerce").fillna(0)
-        if _dept_view in ("全部部門", "Sales"):
-            st.divider(); st.subheader("銷售客戶關係管理 — 各客戶業務概覽")
-            _crm = _df.groupby("客戶名稱").agg(訂單數=("訂單編號", "count"), 生意額=("金額", "sum"),
-                                               最近訂單=("日期", "max")).reset_index().sort_values("生意額", ascending=False)
-            st.dataframe(_crm, use_container_width=True)
-            st.download_button("下載 CRM CSV", data=_crm.to_csv(index=False).encode("utf-8-sig"),
-                               file_name="crm_summary_" + __import__("datetime").date.today().isoformat() + ".csv", mime="text/csv", key="dl_crm_csv",
-                               on_click=_log_action, args=("下載 CRM CSV", "crm.csv"))
-
 if _show(4):
   with t4:
     st.subheader(T("login"))
