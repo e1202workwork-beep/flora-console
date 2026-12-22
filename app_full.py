@@ -1084,7 +1084,8 @@ if _show(3):
         _paid_mask = _sdf.apply(_is_paid, axis=1)
         _pf = st.selectbox("篩選已付 / 未付", ["全部", "已付", "未付"], key=f"payfilter_{_sd}")
         _show_df = _sdf if _pf == "全部" else _sdf[_paid_mask if _pf == "已付" else ~_paid_mask]
-        st.dataframe(_show_df, use_container_width=True, hide_index=True)
+        _cols = [c for c in ["Customer","客戶","Sub","Invoice No.","INV NO.","Invoice Date","訂購日期","Date of INV","Amt","Currency","總額(自動)","總額（自動）","Status","Paid","Paid date","Paid Amount","Payment Method","付款日期","付款金額","付款方法"] if c in _show_df.columns]
+        st.dataframe(_show_df[_cols] if _cols else _show_df, use_container_width=True, hide_index=True)
         if len(_show_df):
             def _row_label(_idx):
                 _row = _sdf.loc[_idx]
