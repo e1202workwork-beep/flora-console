@@ -341,7 +341,7 @@ def _fill_casket_sheet(ws, row, customer):
     station = _s(row, "中轉站")
     station_addr = _s(row, "中轉站地址")
     station_hours = _s(row, "中轉站開放時間")
-    delivery_addr = station_addr.lstrip("Y ").strip() if station_addr else ""
+    delivery_addr = station_addr.lstrip("YN ").strip() if station_addr else ""
     delivery_addr = delivery_addr or _s(row, "送貨地址") or c("送貨地址", "地址")
     if station and station_hours:
         delivery_addr = f"{delivery_addr}（開放時間：{station_hours}）"
