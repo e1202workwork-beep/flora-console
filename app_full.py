@@ -1054,42 +1054,78 @@ if _show(2):
 if _show(3):
   with t3:
     st.subheader(T("orders"))
-    _sel = st.radio("選擇", ["銷售 — 其他產品 / 服務","銷售 — 棺材"], key="query_orders_sel")
-    for _sd, _label in [("Sales","銷售 — 其他產品 / 服務"),("Sales棺材","銷售 — 棺材")] if _sel=="銷售 — 其他產品 / 服務" else [("Sales棺材","銷售 — 棺材")]:
-        st.markdown("**"+_label+"**")
-        _sdf = st.session_state.get(f"dept_{_sd}")
-        if _sdf is None:
-            _dr = _drive_worksheet("get_worksheet", _sd)
-            if _dr and _dr.get("csv"):
-                import io as _io2
-                _sdf = ensure_workbench(pd.read_csv(_io2.StringIO(_dr["csv"]), dtype=str).fillna(""))
+    _sel = st.radio("選擇", ["銷售 — 其他產品 / 服務", "銷售 — 棺材"], horizontal=True, key="query_orders_sel")
+    _sd, _label = ("Sales", "銷售 — 其他產品 / 服務") if _sel == "銷售 — 其他產品 / 服務" else ("Sales棺材", "銷售 — 棺材")
+    st.markdown("**" + _label + "**")
+    _sdf = st.session_state.get(f"dept_{_sd}")
+    if _sdf is None:
+        _dr = _drive_worksheet("get_worksheet", _sd)
+        if _dr and _dr.get("csv"):
+            import io as _io2
+            _sdf = ensure_workbench(pd.read_csv(_io2.StringIO(_dr["csv"]), dtype=str).fillna(""))
+            st.session_state[f"dept_{_sd}"] = _sdf
+    if _sdf is not None and len(_sdf):
+        _sdf = _sdf.copy()
+        # Finance 要改到四項付款資料；舊表冇嘅欄位即時補上，儲存時一併寫回 Drive。
+        _pay_schema = ({"status": "Status", "date": "Paid date", "amount": "Paid Amount", "method": "Payment Method"}
+                       if _sd == "Sales" else
+                       {"status": "Paid", "date": "付款日期", "amount": "付款金額", "method": "付款方法"})
+        for _pc in _pay_schema.values():
+            if _pc not in _sdf.columns:
+                _sdf[_pc] = ""
+        def _is_paid(_row):
+            _status = str(_row.get(_pay_schema["status"], "") or "").strip().lower()
+            _paid_date = str(_row.get(_pay_schema["date"], "") or "").strip()
+            if _status in ("已付", "已付款", "paid", "y", "yes", "true"):
+                return True
+            if _status in ("未付", "未付款", "unpaid", "n", "no", "false"):
+                return False
+            return _paid_date not in ("", "None", "nan")
+        _paid_mask = _sdf.apply(_is_paid, axis=1)
+        _pf = st.selectbox("篩選已付 / 未付", ["全部", "已付", "未付"], key=f"payfilter_{_sd}")
+        _show_df = _sdf if _pf == "全部" else _sdf[_paid_mask if _pf == "已付" else ~_paid_mask]
+        st.dataframe(_show_df, use_container_width=True, hide_index=True)
+        if len(_show_df):
+            def _row_label(_idx):
+                _row = _sdf.loc[_idx]
+                _who = str(_row.get("Customer", "") or _row.get("客戶", "") or "").strip()
+                _inv = str(_row.get("Invoice No.", "") or _row.get("INV NO.", "") or "").strip()
+                _no = str(_row.get("No.", "") or "").strip()
+                return " · ".join(x for x in [f"No. {_no}" if _no else f"第 {_idx + 1} 列", _who, _inv] if x)
+            _edit_idx = st.selectbox("選擇要改付款資料嘅訂單", list(_show_df.index),
+                                     format_func=_row_label, key=f"payrow_{_sd}_{_pf}")
+            _new_status = st.selectbox("已付 / 未付", ["未付", "已付"],
+                                       index=1 if _is_paid(_sdf.loc[_edit_idx]) else 0,
+                                       key=f"pay_status_{_sd}_{_edit_idx}")
+            _cur_date_raw = str(_sdf.at[_edit_idx, _pay_schema["date"]] or "").strip()
+            _cur_date = pd.to_datetime(_cur_date_raw, errors="coerce")
+            _new_date = st.date_input("付款日期", value=None if pd.isna(_cur_date) else _cur_date.date(),
+                                      key=f"pay_date_{_sd}_{_edit_idx}")
+            _cur_amount = str(_sdf.at[_edit_idx, _pay_schema["amount"]] or "").strip()
+            _currencies = ["HKD", "USD", "RMB", "CNY", "JPY", "EUR"]
+            _cur_currency = next((c for c in _currencies if _cur_amount.upper().startswith(c)), "HKD")
+            _amount_only = _cur_amount[len(_cur_currency):].strip() if _cur_amount.upper().startswith(_cur_currency) else _cur_amount
+            _c1, _c2 = st.columns([1, 3])
+            _new_currency = _c1.selectbox("貨幣", _currencies, index=_currencies.index(_cur_currency),
+                                          key=f"pay_currency_{_sd}_{_edit_idx}")
+            _new_amount = _c2.text_input("付款金額", value=_amount_only,
+                                         key=f"pay_amount_{_sd}_{_edit_idx}").strip()
+            _methods = ["", "現金", "FPS", "銀行轉賬", "支票", "信用卡", "其他"]
+            _cur_method = str(_sdf.at[_edit_idx, _pay_schema["method"]] or "").strip()
+            if _cur_method and _cur_method not in _methods:
+                _methods.append(_cur_method)
+            _new_method = st.selectbox("付款方法", _methods, index=_methods.index(_cur_method),
+                                       key=f"pay_method_{_sd}_{_edit_idx}")
+            if st.button("儲存付款資料", key=f"paysave_{_sd}"):
+                _sdf.at[_edit_idx, _pay_schema["status"]] = _new_status
+                _sdf.at[_edit_idx, _pay_schema["date"]] = str(_new_date or "")
+                _sdf.at[_edit_idx, _pay_schema["amount"]] = f"{_new_currency} {_new_amount}".strip() if _new_amount else ""
+                _sdf.at[_edit_idx, _pay_schema["method"]] = _new_method
                 st.session_state[f"dept_{_sd}"] = _sdf
-        if _sdf is not None and len(_sdf):
-            _pf = st.selectbox("篩選已付 / 未付", ["全部","已付","未付"], key=f"payfilter_{_sd}")
-            _show_df = _sdf
-            _pc0 = next((c for c in ["Paid","Status","付款狀態"] if c in _sdf.columns), None)
-            if _pf != "全部" and _pc0:
-                _show_df = _sdf[_sdf[_pc0].astype(str).str.contains(_pf)]
-            st.dataframe(_show_df, use_container_width=True, hide_index=True)
-            _pay_cols = [c for c in ["Paid","Status","Paid date","Paid Amount","Payment Method","付款狀態","付款日期","付款金額","付款方法"] if c in _sdf.columns]
-            if _pay_cols:
-                _rn = st.number_input(_label+" 第幾列付款", min_value=1, max_value=len(_sdf), value=1, key=f"payrow_{_sd}")
-                for _pc in _pay_cols:
-                    _cur = str(_sdf.iloc[int(_rn)-1][_pc])
-                    if _pc in ("Paid","Status","付款狀態"):
-                        _nv = st.selectbox("已付 / 未付", ["未付","已付"], index=1 if _cur in ("已付","Paid","paid") else 0, key=f"pay_{_sd}_{_pc}_{_rn}")
-                    elif "date" in _pc.lower() or "日期" in _pc:
-                        _nv = str(st.date_input("付款日期", value=None, key=f"pay_{_sd}_{_pc}_{_rn}") or _cur)
-                    elif "Amount" in _pc or "金額" in _pc:
-                        _cc = st.selectbox("貨幣", ["HKD","USD","RMB","JPY","EUR"], key=f"paycur_{_sd}_{_rn}")
-                        _nv = _cc + " " + st.text_input("付款金額", value=_cur, key=f"pay_{_sd}_{_pc}_{_rn}")
-                    else:
-                        _nv = st.text_input(_pc, value=_cur, key=f"pay_{_sd}_{_pc}_{_rn}")
-                    _sdf.iat[int(_rn)-1, _sdf.columns.get_loc(_pc)] = _nv
-                if st.button("儲存付款資料", key=f"paysave_{_sd}"):
-                    st.session_state[f"dept_{_sd}"] = _sdf
-                    _drive_worksheet("save_worksheet", _sd, _sdf.to_csv(index=False))
-                    st.success("已儲存")
+                _drive_worksheet("save_worksheet", _sd, _sdf.to_csv(index=False))
+                _log_action("更新付款資料", f"{_label} · {_row_label(_edit_idx)} · {_new_status}")
+                st.success("已儲存")
+                st.rerun()
 if _show(4):
   with t4:
     st.subheader(T("login"))
@@ -1148,7 +1184,7 @@ if t7 is not None:
             "CRM": ("客戶資料", CRM_COLS),
             "價格表": ("價格表", ["類別","項目","價錢"]), "中轉站": ("中轉站", ["名稱","地址","電話","開放時間","備註"]), "月結": ("月結表", ["客戶","發票單號","訂單日期","發票日期","貨幣","金額","發貨日期","已付/未付","備註"]),
             "Marketing": ("Marketing 工作台 — 活動 / 名單 / 成效", ["宣傳活動", "日期", "渠道", "名單來源", "查詢數", "成交數", "成本", "備註"]),
-            "Finance": ("開訂單", __import__("finance_tools").FINANCE_COLS),
+            "Finance": ("報表", __import__("finance_tools").FINANCE_COLS),
             "Procurement": ("Procurement 工作台 — 供應商 / 採購 / 收貨", ["供應商", "項目", "報價", "採購單", "收貨狀態", "交貨日期", "付款狀態"]),
             "HR": ("HR 工作台 — 員工 / 考勤 / 假期 / MPF", ["員工", "部門", "出勤日數", "假期", "加班時數", "MPF", "通知會計出糧"]),
             "Admin": ("Admin 工作台 — 合約 / 審批 / 到期提醒", ["事項", "類別", "到期日", "負責人", "狀態", "提醒", "備註"]),
@@ -1979,10 +2015,10 @@ if t7 is not None:
                 _m2.metric(T("expense"), f"HK${_sum['支出']:,.0f}")
                 _m3.metric(T("balance"), f"HK${_sum['結餘']:,.0f}")
                 st.dataframe(_bs, use_container_width=True)
-                st.download_button(f"開訂單 {T('download_csv')}",
+                st.download_button(f"報表 {T('download_csv')}",
                                    data=_bs.to_csv(index=False).encode("utf-8-sig"),
                                    file_name="balance_sheet.csv", mime="text/csv", key="dl_bs_csv",
-                                   on_click=_log_action, args=("下載 開訂單 CSV", "balance_sheet.csv"))
+                                   on_click=_log_action, args=("下載報表 CSV", "balance_sheet.csv"))
                 st.subheader(T("receivables"))
                 _orders_src = st.session_state.get("orders_df")
                 if _orders_src is None or _orders_src.empty:

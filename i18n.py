@@ -96,7 +96,7 @@ STRINGS = {
     "payroll": {"繁體中文": "HR / Finance — 出糧計算", "简体中文": "HR / Finance — 出粮计算", "English": "HR / Finance — Payroll", "日本語": "HR / Finance — 給与計算", "한국어": "HR / Finance — 급여 계산"},
     "payroll_note": {"繁體中文": "HR 入考勤假期，Finance 計糧：基本薪金 + bonus + commission + special allowance − 扣減，MPF 各 5%（封頂 $1,500）。", "简体中文": "HR 入考勤假期，Finance 计粮：基本薪金 + bonus + commission + special allowance − 扣减，MPF 各 5%（封顶 $1,500）。", "English": "HR enters attendance/leave; Finance calculates pay: base + bonus + commission + special allowance − deductions, MPF 5% each (capped $1,500).", "日本語": "HR が勤怠を入力し、Finance が給与を計算します。", "한국어": "HR가 근태를 입력하고 Finance가 급여를 계산합니다."},
     "unpaid_total": {"繁體中文": "未收款總額", "简体中文": "未收款总额", "English": "Total unpaid", "日本語": "未回収合計", "한국어": "미수금 합계"},
-    "balance_sheet": {"繁體中文": "Finance — 開訂單（期間）", "简体中文": "Finance — 開訂單（期间）", "English": "Finance — Balance sheet (period)", "日本語": "Finance — 貸借対照表（期間）", "한국어": "Finance — 대차대조표 (기간)"},
+    "balance_sheet": {"繁體中文": "Finance — 報表（期間）", "简体中文": "Finance — 报表（期间）", "English": "Finance — Balance sheet (period)", "日本語": "Finance — 貸借対照表（期間）", "한국어": "Finance — 대차대조표 (기간)"},
     "bank_statement": {"繁體中文": "上載 bank statement（Excel / CSV）自動填入 Finance 表", "简体中文": "上传 bank statement（Excel / CSV）自动填入 Finance 表", "English": "Upload bank statement (Excel / CSV) to auto-fill the Finance table", "日本語": "銀行明細（Excel / CSV）をアップロード", "한국어": "은행 명세서 (Excel / CSV) 업로드"},
     "income": {"繁體中文": "收入", "简体中文": "收入", "English": "Income", "日本語": "収入", "한국어": "수입"},
     "expense": {"繁體中文": "支出", "简体中文": "支出", "English": "Expense", "日本語": "支出", "한국어": "지출"},
