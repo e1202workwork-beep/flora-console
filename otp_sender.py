@@ -23,7 +23,7 @@ def otp_email_configured():
     return bool(_secret("APPS_SCRIPT_UPLOAD_URL") and _secret("APPS_SCRIPT_UPLOAD_TOKEN"))
 
 
-def send_otp_email(email, code):
+def send_otp_email(email, code, lang="繁體中文"):
     """成功回傳 (True, ''), 失敗回傳 (False, 錯誤訊息)。永遠唔好整冧個 app。"""
     url = _secret("APPS_SCRIPT_UPLOAD_URL")
     token = _secret("APPS_SCRIPT_UPLOAD_TOKEN")
@@ -34,7 +34,7 @@ def send_otp_email(email, code):
         r = requests.post(
             url,
             json={"token": token, "action": "send_otp",
-                  "email": email.strip().lower(), "code": str(code)},
+                  "email": email.strip().lower(), "code": str(code), "lang": lang},
             timeout=30,
         )
         data = r.json()

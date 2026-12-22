@@ -77,7 +77,7 @@ def casket_breakdown(row):
     mirror = _s(row, "瞻仰鏡架", "瞻仰鏡架$")
     plate = _s(row, "名牌", "名牌$")
     cover = _s(row, "棺材保護套", "保護套$", "棺材保護套$")
-    transfer = _s(row, "轉運站/送貨", "轉運站/送貨地址$", "轉運站")
+    transfer = _s(row, "中轉站", "轉運站/送貨", "轉運站/送貨地址$", "轉運站")
     warnings = []
 
     def price(table, choice, label):
@@ -97,7 +97,7 @@ def casket_breakdown(row):
         ("瞻仰鏡架", mirror, price(MIRROR_PRICE, mirror, "瞻仰鏡架")),
         ("名牌", plate, NAMEPLATE_PRICE if plate and plate != "不要" else 0),
         ("棺材保護套", cover, price(COVER_PRICE, cover, "保護套")),
-        ("中轉站", transfer, TRANSFER_PRICE if transfer == "需要" else 0),
+        ("中轉站", transfer, TRANSFER_PRICE if transfer else 0),
     ]
     unit = sum(p for _, _, p in lines)
     if style_p == 2100:
@@ -308,3 +308,336 @@ def casket_production_html(rows):
         "<div class='sign'><div>Authorized Signature / Stamp</div>"
         "<div>客人簽署及公司蓋印<br><br>收貨日期:</div></div>")
     return _doc("生產單 / 送貨清單", body)
+
+
+# --- 跟用戶 template 出 Excel + PDF ---
+# 用戶 template (lahk_inv_template.xlsx) 冇 {{}} 標記, 入面係連去外部
+# workbook 嘅 VLOOKUP/INDEX 公式 ([1]customer / [1]棺checklist), 喺
+# AllDesk 下載落嚟會全部斷晒, 仲留住舊單號。呢度按 template 固定格位
+# 將選中嗰張單嘅資料直接填入, 版式/字體/圖片/付款指示原封不動保留,
+# 只清走外部公式同雜項格。Template 本身唔入公開 repo (有銀行資料),
+# 由 app 上載一次存 Drive Confidential, 之後自動載入。
+
+def _parse_date(value):
+    import datetime as _dt
+    text = _s({"v": value}, "v")
+    if not text:
+        return ""
+    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d", "%Y/%m/%d", "%d/%m/%Y"):
+        try:
+            return _dt.datetime.strptime(text[:19], fmt)
+        except ValueError:
+            continue
+    return text
+
+
+def _fill_casket_sheet(ws, row, customer):
+    customer = customer or {}
+    def c(*keys):
+        return _s(customer, *keys)
+    lines, unit, _warnings = casket_breakdown(row)
+    price = {label: p for label, _choice, p in lines}
+    qty = _num(_s(row, "數量"), 1) or 1
+    station = _s(row, "中轉站")
+    station_addr = _s(row, "中轉站地址")
+    station_hours = _s(row, "中轉站開放時間")
+    delivery_addr = station_addr or _s(row, "送貨地址") or c("送貨地址", "地址")
+    if station and station_hours:
+        delivery_addr = f"{delivery_addr}（開放時間：{station_hours}）"
+    deceased = _s(row, "先人名字")
+    values = {
+        "D9": c("英文公司名稱", "客戶名稱") or _s(row, "客戶", "Customer"),
+        "D10": c("英文地址", "地址") or _s(row, "Address", "地址"),
+        "L9": _parse_date(_s(row, "Date of INV", "訂購日期")),
+        "L10": _s(row, "INV NO.", "Invoice No."),
+        "D12": c("國家/地區") or _s(row, "Country"),
+        "D13": _s(row, "電話", "聯絡電話", "Tel") or c("電話", "聯絡電話"),
+        "D14": c("電郵") or _s(row, "Email"),
+        "D15": _s(row, "聯絡人", "Attn") or c("聯絡人"),
+        "L16": qty,
+        "C20": _s(row, "款式"),
+        "H20": f"先人名: {deceased}" if deceased else "",
+        "K20": unit,
+        "L20": qty,
+        "C22": _s(row, "箱形", "箱形$"),
+        "D22": _s(row, "尺寸", "尺寸$"),
+        "E22": _s(row, "把手"),
+        "F22": _s(row, "瞻仰鏡架", "瞻仰鏡架$"),
+        "G22": _s(row, "名牌", "名牌$"),
+        "I22": _s(row, "襯布"),
+        "C25": _s(row, "款式"),
+        "E25": f"HKD {price.get(_s(row, '款式'), 0):,.0f}" if price.get(_s(row, "款式")) else "不適用",
+        "E26": f"HKD {price.get('箱形', 0):,.0f}" if price.get("箱形") else "不適用",
+        "E27": f"HKD {price.get('尺寸', 0):,.0f}" if price.get("尺寸") else "不適用",
+        "E28": f"HKD {price.get('瞻仰鏡架', 0):,.0f}" if price.get("瞻仰鏡架") else "不適用",
+        # 名牌跟系統實際計價 (100), 唔跟 template 原公式寫死嘅 150,
+        # 免明細同總額對唔上; 要改 150 係價格決定, 待用戶確認。
+        "E29": f"HKD {price.get('名牌', 0):,.0f}" if price.get("名牌") else "不適用",
+        "E30": f"HKD {TRANSFER_PRICE:,.0f}" if station else "不適用",
+        "E31": "不適用",  # 加急收費方式未定, 唔擅自計
+        "E32": "不適用",
+        "C34": "提貨資料" if station else "送貨資料",
+        "H34": "提貨日期" if station else "送貨日期",
+        "D35": c("中文公司名稱", "客戶名稱") or _s(row, "客戶", "Customer"),
+        "H35": _parse_date(_s(row, "提貨日期") if station and _s(row, "提貨日期") else _s(row, "送貨日期")),
+        "D36": _s(row, "聯絡人") or c("聯絡人") or "後補",
+        "D37": _s(row, "電話", "聯絡電話") or c("聯絡電話", "電話") or "後補",
+        "D38": delivery_addr,
+        "C39": "時間:" if _s(row, "時間", "時間 (如有)") else "",
+        "D39": _s(row, "時間", "時間 (如有)"),
+        # 清走外部公式雜項格, 唔好留舊單資料
+        "K29": "", "L29": "", "C33": "", "D33": "", "E33": "", "F33": "",
+        "G33": "", "I33": "", "N36": "", "N37": "", "N39": "", "D41": "",
+    }
+    for coord, value in values.items():
+        ws[coord] = value
+    ws["M20"] = "=K20*L20"
+    ws["M40"] = "=SUM(M20:M39)"
+    return unit * qty
+
+
+def fill_invoice_template(template_bytes, rows, customer=None, dept="Sales棺材"):
+    """回傳 (xlsx_bytes, total)。棺材 template 一頁一副棺, 多行自動開多頁。"""
+    import io as _io
+    import openpyxl as _op
+    wb = _op.load_workbook(_io.BytesIO(template_bytes))
+    total = 0.0
+    if dept == "Sales棺材":
+        base = wb.active
+        sheets = [base]
+        for _ in rows[1:]:
+            sheets.append(wb.copy_worksheet(base))
+        for i, (ws, row) in enumerate(zip(sheets, rows)):
+            if i:
+                ws.title = f"{base.title}-{i + 1}"[:31]
+            total += _fill_casket_sheet(ws, row, customer)
+    else:
+        # 其他部門 template: {{欄名}} 同常用別名標記填入第一行資料
+        row = rows[0] if rows else {}
+        aliases = dict(row)
+        aliases.update({"客戶": _s(row, "Customer", "客戶"),
+                        "發票編號": _s(row, "Invoice No.", "INV NO."),
+                        "發票日期": _s(row, "Invoice Date", "Date of INV")})
+        for ws in wb.worksheets:
+            for cells in ws.iter_rows():
+                for cell in cells:
+                    if isinstance(cell.value, str) and "{{" in cell.value:
+                        text = cell.value
+                        for key, value in aliases.items():
+                            text = text.replace("{{" + str(key) + "}}", str(value or ""))
+                        cell.value = text
+        total = sum(service_line_amount(r) for r in rows)
+    out = _io.BytesIO()
+    wb.save(out)
+    return out.getvalue(), total
+
+
+def _cell_display(ws, cell, depth=0):
+    import datetime as _dt
+    import re as _re
+    value = cell.value
+    if value is None:
+        return ""
+    if isinstance(value, str) and value.startswith("="):
+        if depth > 3:
+            return ""
+        expr = value[1:].strip()
+        m = _re.fullmatch(r"([A-Z]+\d+)", expr)
+        if m:
+            return _cell_display(ws, ws[m.group(1)], depth + 1)
+        m = _re.fullmatch(r"([A-Z]+\d+)\s*\*\s*([A-Z]+\d+)", expr)
+        if m:
+            a = _num(_cell_display(ws, ws[m.group(1)], depth + 1))
+            b = _num(_cell_display(ws, ws[m.group(2)], depth + 1))
+            return f"{a * b:,.0f}"
+        m = _re.fullmatch(r"SUM\(([A-Z]+)(\d+):([A-Z]+)(\d+)\)", expr, _re.I)
+        if m:
+            col, r1, r2 = m.group(1), int(m.group(2)), int(m.group(4))
+            return f"{sum(_num(_cell_display(ws, ws[f'{col}{r}'], depth + 1)) for r in range(r1, r2 + 1)):,.0f}"
+        return ""
+    if isinstance(value, (_dt.datetime, _dt.date)):
+        return value.strftime("%Y-%m-%d")
+    if isinstance(value, float) and value == int(value):
+        return f"{value:,.0f}"
+    return str(value).replace("\\n", "\n")
+
+
+def workbook_to_pdf(xlsx_bytes):
+    """將填好嘅 template workbook 按原版式 (欄寬/行高/合併格/字體/
+    對齊/邊框/圖片) 渲染成 PDF, 同 Excel 下載同一份內容。"""
+    import io as _io
+    import openpyxl as _op
+    from openpyxl.utils import get_column_letter, range_boundaries
+    from reportlab.lib.pagesizes import A4
+    from reportlab.pdfbase import pdfmetrics
+    from reportlab.pdfbase.cidfonts import UnicodeCIDFont
+    from reportlab.pdfgen import canvas as _canvas
+    # 內嵌繁中字型 (Noto Sans TC 子集, OFL), 唔靠睇 PDF 嗰部機有冇中文字型
+    import os as _os
+    font = "MSung-Light"
+    _font_path = _os.path.join(_os.path.dirname(_os.path.abspath(__file__)),
+                               "fonts", "NotoSansTC-subset.ttf")
+    try:
+        from reportlab.pdfbase.ttfonts import TTFont
+        pdfmetrics.registerFont(TTFont("NotoSansTC", _font_path))
+        font = "NotoSansTC"
+    except Exception:
+        try:
+            pdfmetrics.registerFont(UnicodeCIDFont("MSung-Light"))
+        except Exception:
+            pass
+    wb = _op.load_workbook(_io.BytesIO(xlsx_bytes))
+    out = _io.BytesIO()
+    page_w, page_h = A4
+    pdf = _canvas.Canvas(out, pagesize=A4)
+    for ws in wb.worksheets:
+        min_col, min_row, max_col, max_row = 1, 1, 13, 63
+        if ws.print_area:
+            try:
+                min_col, min_row, max_col, max_row = range_boundaries(
+                    str(ws.print_area).split("!")[-1].replace("'", ""))
+            except Exception:
+                pass
+        else:
+            max_col, max_row = ws.max_column, ws.max_row
+        widths = []
+        for col in range(min_col, max_col + 1):
+            dim = ws.column_dimensions.get(get_column_letter(col))
+            widths.append(((dim.width if dim and dim.width else 8.43) * 7 + 5))
+        heights = []
+        for row in range(min_row, max_row + 1):
+            dim = ws.row_dimensions.get(row)
+            heights.append(dim.height if dim and dim.height else 15)
+        margin = 28
+        scale = min((page_w - 2 * margin) / sum(widths),
+                    (page_h - 2 * margin) / sum(heights), 1.0)
+        x0 = (page_w - sum(widths) * scale) / 2
+        y_top = page_h - margin
+        xs = [x0]
+        for w in widths:
+            xs.append(xs[-1] + w * scale)
+        ys = [y_top]
+        for h in heights:
+            ys.append(ys[-1] - h * scale)
+        merged = {}
+        covered = set()
+        for rng in ws.merged_cells.ranges:
+            merged[(rng.min_row, rng.min_col)] = rng
+            for r in range(rng.min_row, rng.max_row + 1):
+                for c in range(rng.min_col, rng.max_col + 1):
+                    if (r, c) != (rng.min_row, rng.min_col):
+                        covered.add((r, c))
+        for img in getattr(ws, "_images", []):
+            try:
+                anchor = img.anchor._from
+                data = img._data() if callable(getattr(img, "_data", None)) else None
+                if data:
+                    from reportlab.lib.utils import ImageReader
+                    pdf.drawImage(ImageReader(_io.BytesIO(data)),
+                                  xs[anchor.col] + anchor.colOff / 9525 * scale,
+                                  ys[anchor.row] - anchor.rowOff / 9525 * scale - img.height * scale,
+                                  width=img.width * scale, height=img.height * scale,
+                                  mask="auto", preserveAspectRatio=True)
+            except Exception:
+                pass
+        for r in range(min_row, max_row + 1):
+            for c in range(min_col, max_col + 1):
+                if (r, c) in covered:
+                    continue
+                cell = ws.cell(row=r, column=c)
+                rng = merged.get((r, c))
+                c2 = rng.max_col if rng else c
+                r2 = rng.max_row if rng else r
+                x, y = xs[c - min_col], ys[r2 - min_row + 1]
+                w = xs[c2 - min_col + 1] - x
+                h = ys[r - min_row] - y
+                fill = getattr(cell.fill, "fgColor", None)
+                if fill is not None and getattr(fill, "rgb", None) not in (None, "00000000"):
+                    try:
+                        rgb = str(fill.rgb)[-6:]
+                        pdf.setFillColorRGB(int(rgb[0:2], 16) / 255,
+                                            int(rgb[2:4], 16) / 255,
+                                            int(rgb[4:6], 16) / 255)
+                        pdf.rect(x, y, w, h, stroke=0, fill=1)
+                    except Exception:
+                        pass
+                border = cell.border
+                pdf.setStrokeColorRGB(0.4, 0.4, 0.4)
+                pdf.setLineWidth(0.5)
+                if border.left and border.left.style:
+                    pdf.line(x, y, x, y + h)
+                if border.right and border.right.style:
+                    pdf.line(x + w, y, x + w, y + h)
+                if border.top and border.top.style:
+                    pdf.line(x, y + h, x + w, y + h)
+                if border.bottom and border.bottom.style:
+                    pdf.line(x, y, x + w, y)
+                text = _cell_display(ws, cell)
+                if not text:
+                    continue
+                try:
+                    if str(cell.font.color.rgb) == "FFFFFFFF":
+                        continue  # 白字格 (template 內部數量格), 唔出 PDF
+                except Exception:
+                    pass
+                size = max(6, (cell.font.size or 11) * scale) if cell.font else 9
+                pdf.setFont(font, size)
+                pdf.setFillColorRGB(0, 0, 0)
+                try:
+                    _rgb = str(cell.font.color.rgb)
+                    if len(_rgb) == 8 and _rgb != "00000000":
+                        pdf.setFillColorRGB(int(_rgb[2:4], 16) / 255,
+                                            int(_rgb[4:6], 16) / 255,
+                                            int(_rgb[6:8], 16) / 255)
+                except Exception:
+                    pass
+                # Excel 冇開自動換行嘅格, 文字會溢入右邊空格, PDF 照跟
+                if not (cell.alignment and cell.alignment.wrap_text):
+                    if cell.alignment and cell.alignment.horizontal == "right":
+                        _ext = c
+                        while _ext > min_col and not _cell_display(ws, ws.cell(row=r, column=_ext - 1)):
+                            _ext -= 1
+                        w = xs[c2 - min_col + 1] - xs[_ext - min_col]
+                        x = xs[_ext - min_col]
+                    else:
+                        _ext = c2
+                        while _ext < max_col and not _cell_display(ws, ws.cell(row=r, column=_ext + 1)):
+                            _ext += 1
+                        w = xs[_ext - min_col + 1] - x
+                align = cell.alignment.horizontal if cell.alignment else None
+                lines = []
+                _wrap = bool(cell.alignment and cell.alignment.wrap_text)
+                for part in text.split("\n"):
+                    line = ""
+                    for ch in part:
+                        if pdfmetrics.stringWidth(line + ch, font, size) > w - 4 and line:
+                            if _wrap:
+                                lines.append(line)
+                                line = ch
+                            else:
+                                break
+                        else:
+                            line += ch
+                    lines.append(line)
+                line_h = size * 1.25
+                start_y = y + h - line_h
+                if cell.alignment and cell.alignment.vertical == "center":
+                    start_y = y + (h + len(lines) * line_h) / 2 - line_h
+                for i, line in enumerate(lines[:max(1, int(h / line_h) + 1)]):
+                    tw = pdfmetrics.stringWidth(line, font, size)
+                    tx = x + 2
+                    if align == "center":
+                        tx = x + (w - tw) / 2
+                    elif align == "right":
+                        tx = x + w - tw - 2
+                    if cell.font and cell.font.bold:
+                        _t = pdf.beginText(tx, start_y - i * line_h)
+                        _t.setFont(font, size)
+                        _t.setTextRenderMode(2)
+                        _t.textLine(line)
+                        pdf.drawText(_t)
+                    else:
+                        pdf.drawString(tx, start_y - i * line_h, line)
+        pdf.showPage()
+    pdf.save()
+    return out.getvalue()

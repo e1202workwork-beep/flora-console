@@ -63,7 +63,7 @@ def is_allowed(email, folder):
     return folder in _whitelist().get(email.strip().lower(), [])
 
 
-def request_otp(email, folder="confidential", demo_mode=True):
+def request_otp(email, folder="confidential", demo_mode=True, lang="繁體中文"):
     """Step 1-3: 核對白名單 -> 限速 -> 產生 OTP -> 寄出 (demo 時回傳 code 方便測試)"""
     email = email.strip().lower()
     now = _now()
@@ -100,7 +100,7 @@ def request_otp(email, folder="confidential", demo_mode=True):
     try:
         from otp_sender import otp_email_configured, send_otp_email
         if otp_email_configured():
-            sent, err = send_otp_email(email, code)
+            sent, err = send_otp_email(email, code, lang)
             if sent:
                 _audit("otp_emailed", email, folder, "驗證碼已寄去 email")
                 return {"ok": True, "emailed": True,

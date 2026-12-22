@@ -10,3 +10,4 @@ google-auth>=2.0
 requests>=2.0
 SpeechRecognition>=3.10
 pypdf
+reportlab>=4.0
