@@ -479,6 +479,10 @@ def workbook_to_pdf(xlsx_bytes):
     _font_path = _os.path.join(_os.path.dirname(_os.path.abspath(__file__)),
                                "fonts", "NotoSansTC-subset.ttf")
     try:
+        if not _os.path.exists(_font_path):
+            import urllib.request as _ur
+            _os.makedirs(_os.path.dirname(_font_path), exist_ok=True)
+            _ur.urlretrieve("https://github.com/google/fonts/raw/main/ofl/notosanstc/NotoSansTC%5Bwght%5D.ttf", _font_path)
         from reportlab.pdfbase.ttfonts import TTFont
         pdfmetrics.registerFont(TTFont("NotoSansTC", _font_path))
         font = "NotoSansTC"
