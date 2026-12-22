@@ -724,7 +724,7 @@ def workbook_to_pdf(xlsx_bytes):
                                        start_y - i * line_h, _amt)
                     elif cell.font and cell.font.bold:
                         pdf.drawString(tx, start_y - i * line_h, line)
-                        pdf.drawString(tx + size * 0.045, start_y - i * line_h, line)
+                        pass
                     else:
                         pdf.drawString(tx, start_y - i * line_h, line)
                     if cell.font and cell.font.underline:
