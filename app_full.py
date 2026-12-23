@@ -1427,7 +1427,7 @@ if t7 is not None:
             (_top2.download_button if (_d!="Finance" or st.session_state.get("fin_page")=="錄入報表") else (lambda *a,**k: None))("⬇ " + _tr("下載 CSV") + " (" + _DL_NAME.get(_d, "worksheet") + ")", use_container_width=True, data=st.session_state[_key].to_csv(index=False).encode("utf-8-sig"),
                                   file_name=_dl_file(_d), mime="text/csv", key=f"dl_top_{_d}",
                                   on_click=_log_action, args=(f"下載 {_d} CSV", f"{_d}.csv"))
-            _bank_top = _top3.file_uploader(_tr("上載銀行月結單 (PDF)"), type=["pdf"], key=f"bank_top_{_d}") if _d == "Finance" else None
+            _bank_top = _top3.file_uploader(_tr("上載銀行月結單 (PDF)"), type=["pdf"], key=f"bank_top_{_d}") if _d == "Finance" and st.session_state.get("fin_page")=="錄入報表" else None
             if _bank_top is not None and st.session_state.get("bank_seen") != (_bank_top.name, _bank_top.size):
                 st.session_state.bank_seen = (_bank_top.name, _bank_top.size)
                 try:
