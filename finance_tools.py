@@ -81,7 +81,24 @@ def map_bank_statement(raw):
             "收入": float(income), "支出": float(expense),
             "Invoice": "", "收款狀態": "", "到期日": "", "備註": "",
         })
-    return pd.DataFrame(out, columns=FINANCE_COLS)
+    merged=[]
+    for row in out:
+        found=None
+        for m in merged:
+            if m["yy"]==row["yy"] and m["mm"]==row["mm"] and m["dd"]==row["dd"]:
+                for c in FINANCE_COLS[10:27]:
+                    if row.get(c) not in ("",None):
+                        for c2 in FINANCE_COLS[10:27]:
+                            if m.get(c2) not in ("",None) and abs(float(m[c2])+float(row[c]))<0.01:
+                                found=m
+        if found:
+            for c in FINANCE_COLS[10:27]:
+                if row.get(c) not in ("",None): found[c]=row[c]
+            found["description"]=(str(found["description"])+" / "+str(row["description"])).strip(" /")
+            found["balance"]=sum(float(found[c]) for c in FINANCE_COLS[10:] if str(found.get(c,"")).strip() not in ("","nan"))
+        else:
+            merged.append(row)
+    return pd.DataFrame(merged, columns=FINANCE_COLS)
 
 
 def parse_bank_statement_pdf(data):
@@ -124,4 +141,21 @@ def parse_bank_statement_pdf(data):
         row.update({"yy": _year, "mm": {"Jan":1,"Feb":2,"Mar":3,"Apr":4,"May":5,"Jun":6,"Jul":7,"Aug":8,"Sep":9,"Oct":10,"Nov":11,"Dec":12}[r["mm"]], "dd": r["dd"], "p/r": "r" if amt >= 0 else "p",
                     "balance": round(amt,2), "description": re.sub(r"\s*[\d,]+\.\d{2}\s*"," ",r["desc"]).strip(), r.get("account","Bank Saving HKD"): round(amt,2)})
         out.append(row)
-    return pd.DataFrame(out, columns=FINANCE_COLS)
+    merged=[]
+    for row in out:
+        found=None
+        for m in merged:
+            if m["yy"]==row["yy"] and m["mm"]==row["mm"] and m["dd"]==row["dd"]:
+                for c in FINANCE_COLS[10:27]:
+                    if row.get(c) not in ("",None):
+                        for c2 in FINANCE_COLS[10:27]:
+                            if m.get(c2) not in ("",None) and abs(float(m[c2])+float(row[c]))<0.01:
+                                found=m
+        if found:
+            for c in FINANCE_COLS[10:27]:
+                if row.get(c) not in ("",None): found[c]=row[c]
+            found["description"]=(str(found["description"])+" / "+str(row["description"])).strip(" /")
+            found["balance"]=sum(float(found[c]) for c in FINANCE_COLS[10:] if str(found.get(c,"")).strip() not in ("","nan"))
+        else:
+            merged.append(row)
+    return pd.DataFrame(merged, columns=FINANCE_COLS)
