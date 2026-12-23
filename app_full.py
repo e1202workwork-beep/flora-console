@@ -1545,7 +1545,7 @@ if t7 is not None:
                          "英文": ["客戶名稱","地址","地址2","中文公司名稱","簡體公司名稱","簡體地址"]}[_lang_view]
                 st.session_state["crm_hide_cols"] = _hide
                 _all_cols = [c for c in _all_cols if c not in _hide]
-            _show_cols = st.multiselect(_tr("顯示欄位"), _all_cols,
+            _show_cols = st.multiselect if (_d!="Finance" or st.session_state.get("fin_page")=="錄入報表") else (lambda *a,**k: _all_cols)(_tr("顯示欄位"), _all_cols,
                                         default=_all_cols, key=f"showcols_{_d}_{abs(hash(tuple(_all_cols)))%999999}", format_func=_col_label)
             if _d not in ("CRM","月結","價格表","Sales","Sales棺材") and (_d!="Finance" or st.session_state.get("fin_page")=="交易的附件上傳"):
                 st.markdown("**" + T("tx_attachments") + "**")
