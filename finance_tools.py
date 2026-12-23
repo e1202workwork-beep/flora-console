@@ -55,10 +55,79 @@ def _find_col(cols, keywords):
     return None
 
 
+
+_BANK_COLS = [c for c in FINANCE_COLS if c.startswith("Bank ")]
+_MONTHS = {m: i + 1 for i, m in enumerate(
+    ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"])}
+
+
+def _row_balance(row):
+    """balance 欄 = 由 Director RMB 起加到尾 (Eric 2026-12-23), 唔係銀行結餘。"""
+    total = 0.0
+    for c in FINANCE_COLS[10:]:
+        try:
+            total += float(str(row.get(c, "")).replace(",", "") or 0)
+        except (TypeError, ValueError):
+            pass
+    return round(total, 2)
+
+
+def _account_for(ccy, kind):
+    ccy = "RMB" if ccy == "CNY" else ccy
+    if ccy == "HKD":
+        return "Bank Current HKD" if kind == "current" else "Bank Saving HKD"
+    if ccy == "USD" and kind == "time":
+        return "Bank Time USD"
+    return f"Bank Saving/Current {ccy}"
+
+
+def _merge_internal_transfers(rows):
+    """同日、等額反向、唔同銀行欄、描述有共同字眼 = 內部轉賬, 合埋一行。
+    同一欄嘅入/出 (例如支票入同出) 唔合併, 各自保留。"""
+    import re
+    merged, used = [], [False] * len(rows)
+    for i, row in enumerate(rows):
+        if used[i]:
+            continue
+        used[i] = True
+        partner = None
+        row_bank = [(c, float(row[c])) for c in _BANK_COLS
+                    if str(row.get(c, "")).strip() not in ("", "nan")]
+        if len(row_bank) == 1:
+            col, amt = row_bank[0]
+            words = {w for w in re.findall(r"[A-Za-z]{4,}", str(row.get("description", "")).upper())}
+            for j in range(i + 1, len(rows)):
+                if used[j]:
+                    continue
+                other = rows[j]
+                if (other["yy"], other["mm"], other["dd"]) != (row["yy"], row["mm"], row["dd"]):
+                    continue
+                other_bank = [(c, float(other[c])) for c in _BANK_COLS
+                              if str(other.get(c, "")).strip() not in ("", "nan")]
+                if len(other_bank) != 1:
+                    continue
+                ocol, oamt = other_bank[0]
+                if ocol == col or abs(amt + oamt) > 0.005:
+                    continue
+                owords = {w for w in re.findall(r"[A-Za-z]{4,}", str(other.get("description", "")).upper())}
+                if words & owords:
+                    partner = j
+                    break
+        if partner is not None:
+            used[partner] = True
+            other = rows[partner]
+            for c in _BANK_COLS:
+                if str(other.get(c, "")).strip() not in ("", "nan"):
+                    row[c] = other[c]
+            if other.get("description") and other["description"] not in str(row.get("description", "")):
+                row["description"] = (str(row.get("description", "")) + " / " + other["description"]).strip(" /")
+            row["balance"] = _row_balance(row)
+        merged.append(row)
+    return merged
+
+
 def map_bank_statement(raw):
-    """銀行月結單 (Excel/CSV) 對欄入 Finance 表格式。
-    認日期/date、金額/amount/balance變動、收入/credit/deposit、支出/debit/withdrawal、
-    項目/description/details/備註。金額正數入收入, 負數入支出。"""
+    """銀行月結單 (Excel/CSV) 對欄入 Finance 表格式 (FINANCE_COLS)。"""
     cols = list(raw.columns)
     date_c = _find_col(cols, ["日期", "date"])
     desc_c = _find_col(cols, ["項目", "description", "details", "備註", "particular"])
@@ -75,87 +144,158 @@ def map_bank_statement(raw):
         if amount_c is not None:
             amt = pd.to_numeric(pd.Series([r[amount_c]]), errors="coerce").fillna(0).iloc[0]
             income, expense = (amt, 0.0) if amt >= 0 else (0.0, -amt)
-        out.append({
-            "日期": r[date_c] if date_c else "",
-            "項目": r[desc_c] if desc_c else "",
-            "收入": float(income), "支出": float(expense),
-            "Invoice": "", "收款狀態": "", "到期日": "", "備註": "",
+        amt = round(float(income) - float(expense), 2)
+        if amt == 0:
+            continue
+        when = pd.to_datetime(r[date_c], errors="coerce") if date_c else pd.NaT
+        row = {c: "" for c in FINANCE_COLS}
+        row.update({
+            "yy": int(when.year) if pd.notna(when) else "",
+            "mm": int(when.month) if pd.notna(when) else "",
+            "dd": int(when.day) if pd.notna(when) else "",
+            "p/r": "r" if amt >= 0 else "p",
+            "description": str(r[desc_c]).strip() if desc_c else "",
+            "Bank Saving HKD": amt,
         })
-    merged=[]
-    for row in out:
-        found=None
-        for m in merged:
-            if m["yy"]==row["yy"] and m["mm"]==row["mm"] and m["dd"]==row["dd"]:
-                for c in FINANCE_COLS[10:27]:
-                    if row.get(c) not in ("",None):
-                        for c2 in FINANCE_COLS[10:27]:
-                            if m.get(c2) not in ("",None) and (abs(float(m[c2])+float(row[c]))<0.01 or float(m[c2])*float(row[c])<0):
-                                found=m
-        if found:
-            for c in FINANCE_COLS[10:27]:
-                if row.get(c) not in ("",None): found[c]=row[c]
-            found["description"]=(str(found["description"])+" / "+str(row["description"])).strip(" /")
-            found["balance"]=sum(float(found[c]) for c in FINANCE_COLS[10:] if str(found.get(c,"")).strip() not in ("","nan"))
+        row["balance"] = _row_balance(row)
+        out.append(row)
+    return pd.DataFrame(_merge_internal_transfers(out), columns=FINANCE_COLS)
+
+
+def _parse_statement_lines(lines, stmt_year, stmt_month):
+    """逐行讀月結單 (layout 文字, 保留欄位位置)。
+
+    - 表頭定 currency/account: HKD Statement Savings -> Bank Saving HKD;
+      之後 Current 冇寫 currency 就跟上一個表 (HKD -> Bank Current HKD)。
+    - Foreign Currency Savings 之下每行開頭有 CCY (USD/CNY/...),
+      入返 Bank Saving/Current <CCY> (CNY -> RMB); 冇 CCY 嘅行跟上一個 CCY。
+    - Deposit/Withdrawal 欄位靠表頭位置分; Balance 欄金額唔入表。
+    - 同日多筆各自一行, 唔再淨額合埋; B/F、C/F、Transaction Summary、
+      Credit Interest Accrued 唔入表。
+    """
+    import re
+    date_re = re.compile(r"^\s*(?:(JPY|USD|RMB|CNY|AUD|GBP|CAD|EUR|HKD)\s+)?"
+                         r"(\d{1,2})\s+(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\b\s*(.*)")
+    amt_re = re.compile(r"[\d,]+\.\d{2}")
+    ccy_re = re.compile(r"\b(JPY|USD|RMB|CNY|AUD|GBP|CAD|EUR|HKD)\b")
+    rows = []
+    ccy, kind, account = "HKD", "saving", "Bank Saving HKD"
+    foreign = False
+    cur_date = None          # (yy, mm, dd)
+    desc_parts = []
+    col_pos = None           # (deposit_x, withdrawal_x, balance_x)
+    in_activities = not any("ACTIVITIES" in ln.upper() for ln in lines)
+
+    for line in lines:
+        stripped = line.strip()
+        low = stripped.lower()
+        if not stripped:
+            continue
+        if "integrated account activities" in low:
+            in_activities = True
+            desc_parts = []
+            continue
+        if not in_activities:
+            continue
+        # 欄位表頭
+        if "deposit" in low and "withdrawal" in low and "balance" in low:
+            col_pos = (line.find("Deposit"), line.find("Withdrawal"), line.find("Balance"))
+            desc_parts = []
+            continue
+        # 表頭 / 戶口段落
+        if "foreign currency" in low and ("saving" in low or "current" in low):
+            foreign = True
+            kind = "current" if "current" in low and "saving" not in low else "saving"
+            m = ccy_re.search(stripped.upper())
+            if m:
+                ccy = m.group(1)
+                account = _account_for(ccy, kind)
+            desc_parts = []
+            continue
+        if re.match(r"^(HKD|JPY|USD|RMB|CNY|AUD|GBP|CAD|EUR)?\s*(statement\s+)?(savings?|current|time deposit)\b", low) \
+                and not date_re.match(stripped):
+            m = ccy_re.search(stripped.upper())
+            if m:
+                ccy = m.group(1)          # 冇寫 currency 就跟上一個表
+            kind = "current" if "current" in low else "time" if "time" in low else "saving"
+            foreign = ccy != "HKD"
+            account = _account_for(ccy, kind)
+            desc_parts = []
+            continue
+        if low.startswith("transaction summary") or "credit interest accrued" in low:
+            desc_parts = []
+            continue
+        if low.startswith("your total relationship") or low.startswith("*"):
+            desc_parts = []
+            continue
+
+        m = date_re.match(line)
+        text_end = col_pos[0] if col_pos else len(line)
+        if m:
+            if m.group(1):                # 外幣段每行開頭嘅 CCY
+                ccy = m.group(1)
+                foreign = ccy != "HKD"
+                account = _account_for(ccy, "saving" if foreign else kind)
+            mm = _MONTHS[m.group(3)]
+            yy = stmt_year - 1 if (mm == 12 and stmt_month == 1) else stmt_year
+            cur_date = (yy, mm, int(m.group(2)))
+            desc_parts = []
+            desc_text = line[:text_end]
+            desc_text = date_re.sub(lambda mm_: mm_.group(4), desc_text, count=1) \
+                if date_re.match(desc_text) else desc_text
         else:
-            merged.append(row)
-    return pd.DataFrame(merged, columns=FINANCE_COLS)
+            desc_text = line[:text_end]
+        desc_text = amt_re.sub(" ", desc_text)
+        desc_text = re.sub(r"\s+", " ", desc_text).strip(" /")
+        # 描述入面嘅戶口號碼等唔郁; 只清走表頭殘字
+        if desc_text and desc_text.lower() not in ("date", "ccy date"):
+            desc_parts.append(desc_text)
+
+        if cur_date is None or col_pos is None:
+            continue
+        if any(k in " ".join(desc_parts).upper() for k in ("B/F BALANCE", "C/F BALANCE")):
+            if amt_re.search(line):
+                desc_parts = []
+            continue
+        dep_x, wd_x, bal_x = col_pos
+        for am in amt_re.finditer(line):
+            start = am.start()
+            if start < wd_x + (bal_x - wd_x) * 0.35:
+                sign = 1
+            elif start < bal_x + (bal_x - wd_x) * 0.35:
+                sign = -1
+            else:
+                continue                  # Balance 欄: 唔入表
+            amt = round(sign * float(am.group().replace(",", "")), 2)
+            if amt == 0:
+                continue
+            row = {c: "" for c in FINANCE_COLS}
+            row.update({"yy": cur_date[0], "mm": cur_date[1], "dd": cur_date[2],
+                        "p/r": "r" if amt >= 0 else "p",
+                        "description": " ".join(desc_parts).strip(),
+                        account: amt})
+            row["balance"] = _row_balance(row)
+            rows.append(row)
+            desc_parts = []
+    return _merge_internal_transfers(rows)
 
 
 def parse_bank_statement_pdf(data):
     import io, re
     from pypdf import PdfReader
     reader = PdfReader(io.BytesIO(data))
-    text = "\n".join((p.extract_text() or "") for p in reader.pages)
-    _ym = re.search(r"Statement Date\s+\d{1,2}\s+\w+\s+(\d{4})", text)
-    _year = int(_ym.group(1)) if _ym else 2026
-    rows, cur = [], None
-    account = "Bank Saving HKD"
-    date_re = re.compile(r"^\s*(\d{1,2})\s+(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\b\s*(.*)")
-    amt_re = re.compile(r"[\d,]+\.\d{2}")
-    for line in text.splitlines():
-        low=line.lower()
-        for cur_code in ["JPY","USD","RMB","CNY","AUD","GBP","CAD","EUR","HKD"]:
-            if cur_code.lower() in low and ("saving" in low or "current" in low or "statement" in low):
-                account = "Bank Saving HKD" if cur_code=="HKD" and "current" not in low else "Bank Current HKD" if cur_code=="HKD" else f"Bank Saving/Current {'RMB' if cur_code=='CNY' else cur_code}"
-        if "current" in low and "statement" not in low and not date_re.match(line):
-            if "HKD" in account: account="Bank Current HKD"
-        m = date_re.match(line)
-        if m:
-            if cur: rows.append(cur)
-            cur = {"dd": int(m.group(1)), "mm": m.group(2), "desc": m.group(3).strip(), "amts": amt_re.findall(line), "account": account}
-        elif cur is not None:
-            cur["amts"] += amt_re.findall(line)
-            t = line.strip()
-            if t and not amt_re.fullmatch(t):
-                cur["desc"] = (cur["desc"] + " " + t).strip()
-    if cur: rows.append(cur)
-    out, prev = [], None
-    for r in rows:
-        if not r["amts"]: continue
-        balance = float(r["amts"][-1].replace(",", ""))
-        if "B/F" in r["desc"] or "C/F" in r["desc"]:
-            prev = balance; continue
-        amt = balance - prev if prev is not None else 0
-        prev = balance
-        row = {c: "" for c in FINANCE_COLS}
-        row.update({"yy": _year, "mm": {"Jan":1,"Feb":2,"Mar":3,"Apr":4,"May":5,"Jun":6,"Jul":7,"Aug":8,"Sep":9,"Oct":10,"Nov":11,"Dec":12}[r["mm"]], "dd": r["dd"], "p/r": "r" if amt >= 0 else "p",
-                    "balance": round(amt,2), "description": re.sub(r"\s*[\d,]+\.\d{2}\s*"," ",r["desc"]).strip(), r.get("account","Bank Saving HKD"): round(amt,2)})
-        out.append(row)
-    merged=[]
-    for row in out:
-        found=None
-        for m in merged:
-            if m["yy"]==row["yy"] and m["mm"]==row["mm"] and m["dd"]==row["dd"]:
-                for c in FINANCE_COLS[10:27]:
-                    if row.get(c) not in ("",None):
-                        for c2 in FINANCE_COLS[10:27]:
-                            if m.get(c2) not in ("",None) and (abs(float(m[c2])+float(row[c]))<0.01 or float(m[c2])*float(row[c])<0):
-                                found=m
-        if found:
-            for c in FINANCE_COLS[10:27]:
-                if row.get(c) not in ("",None): found[c]=row[c]
-            found["description"]=(str(found["description"])+" / "+str(row["description"])).strip(" /")
-            found["balance"]=sum(float(found[c]) for c in FINANCE_COLS[10:] if str(found.get(c,"")).strip() not in ("","nan"))
-        else:
-            merged.append(row)
-    return pd.DataFrame(merged, columns=FINANCE_COLS)
+    lines = []
+    for page in reader.pages:
+        try:
+            text = page.extract_text(extraction_mode="layout") or ""
+        except Exception:
+            text = page.extract_text() or ""
+        lines.extend(text.splitlines())
+    joined = "\n".join(lines)
+    m = re.search(r"Statement Date\s+\d{1,2}\s+(\w{3})\w*\s+(\d{4})", joined)
+    if not m:
+        m = re.search(r"Statement Date.*?(\w{3})\w*\s+(\d{4})", joined)
+    stmt_month = _MONTHS.get(m.group(1).title(), 12) if m else 12
+    stmt_year = int(m.group(2)) if m else 2026
+    rows = _parse_statement_lines(lines, stmt_year, stmt_month)
+    return pd.DataFrame(rows, columns=FINANCE_COLS)
