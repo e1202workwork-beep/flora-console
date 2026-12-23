@@ -1753,7 +1753,7 @@ if t7 is not None:
                 if not pd.api.types.is_object_dtype(_editor_df[_c]) and not pd.api.types.is_string_dtype(_editor_df[_c]):
                     _editor_df[_c] = _editor_df[_c].map(
                         lambda v: "" if pd.isna(v) else (f"{v:,.2f}" if isinstance(v,(float,int)) else str(v)))
-            _edited_raw = st.data_editor(_editor_df, num_rows="dynamic", use_container_width=True,
+            _edited_raw = (st.data_editor if (_d!="Finance" or st.session_state.get("fin_page")=="錄入報表") else (lambda *a,**k: _editor_df))(_editor_df, num_rows="dynamic", use_container_width=True,
                                          key=f"editor_{_d}_{abs(hash(tuple(_editor_df.columns)))%99999}",
                                          column_config={**{c: st.column_config.TextColumn(_col_label(c)) for c in _editor_df.columns},
                                                         **{c: st.column_config.TextColumn(_col_label(c), disabled=True) for c in list(MANAGED_COLS)+["balance"] if c in _editor_df.columns},
