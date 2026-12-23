@@ -2052,16 +2052,18 @@ if t7 is not None:
                         if not _label or _label in _used_bank: continue
                         _base=_label; _n=2
                         while _label in _bank_opts: _label=f"{_base}（第{_n}筆）"; _n+=1
-                        _bank_opts[_label]=(_tid or _label)
+                        _bank_opts[_label]=(_tid or _label, max(_num(r.get(c)) for c in _bank_cols))
                     if _pend_opts:
                         st.caption("配對方法：① 揀上面一筆待確認的已知付款；② 揀 bank statement 入面實際收到嗰筆（扣咗銀行 charges，金額可以唔完全相同）；③ 按「確認入賬」。空白行、支出同已配對紀錄唔會出現。")
                         _selp=st.selectbox("① 已知付款（待確認）",list(_pend_opts),key="pend_sel")
                         if _bank_opts:
-                            _selb=st.selectbox("② 銀行紀錄（金額可因 charges 不同）",list(_bank_opts),key="pend_bank")
+                            _target=_num(_pend.at[_pend_opts[_selp],"金額"]) if "金額" in _pend else 0
+                            _sorted=sorted(_bank_opts, key=lambda k: abs(_bank_opts[k][1]-_target))
+                            _selb=st.selectbox("② 銀行紀錄（最接近金額排先）",_sorted,key="pend_bank")
                             if st.button("③ 確認入賬",key="pend_confirm"):
                                 _pi=_pend_opts[_selp]
                                 _pend.at[_pi,"狀態"]="已確認"
-                                _pend.at[_pi,"配對銀行紀錄"]=f"{_bank_opts[_selb]} | {_selb}" if _bank_opts[_selb]!=_selb else _selb
+                                _pend.at[_pi,"配對銀行紀錄"]=f"{_bank_opts[_selb][0]} | {_selb}" if _bank_opts[_selb][0]!=_selb else _selb
                                 st.session_state["dept_待確認收款"]=_pend
                                 _drive_worksheet("save_worksheet","待確認收款",_pend.to_csv(index=False))
                                 st.success("已確認入賬"); st.rerun()
