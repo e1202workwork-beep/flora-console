@@ -2022,9 +2022,9 @@ if t7 is not None:
                             _df=st.session_state.get(f"dept_{_dept}")
                             if _df is not None:
                                 for _c in ["Invoice No.","INV NO."]:
-                                    if _c in _df and (_df[_c].astype(str)==_p_inv).any(): _found=str(_df[_df[_c].astype(str)==_p_inv].iloc[0].to_dict())
+                                    if _c in _df and (_df[_c].astype(str)==_p_inv).any(): _row=_df[_df[_c].astype(str)==_p_inv].iloc[0]; _found=str(_row.get("Customer") or _row.get("客戶") or "")
                         if _found: st.caption("客戶: "+_found)
-                        _p_cust=_pc2.text_input("客戶",key="pend_cust"); _p_amt=_pc3.text_input("金額",key="pend_amt")
+                        _p_cust=_pc2.text_input("客戶",value=_found,key="pend_cust"); _p_amt=_pc3.text_input("金額",key="pend_amt")
                         _p_cur=_pc1.selectbox("貨幣",["HKD","USD","RMB","JPY","EUR"],key="pend_cur"); _p_date=_pc2.date_input("日期",value=None,key="pend_date"); _p_m=_pc3.selectbox("方法",["銀行轉賬","FPS","支票","現金","其他"],key="pend_m")
                         if st.form_submit_button("Save"):
                             _pend.loc[len(_pend)] = {"客戶":_p_cust,"單號":_p_inv,"金額":_p_amt,"貨幣":_p_cur,"日期":str(_p_date or ""),"方法":_p_m,"狀態":"待確認","配對銀行紀錄":"","備註":""}
