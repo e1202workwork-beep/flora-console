@@ -2091,7 +2091,9 @@ if t7 is not None:
                                 if _df is not None:
                                     for _c in ["Invoice No.","INV NO."]:
                                         if _c in _df:
-                                            _df.loc[_df[_c].astype(str)==inv, "Status" if "Status" in _df else "Paid"]="已付"
+                                            _mask=_df[_c].astype(str)==inv
+                                            for _pc,_pv in [("Status","已付"),("Paid","已付"),("Paid date",f"{r.get('yy','')}-{r.get('mm','')}-{r.get('dd','')}"),("付款日期",f"{r.get('yy','')}-{r.get('mm','')}-{r.get('dd','')}"),("Paid Amount",r.get("balance","")),("付款金額",r.get("balance","")),("Currency","HKD"),("貨幣","HKD")]:
+                                                if _pc in _df: _df.loc[_mask,_pc]=_pv
                                     _drive_worksheet("save_worksheet",_dept,_df.to_csv(index=False))
                     st.success("已配對，invoice 改已付")
                 st.download_button(f"報表 {T('download_csv')}",
