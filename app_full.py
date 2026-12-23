@@ -1420,11 +1420,11 @@ if t7 is not None:
                 st.session_state[_key] = ensure_workbench(_cdf2)
             st.session_state[_key] = ensure_workbench(st.session_state[_key])
             _top1, _top2, _top3 = st.columns(3) if (_d!="Finance" or st.session_state.get("fin_page")=="錄入報表") else (st.empty(),st.empty(),st.empty())
-            _up = _top1.file_uploader(_tr("上載 CSV"), type=["csv"], key=f"upload_{_d}")
+            _up = (_top1.file_uploader if (_d!="Finance" or st.session_state.get("fin_page")=="錄入報表") else (lambda *a,**k: None))(_tr("上載 CSV"), type=["csv"], key=f"upload_{_d}")
             if _up is None:
                 st.session_state.pop(f"upload_seen_{_d}", None)
             _top2.markdown("　")
-            _top2.download_button("⬇ " + _tr("下載 CSV") + " (" + _DL_NAME.get(_d, "worksheet") + ")", use_container_width=True, data=st.session_state[_key].to_csv(index=False).encode("utf-8-sig"),
+            (_top2.download_button if (_d!="Finance" or st.session_state.get("fin_page")=="錄入報表") else (lambda *a,**k: None))("⬇ " + _tr("下載 CSV") + " (" + _DL_NAME.get(_d, "worksheet") + ")", use_container_width=True, data=st.session_state[_key].to_csv(index=False).encode("utf-8-sig"),
                                   file_name=_dl_file(_d), mime="text/csv", key=f"dl_top_{_d}",
                                   on_click=_log_action, args=(f"下載 {_d} CSV", f"{_d}.csv"))
             _bank_top = _top3.file_uploader(_tr("上載銀行月結單 (PDF)"), type=["pdf"], key=f"bank_top_{_d}") if _d == "Finance" else None
