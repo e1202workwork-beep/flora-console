@@ -2011,85 +2011,86 @@ if t7 is not None:
                     pass
                 else:
                     st.subheader("待確認收款")
-                _pend = st.session_state.get("dept_待確認收款")
-                if _pend is None:
-                    _drp = _drive_worksheet("get_worksheet", "待確認收款")
-                    import io as _iop
-                    _pend = ensure_workbench(pd.read_csv(_iop.StringIO(_drp["csv"]), dtype=str).fillna("")) if _drp and _drp.get("csv") else ensure_workbench(pd.DataFrame(columns=["客戶","單號","金額","貨幣","日期","方法","狀態","配對銀行紀錄","備註"]))
-                    st.session_state["dept_待確認收款"] = _pend
-                st.dataframe(_pend[_pend["狀態"]!="已確認"] if "狀態" in _pend else _pend, use_container_width=True, hide_index=True)
-                with st.expander("入 Invoice No. 搜尋訂單，再入待確認"):
-                    with st.form(key="pend_form"):
-                        _pc1,_pc2,_pc3 = st.columns(3)
-                        _p_inv=_pc1.text_input("Invoice No.",key="pend_inv")
-                        _found=""
-                        for _dept in ["Sales","Sales棺材"]:
-                            _df=st.session_state.get(f"dept_{_dept}")
-                            if _df is not None:
-                                for _c in ["Invoice No.","INV NO."]:
-                                    if _c in _df and (_df[_c].astype(str)==_p_inv).any(): _row=_df[_df[_c].astype(str)==_p_inv].iloc[0]; _found=str(_row.get("Customer") or _row.get("客戶") or "")
-                        if _found: st.caption("客戶: "+_found)
-                        _p_cust=_pc2.text_input("客戶",value=_found,key="pend_cust"); _p_amt=_pc3.text_input("金額",key="pend_amt")
-                        _p_cur=_pc1.selectbox("貨幣",["HKD","USD","RMB","JPY","EUR"],key="pend_cur"); _p_date=_pc2.date_input("日期",value=None,key="pend_date"); _p_m=_pc3.selectbox("方法",["銀行轉賬","FPS","支票","現金","其他"],key="pend_m")
-                        if st.form_submit_button("Save"):
-                            _pend.loc[len(_pend)] = {"客戶":_p_cust,"單號":_p_inv,"金額":_p_amt,"貨幣":_p_cur,"日期":str(_p_date or ""),"方法":_p_m,"狀態":"待確認","配對銀行紀錄":"","備註":""}
-                            st.session_state["dept_待確認收款"]=ensure_workbench(_pend)
-                            _drive_worksheet("save_worksheet","待確認收款",st.session_state["dept_待確認收款"].to_csv(index=False))
-                            pass
-                            st.rerun()
-                if len(_pend) and len(_edited):
-                    def _clean(v):
-                        s=str(v or "").strip()
-                        return "" if s in ("nan","NaT","None") else s
-                    def _num(v):
-                        try: return float(str(v).replace(",","").strip())
-                        except Exception: return 0.0
-                    # 已配對過的銀行紀錄不再出現，避免同一筆入賬配兩次。
-                    # 新格式存「Transaction ID | 顯示文字」；舊格式只有顯示文字，一併排除。
-                    _used_bank={_clean(v) for v in _pend.get("配對銀行紀錄",[]) if _clean(v)}
-                    _used_tid={v.split("|")[0].strip() for v in _used_bank if "|" in v}
-                    _pend_opts={}
-                    for i,r in _pend.iterrows():
-                        if _clean(r.get("狀態"))=="已確認": continue
-                        _label=" | ".join(x for x in [_clean(r.get("客戶")),_clean(r.get("單號")),f"{_clean(r.get('貨幣'))} {_clean(r.get('金額'))}".strip(),_clean(r.get("日期")),_clean(r.get("方法"))] if x) or "（未填資料的已知付款）"
-                        _base=_label; _n=2
-                        while _label in _pend_opts: _label=f"{_base}（第{_n}筆）"; _n+=1
-                        _pend_opts[_label]=i
-                    _bank_cols=["Bank Saving HKD","Bank Current HKD","Bank Saving/Current USD","Bank Saving/Current RMB","Bank Saving/Current JPY","Bank Saving/Current AUD","Bank Saving/Current GBP","Bank Saving/Current CAD","Bank Saving/Current EUR","Bank Time USD","Cash HKD","Cash RMB"]
-                    _bank_opts={}
-                    for i,r in _edited.iterrows():
-                        _tid=_clean(r.get(TX_ID))
-                        if _tid and _tid in _used_tid: continue
-                        if _clean(r.get("p/r")).lower()=="p": continue
-                        _amts=[f"{c} {_num(r.get(c)):,.2f}" for c in _bank_cols if _num(r.get(c))>0]
-                        if not _amts: continue
-                        _yy,_mm,_dd=_clean(r.get("yy")),_clean(r.get("mm")),_clean(r.get("dd"))
-                        _months={"Jan":1,"Feb":2,"Mar":3,"Apr":4,"May":5,"Jun":6,"Jul":7,"Aug":8,"Sep":9,"Oct":10,"Nov":11,"Dec":12}
-                        _mmn=_months.get(_mm[:3],int(_num(_mm)) if _num(_mm) else 0)
-                        _date=f"{int(_num(_yy)):04d}-{_mmn:02d}-{int(_num(_dd)):02d}" if _num(_yy) and _mmn and _num(_dd) else ""
-                        _who=" ".join(x for x in [_clean(r.get("company name")),_clean(r.get("description")),_clean(r.get("invoice no."))] if x)
-                        _label=" | ".join(x for x in [_date,_who,"；".join(_amts),f"結餘 {_num(r.get('balance')):,.2f}" if _clean(r.get("balance")) else ""] if x)
-                        if not _label or _label in _used_bank: continue
-                        _base=_label; _n=2
-                        while _label in _bank_opts: _label=f"{_base}（第{_n}筆）"; _n+=1
-                        _bank_opts[_label]=(_tid or _label, max(_num(r.get(c)) for c in _bank_cols))
-                    if _pend_opts:
-                        st.caption("配對方法：① 揀上面一筆待確認的已知付款；② 揀 bank statement 入面實際收到嗰筆（扣咗銀行 charges，金額可以唔完全相同）；③ 按「確認入賬」。空白行、支出同已配對紀錄唔會出現。")
-                        _selp=st.selectbox("① 已知付款（待確認）",list(_pend_opts),key="pend_sel")
-                        if _bank_opts:
-                            _target=_num(_pend.at[_pend_opts[_selp],"金額"]) if "金額" in _pend else 0
-                            _kw=st.text_input("銀行紀錄關鍵字",key="pend_kw")
-                            _sorted=sorted([k for k in _bank_opts if _kw.lower() in k.lower()], key=lambda k: abs(_bank_opts[k][1]-_target))
-                            _selb=st.selectbox("② 銀行紀錄（最接近金額排先）",_sorted,key="pend_bank")
-                            if st.button("③ 確認入賬",key="pend_confirm"):
-                                _pi=_pend_opts[_selp]
-                                _pend.at[_pi,"狀態"]="已確認"
-                                _pend.at[_pi,"配對銀行紀錄"]=f"{_bank_opts[_selb][0]} | {_selb}" if _bank_opts[_selb][0]!=_selb else _selb
-                                st.session_state["dept_待確認收款"]=_pend
-                                _drive_worksheet("save_worksheet","待確認收款",_pend.to_csv(index=False))
-                                st.success("已確認入賬"); st.rerun()
-                        else:
-                            st.info("暫時未有可配對的銀行入賬紀錄：請先在上面上載／填入 bank statement 的收款行，之後再返嚟配對。")
+                if _fin_page=="待確認收款":
+                    _pend = st.session_state.get("dept_待確認收款")
+                    if _pend is None:
+                        _drp = _drive_worksheet("get_worksheet", "待確認收款")
+                        import io as _iop
+                        _pend = ensure_workbench(pd.read_csv(_iop.StringIO(_drp["csv"]), dtype=str).fillna("")) if _drp and _drp.get("csv") else ensure_workbench(pd.DataFrame(columns=["客戶","單號","金額","貨幣","日期","方法","狀態","配對銀行紀錄","備註"]))
+                        st.session_state["dept_待確認收款"] = _pend
+                    st.dataframe(_pend[_pend["狀態"]!="已確認"] if "狀態" in _pend else _pend, use_container_width=True, hide_index=True)
+                    with st.expander("入 Invoice No. 搜尋訂單，再入待確認"):
+                        with st.form(key="pend_form"):
+                            _pc1,_pc2,_pc3 = st.columns(3)
+                            _p_inv=_pc1.text_input("Invoice No.",key="pend_inv")
+                            _found=""
+                            for _dept in ["Sales","Sales棺材"]:
+                                _df=st.session_state.get(f"dept_{_dept}")
+                                if _df is not None:
+                                    for _c in ["Invoice No.","INV NO."]:
+                                        if _c in _df and (_df[_c].astype(str)==_p_inv).any(): _row=_df[_df[_c].astype(str)==_p_inv].iloc[0]; _found=str(_row.get("Customer") or _row.get("客戶") or "")
+                            if _found: st.caption("客戶: "+_found)
+                            _p_cust=_pc2.text_input("客戶",value=_found,key="pend_cust"); _p_amt=_pc3.text_input("金額",key="pend_amt")
+                            _p_cur=_pc1.selectbox("貨幣",["HKD","USD","RMB","JPY","EUR"],key="pend_cur"); _p_date=_pc2.date_input("日期",value=None,key="pend_date"); _p_m=_pc3.selectbox("方法",["銀行轉賬","FPS","支票","現金","其他"],key="pend_m")
+                            if st.form_submit_button("Save"):
+                                _pend.loc[len(_pend)] = {"客戶":_p_cust,"單號":_p_inv,"金額":_p_amt,"貨幣":_p_cur,"日期":str(_p_date or ""),"方法":_p_m,"狀態":"待確認","配對銀行紀錄":"","備註":""}
+                                st.session_state["dept_待確認收款"]=ensure_workbench(_pend)
+                                _drive_worksheet("save_worksheet","待確認收款",st.session_state["dept_待確認收款"].to_csv(index=False))
+                                pass
+                                st.rerun()
+                    if len(_pend) and len(_edited):
+                        def _clean(v):
+                            s=str(v or "").strip()
+                            return "" if s in ("nan","NaT","None") else s
+                        def _num(v):
+                            try: return float(str(v).replace(",","").strip())
+                            except Exception: return 0.0
+                        # 已配對過的銀行紀錄不再出現，避免同一筆入賬配兩次。
+                        # 新格式存「Transaction ID | 顯示文字」；舊格式只有顯示文字，一併排除。
+                        _used_bank={_clean(v) for v in _pend.get("配對銀行紀錄",[]) if _clean(v)}
+                        _used_tid={v.split("|")[0].strip() for v in _used_bank if "|" in v}
+                        _pend_opts={}
+                        for i,r in _pend.iterrows():
+                            if _clean(r.get("狀態"))=="已確認": continue
+                            _label=" | ".join(x for x in [_clean(r.get("客戶")),_clean(r.get("單號")),f"{_clean(r.get('貨幣'))} {_clean(r.get('金額'))}".strip(),_clean(r.get("日期")),_clean(r.get("方法"))] if x) or "（未填資料的已知付款）"
+                            _base=_label; _n=2
+                            while _label in _pend_opts: _label=f"{_base}（第{_n}筆）"; _n+=1
+                            _pend_opts[_label]=i
+                        _bank_cols=["Bank Saving HKD","Bank Current HKD","Bank Saving/Current USD","Bank Saving/Current RMB","Bank Saving/Current JPY","Bank Saving/Current AUD","Bank Saving/Current GBP","Bank Saving/Current CAD","Bank Saving/Current EUR","Bank Time USD","Cash HKD","Cash RMB"]
+                        _bank_opts={}
+                        for i,r in _edited.iterrows():
+                            _tid=_clean(r.get(TX_ID))
+                            if _tid and _tid in _used_tid: continue
+                            if _clean(r.get("p/r")).lower()=="p": continue
+                            _amts=[f"{c} {_num(r.get(c)):,.2f}" for c in _bank_cols if _num(r.get(c))>0]
+                            if not _amts: continue
+                            _yy,_mm,_dd=_clean(r.get("yy")),_clean(r.get("mm")),_clean(r.get("dd"))
+                            _months={"Jan":1,"Feb":2,"Mar":3,"Apr":4,"May":5,"Jun":6,"Jul":7,"Aug":8,"Sep":9,"Oct":10,"Nov":11,"Dec":12}
+                            _mmn=_months.get(_mm[:3],int(_num(_mm)) if _num(_mm) else 0)
+                            _date=f"{int(_num(_yy)):04d}-{_mmn:02d}-{int(_num(_dd)):02d}" if _num(_yy) and _mmn and _num(_dd) else ""
+                            _who=" ".join(x for x in [_clean(r.get("company name")),_clean(r.get("description")),_clean(r.get("invoice no."))] if x)
+                            _label=" | ".join(x for x in [_date,_who,"；".join(_amts),f"結餘 {_num(r.get('balance')):,.2f}" if _clean(r.get("balance")) else ""] if x)
+                            if not _label or _label in _used_bank: continue
+                            _base=_label; _n=2
+                            while _label in _bank_opts: _label=f"{_base}（第{_n}筆）"; _n+=1
+                            _bank_opts[_label]=(_tid or _label, max(_num(r.get(c)) for c in _bank_cols))
+                        if _pend_opts:
+                            st.caption("配對方法：① 揀上面一筆待確認的已知付款；② 揀 bank statement 入面實際收到嗰筆（扣咗銀行 charges，金額可以唔完全相同）；③ 按「確認入賬」。空白行、支出同已配對紀錄唔會出現。")
+                            _selp=st.selectbox("① 已知付款（待確認）",list(_pend_opts),key="pend_sel")
+                            if _bank_opts:
+                                _target=_num(_pend.at[_pend_opts[_selp],"金額"]) if "金額" in _pend else 0
+                                _kw=st.text_input("銀行紀錄關鍵字",key="pend_kw")
+                                _sorted=sorted([k for k in _bank_opts if _kw.lower() in k.lower()], key=lambda k: abs(_bank_opts[k][1]-_target))
+                                _selb=st.selectbox("② 銀行紀錄（最接近金額排先）",_sorted,key="pend_bank")
+                                if st.button("③ 確認入賬",key="pend_confirm"):
+                                    _pi=_pend_opts[_selp]
+                                    _pend.at[_pi,"狀態"]="已確認"
+                                    _pend.at[_pi,"配對銀行紀錄"]=f"{_bank_opts[_selb][0]} | {_selb}" if _bank_opts[_selb][0]!=_selb else _selb
+                                    st.session_state["dept_待確認收款"]=_pend
+                                    _drive_worksheet("save_worksheet","待確認收款",_pend.to_csv(index=False))
+                                    st.success("已確認入賬"); st.rerun()
+                            else:
+                                st.info("暫時未有可配對的銀行入賬紀錄：請先在上面上載／填入 bank statement 的收款行，之後再返嚟配對。")
                 from finance_tools import receivables as _receivables, payroll as _payroll_calc
                 from finance_tools import balance_summary as _balance_summary
                 st.subheader(T("balance_sheet"))
