@@ -1374,7 +1374,7 @@ if t7 is not None:
             if _d == "Sales": _title = _ui("sales_service")
             if _d == "Sales棺材": _title = _ui("sales_casket")
             if _d in ("Finance","Marketing","Procurement","HR","Admin"): _title = _ui({"Finance":"finance","Marketing":"marketing","Procurement":"procurement","HR":"hr","Admin":"admin_dept"}[_d])
-            st.subheader(_title)
+            st.subheader(_title if _d!="Finance" else st.session_state.get("fin_page","錄入報表"))
             _key = f"dept_{_d}"
             if _key not in st.session_state or st.session_state.get(f"drive_loaded_{_d}") is not True:
                 st.session_state[f"drive_loaded_{_d}"] = True
