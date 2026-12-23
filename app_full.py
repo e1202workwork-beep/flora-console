@@ -1818,7 +1818,6 @@ if t7 is not None:
                 st.session_state[_key] = _edited.sort_values(_sort_col, ascending=(_sort_dir == _ui("asc")), na_position="last").reset_index(drop=True)
                 _log_action(f"{_d} 排序", _sort_col)
                 st.rerun()
-            st.caption("顯示欄位：點擊 x 隱藏，如需再次顯示請於下拉選單選擇；拖曳標籤可調整次序。") if (_d!="Finance" or st.session_state.get("fin_page")=="錄入報表") else None
             if _d != "月結" and (_d!="Finance" or st.session_state.get("fin_page")=="錄入報表"):
                 with st.expander(_tr("修改 / 新增一列（垂直填寫）"), expanded=False):
                     _vmode = st.radio(_tr("模式"), ["修改", "新增"], horizontal=True, key=f"vmode_{_d}", format_func=_tr)
