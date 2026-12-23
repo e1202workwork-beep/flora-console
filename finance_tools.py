@@ -299,3 +299,108 @@ def parse_bank_statement_pdf(data):
     stmt_year = int(m.group(2)) if m else 2026
     rows = _parse_statement_lines(lines, stmt_year, stmt_month)
     return pd.DataFrame(rows, columns=FINANCE_COLS)
+
+
+# --- 多張 invoice 一筆過入數 / 待確認 / 附件 lookup (2026-12-23) ---
+import re as _re
+
+ACCOUNT_CURRENCY = {
+    "Director RMB": "RMB", "Director HKD": "HKD", "Director USD": "USD",
+    "Cash HKD": "HKD", "Cash RMB": "RMB",
+    "Bank Saving/Current JPY": "JPY", "Bank Saving/Current USD": "USD",
+    "Bank Saving/Current RMB": "RMB", "Bank Saving HKD": "HKD",
+    "Bank Saving/Current AUD": "AUD", "Bank Saving/Current GBP": "GBP",
+    "Bank Saving/Current CAD": "CAD", "Bank Saving/Current EUR": "EUR",
+    "Bank Current HKD": "HKD", "Bank Time USD": "USD",
+}
+INVOICE_COLS = ("Invoice No.", "INV NO.")
+CUSTOMER_COLS = ("Customer", "客戶")
+
+
+def clean_cell(v):
+    s = "" if v is None else str(v).strip()
+    return "" if s in ("nan", "NaT", "None") else s
+
+
+def to_num(v):
+    try:
+        return float(clean_cell(v).replace(",", "").replace("$", "") or 0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def split_invoice_nos(text):
+    """一格入幾張 invoice: 逗號/頓號/分號/斜線/換行分隔, 去重保序。"""
+    parts = _re.split(r"[,，、;；/\n]+", clean_cell(text))
+    out = []
+    for p in parts:
+        p = p.strip()
+        if p and p not in out:
+            out.append(p)
+    return out
+
+
+def find_invoice_orders(dfs, invoice):
+    """dfs: {dept: DataFrame}; 回傳 [(dept, [index...], [row dict...])]。"""
+    inv = clean_cell(invoice)
+    hits = []
+    if not inv:
+        return hits
+    for dept, df in (dfs or {}).items():
+        if df is None or not len(df):
+            continue
+        for col in INVOICE_COLS:
+            if col in df.columns:
+                mask = df[col].fillna("").astype(str).str.strip() == inv
+                if mask.any():
+                    idx = list(df.index[mask])
+                    hits.append((dept, idx, [df.loc[i].to_dict() for i in idx]))
+                    break
+    return hits
+
+
+def invoice_info(dfs, invoice):
+    """一張 invoice 嘅客戶/金額/貨幣: Sales 多行 Amt 加總, 棺材總額。"""
+    hits = find_invoice_orders(dfs, invoice)
+    if not hits:
+        return None
+    dept, idx, rows = hits[0]
+    customer = next((clean_cell(r.get(c)) for r in rows for c in CUSTOMER_COLS
+                     if clean_cell(r.get(c))), "")
+    amount = 0.0
+    for r in rows:
+        for c in ("Amt", "總額(自動)", "總額（自動）", "金額", "Total"):
+            if to_num(r.get(c)):
+                amount += to_num(r.get(c))
+                break
+    currency = next((clean_cell(r.get(c)) for r in rows
+                     for c in ("Currency", "貨幣") if clean_cell(r.get(c))), "")
+    return {"invoice": clean_cell(invoice), "dept": dept, "index": idx,
+            "rows": rows, "customer": customer, "amount": round(amount, 2),
+            "currency": currency or "HKD"}
+
+
+def allocate_amount(total, infos):
+    """銀行一筆總額分攤去每張 invoice: 跟訂單金額比例 (扣 charges 都對返總額),
+    訂單金額未知就平均分; 四捨五入差額入最後一張, 總和必等於 total。"""
+    total = round(float(total or 0), 2)
+    if not infos:
+        return []
+    weights = [max(float(i.get("amount") or 0), 0) for i in infos]
+    if sum(weights) <= 0:
+        weights = [1.0] * len(infos)
+    alloc = [round(total * w / sum(weights), 2) for w in weights]
+    alloc[-1] = round(alloc[-1] + (total - sum(alloc)), 2)
+    return alloc
+
+
+def report_amount_currency(row):
+    """報表一行入賬金額+貨幣: 跟實際入賬嗰個戶口欄, 唔寫死 HKD/balance。"""
+    best = None
+    for col, ccy in ACCOUNT_CURRENCY.items():
+        val = to_num(row.get(col))
+        if val and (best is None or abs(val) > abs(best[0])):
+            best = (val, ccy, col)
+    if best:
+        return round(abs(best[0]), 2), best[1], best[2]
+    return round(abs(to_num(row.get("balance"))), 2), "HKD", "balance"

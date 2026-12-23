@@ -376,6 +376,61 @@ def _drive_template(action, dept, content_b64=None):
     except Exception:
         return None
 
+def load_dept_df(dept):
+    """拎某部門工作頁 DataFrame: session 有用 session, 冇就由 Drive 載入。"""
+    key = f"dept_{dept}"
+    if key in st.session_state:
+        return st.session_state[key]
+    drive = _drive_worksheet("get_worksheet", dept)
+    if drive and drive.get("csv"):
+        import io as _io_ld
+        st.session_state[key] = ensure_workbench(
+            pd.read_csv(_io_ld.StringIO(drive["csv"]), dtype=str).fillna(""))
+    else:
+        st.session_state[key] = ensure_workbench(pd.DataFrame([{}]))
+    return st.session_state[key]
+
+
+def order_dfs():
+    return {d: load_dept_df(d) for d in ("Sales", "Sales棺材")}
+
+
+def mark_invoices_paid(invoice_text, total, currency, paid_date):
+    """一筆金額分攤去多張 invoice 逐張改已付; 回傳明細 list。
+    每張 Paid Amount 係分攤後金額, 總和等於 total (銀行總額)。"""
+    from finance_tools import allocate_amount, invoice_info, split_invoice_nos
+    dfs = order_dfs()
+    infos, missing = [], []
+    for inv in split_invoice_nos(invoice_text):
+        info = invoice_info(dfs, inv)
+        (infos.append(info) if info else missing.append(inv))
+    alloc = allocate_amount(total, infos)
+    detail = []
+    touched = set()
+    for info, amt in zip(infos, alloc):
+        dept, df = info["dept"], dfs[info["dept"]]
+        for pos, idx in enumerate(info["index"]):
+            for col, val in (("Status", "已付"), ("Paid", "已付"),
+                             ("Paid date", paid_date), ("付款日期", paid_date),
+                             ("Currency", currency), ("貨幣", currency)):
+                if col in df.columns:
+                    df.at[idx, col] = val
+            for col in ("Paid Amount", "付款金額"):
+                if col in df.columns:
+                    df.at[idx, col] = f"{amt:,.2f}" if pos == 0 else ""
+        touched.add(dept)
+        detail.append({"Invoice No.": info["invoice"], "客戶": info["customer"],
+                       "訂單金額": info["amount"], "分攤已付": amt, "貨幣": currency})
+    for dept in touched:
+        st.session_state[f"dept_{dept}"] = ensure_workbench(dfs[dept])
+        _drive_worksheet("save_worksheet", dept,
+                         st.session_state[f"dept_{dept}"].to_csv(index=False))
+    for inv in missing:
+        detail.append({"Invoice No.": inv, "客戶": "（搵唔到訂單）",
+                       "訂單金額": "", "分攤已付": "", "貨幣": currency})
+    return detail
+
+
 def fetch_page_image(name):
     try:
         import base64 as _b64
@@ -1374,7 +1429,10 @@ if t7 is not None:
             if _d == "Sales": _title = _ui("sales_service")
             if _d == "Sales棺材": _title = _ui("sales_casket")
             if _d in ("Finance","Marketing","Procurement","HR","Admin"): _title = _ui({"Finance":"finance","Marketing":"marketing","Procurement":"procurement","HR":"hr","Admin":"admin_dept"}[_d])
-            st.subheader(_title if _d!="Finance" else st.session_state.get("fin_page","錄入報表"))
+            _fin_page = st.session_state.get("fin_page", "錄入報表") if _d == "Finance" else ""
+            _fin_report = _d != "Finance" or _fin_page == "錄入報表"
+            if _d != "Finance":
+                st.subheader(_title)
             _key = f"dept_{_d}"
             if _key not in st.session_state or st.session_state.get(f"drive_loaded_{_d}") is not True:
                 st.session_state[f"drive_loaded_{_d}"] = True
@@ -1419,15 +1477,19 @@ if t7 is not None:
                 if _dup_subs: st.warning("Sub 重複：" + ", ".join(_dup_subs))
                 st.session_state[_key] = ensure_workbench(_cdf2)
             st.session_state[_key] = ensure_workbench(st.session_state[_key])
-            _top1, _top2, _top3 = st.columns(3) if (_d!="Finance" or st.session_state.get("fin_page")=="錄入報表") else (st.empty(),st.empty(),st.empty())
-            _up = (_top1.file_uploader if (_d!="Finance" or st.session_state.get("fin_page")=="錄入報表") else (lambda *a,**k: None))(_tr("上載 CSV"), type=["csv"], key=f"upload_{_d}")
+            _up = None
+            _bank_top = None
+            if _fin_report:
+                _top1, _top2, _top3 = st.columns(3)
+                _up = _top1.file_uploader(_tr("上載 CSV"), type=["csv"], key=f"upload_{_d}")
+                _top2.markdown("　")
+                _top2.download_button("⬇ " + _tr("下載 CSV") + " (" + _DL_NAME.get(_d, "worksheet") + ")", use_container_width=True, data=st.session_state[_key].to_csv(index=False).encode("utf-8-sig"),
+                                      file_name=_dl_file(_d), mime="text/csv", key=f"dl_top_{_d}",
+                                      on_click=_log_action, args=(f"下載 {_d} CSV", f"{_d}.csv"))
+                if _d == "Finance":
+                    _bank_top = _top3.file_uploader(_tr("上載銀行月結單 (PDF)"), type=["pdf"], key=f"bank_top_{_d}")
             if _up is None:
                 st.session_state.pop(f"upload_seen_{_d}", None)
-            _top2.markdown("　")
-            (_top2.download_button if (_d!="Finance" or st.session_state.get("fin_page")=="錄入報表") else (lambda *a,**k: None))("⬇ " + _tr("下載 CSV") + " (" + _DL_NAME.get(_d, "worksheet") + ")", use_container_width=True, data=st.session_state[_key].to_csv(index=False).encode("utf-8-sig"),
-                                  file_name=_dl_file(_d), mime="text/csv", key=f"dl_top_{_d}",
-                                  on_click=_log_action, args=(f"下載 {_d} CSV", f"{_d}.csv"))
-            _bank_top = _top3.file_uploader(_tr("上載銀行月結單 (PDF)"), type=["pdf"], key=f"bank_top_{_d}") if _d == "Finance" and st.session_state.get("fin_page")=="錄入報表" else None
             if _bank_top is not None and st.session_state.get("bank_seen") != (_bank_top.name, _bank_top.size):
                 st.session_state.bank_seen = (_bank_top.name, _bank_top.size)
                 try:
@@ -1464,7 +1526,7 @@ if t7 is not None:
                     pass
                 except Exception as _e:
                     st.error(str(_e))
-            if _d != "月結" and (_d!="Finance" or st.session_state.get("fin_page")=="錄入報表"):
+            if _d != "月結" and _fin_report:
                 with st.form(key=f"addcol_form_{_d}"):
                     _new_col = st.text_input(_tr("新增欄位"), placeholder=_tr("欄位名"))
                     if st.form_submit_button(_tr("＋ 加欄")) and _new_col.strip():
@@ -1523,7 +1585,7 @@ if t7 is not None:
                 st.session_state[_key] = ensure_workbench(_dfm)
                 for _w in sorted({w for _, _, ws in _prices for w in ws}):
                     st.warning(_w)
-            if _d != "月結" and (_d!="Finance" or st.session_state.get("fin_page")=="錄入報表"):
+            if _d != "月結" and _fin_report:
                 _f1, _f2, _f3 = st.columns([1, 2, 1])
                 _fcol = _f1.selectbox(_tr("公式欄位"), list(st.session_state[_key].columns), key=f"filtercol_{_d}", format_func=_col_label)
                 _fexpr = _f2.text_input("公式（例：Bank Saving HKD * -1）", key=f"fexpr_{_d}")
@@ -1545,9 +1607,67 @@ if t7 is not None:
                          "英文": ["客戶名稱","地址","地址2","中文公司名稱","簡體公司名稱","簡體地址"]}[_lang_view]
                 st.session_state["crm_hide_cols"] = _hide
                 _all_cols = [c for c in _all_cols if c not in _hide]
-            _show_cols = (st.multiselect if (_d!="Finance" or st.session_state.get("fin_page")=="錄入報表") else (lambda *a,**k: _all_cols))(_tr("顯示欄位"), _all_cols,
+            _show_cols = (st.multiselect(_tr("顯示欄位"), _all_cols,
                                         default=_all_cols, key=f"showcols_{_d}_{abs(hash(tuple(_all_cols)))%999999}", format_func=_col_label)
-            if _d not in ("CRM","月結","價格表","Sales","Sales棺材") and (_d!="Finance" or st.session_state.get("fin_page")=="交易的附件上傳"):
+                          if _fin_report else list(_all_cols))
+            if _d == "Finance" and _fin_page == "交易的附件上傳":
+                from finance_tools import invoice_info as _inv_info
+                st.markdown("**入 Invoice No.，附件入返嗰張訂單**")
+                st.caption("入 Invoice No. 後會顯示對應訂單；上載嘅附件會出現喺嗰張訂單嗰行 Attachment，"
+                           "喺下面點擊檔名即可查看／下載。附件檔案本身目前只存於本次登入，"
+                           "重新整理後檔案消失（訂單行嘅檔名記錄會保留）。")
+                _att_inv = st.text_input("Invoice No.", key="fin_att_inv",
+                                         placeholder="例：2026_1201_LAHK_GL").strip()
+                if _att_inv:
+                    _info = _inv_info(order_dfs(), _att_inv)
+                    if not _info:
+                        st.warning(f"搵唔到 Invoice No.「{_att_inv}」嘅訂單，請檢查編號；未搵到之前唔會上載去任何訂單。")
+                    else:
+                        st.caption(f"訂單：{_info['invoice']}｜客戶：{_info['customer'] or '（未填）'}｜"
+                                   f"金額：{_info['currency']} {_info['amount']:,.2f}｜"
+                                   f"{'棺材' if _info['dept'] == 'Sales棺材' else '其他產品 / 服務'}")
+                        _odf = load_dept_df(_info["dept"])
+                        _tx_id = str(_odf.loc[_info["index"][0], TX_ID])
+                        _store = st.session_state.setdefault(f"attachments_{_info['dept']}", {})
+                        _seen_key = f"att_seen_{_info['dept']}_{_tx_id}"
+                        _att_files = st.file_uploader("為此訂單加入附件（可多份，任何檔案類型）",
+                                                      accept_multiple_files=True,
+                                                      key=f"attup_inv_{_tx_id}")
+                        if _att_files:
+                            _seen = st.session_state.setdefault(_seen_key, set())
+                            _fresh = [(f.name, f.getvalue()) for f in _att_files
+                                      if file_key(f.name, f.getvalue()) not in _seen]
+                            for _fn, _fb in _fresh:
+                                _seen.add(file_key(_fn, _fb))
+                            if _fresh:
+                                _store[_tx_id], _added = merge_attachments(_store.get(_tx_id, []), _fresh)
+                                for _idx in _info["index"]:
+                                    _odf.at[_idx, ATTACHMENT] = attachment_names(_store[_tx_id])
+                                st.session_state[f"dept_{_info['dept']}"] = ensure_workbench(_odf)
+                                _drive_worksheet("save_worksheet", _info["dept"],
+                                                 st.session_state[f"dept_{_info['dept']}"].to_csv(index=False))
+                                _log_action("附件入訂單", f"{_att_inv} | " + ", ".join(_fn for _fn, _ in _fresh))
+                                st.success(f"{_att_inv}：已加入 {_added} 份附件，訂單嗰行 Attachment 已更新")
+                        else:
+                            st.session_state.pop(_seen_key, None)
+                        if _store.get(_tx_id):
+                            st.caption("此訂單附件（點擊查看／下載）：")
+                            for _fn, _fb in list(_store[_tx_id]):
+                                _dl_col, _rm_col = st.columns([5, 1])
+                                _dl_col.download_button(_fn, data=_fb, file_name=_fn,
+                                                        key=f"attdl_inv_{_tx_id}_{file_key(_fn, _fb)[:12]}")
+                                if _rm_col.button(T("remove"), key=f"attrm_inv_{_tx_id}_{file_key(_fn, _fb)[:12]}"):
+                                    _store[_tx_id] = [(n, b) for n, b in _store[_tx_id]
+                                                      if file_key(n, b) != file_key(_fn, _fb)]
+                                    for _idx in _info["index"]:
+                                        _odf.at[_idx, ATTACHMENT] = attachment_names(_store[_tx_id])
+                                    st.session_state[f"dept_{_info['dept']}"] = ensure_workbench(_odf)
+                                    _drive_worksheet("save_worksheet", _info["dept"],
+                                                     st.session_state[f"dept_{_info['dept']}"].to_csv(index=False))
+                                    st.rerun()
+                        elif clean_att := str(_odf.loc[_info["index"][0], ATTACHMENT] or "").strip():
+                            st.caption(f"訂單行已有附件記錄：{clean_att}（檔案本身不在本次登入，需重新上載先睇到）")
+            elif _d not in ("CRM","月結","價格表","Sales","Sales棺材","Finance"):
                 st.markdown("**" + T("tx_attachments") + "**")
                 st.caption(T("tx_attachments_note"))
                 _att1, _att2 = st.columns([1, 3])
@@ -1684,19 +1804,20 @@ if t7 is not None:
                     _mdf = _mdf[(_od >= pd.Timestamp(_m_dates[0])) & (_od <= pd.Timestamp(_m_dates[1]))]
                 if _m_paid != "全部":
                     _mdf = _mdf[_mdf.get("已付/未付", pd.Series("",index=_mdf.index)).fillna("").astype(str).str.contains("已付" if _m_paid=="已付款" else "未付")]
-            _fc1,_fc2,_fc3,_fc4 = st.columns([2,2,2,1]) if (_d!="Finance" or st.session_state.get("fin_page")=="錄入報表") else (st.empty(),st.empty(),st.empty(),st.empty())
-            _fcol = (_fc1.selectbox if (_d!="Finance" or st.session_state.get("fin_page")=="錄入報表") else (lambda *a,**k: _tr("全部欄位")))(_tr("篩選欄位"), [_tr("全部欄位")]+list(st.session_state[_key].columns), key=f"xfiltercol_{_d}", format_func=lambda c: c if c == _tr("全部欄位") else _col_label(c))
-            _fvals = []
-            if _fcol != _tr("全部欄位"):
-                _opts = sorted({str(v) for v in st.session_state[_key][_fcol].fillna("") if str(v).strip() not in ("","None","nan")})
-                _fvals = _fc2.multiselect(_tr("篩選值（可多選）"), _opts, key=f"filtervals_{_d}_{_fcol}")
-            _filt = (_fc3.text_input if (_d!="Finance" or st.session_state.get("fin_page")=="錄入報表") else (lambda *a,**k: ""))(_tr("篩選關鍵字"), key=f"filter_{_d}", placeholder=_tr("輸入關鍵字篩選"))
-            def _clear_filter(_dd=_d):
-                for _k in list(st.session_state.keys()):
-                    if _k.startswith((f"xfiltercol_{_dd}", f"filtervals_{_dd}", f"filter_{_dd}")):
-                        del st.session_state[_k]
-            _fc4.markdown("　")
-            _fc4.button(_tr("取消篩選") if (_d!="Finance" or st.session_state.get("fin_page")=="錄入報表") else None, key=f"clearfilter_{_d}", on_click=_clear_filter, use_container_width=True)
+            _fcol, _fvals, _filt = _tr("全部欄位"), [], ""
+            if _fin_report:
+                _fc1,_fc2,_fc3,_fc4 = st.columns([2,2,2,1])
+                _fcol = _fc1.selectbox(_tr("篩選欄位"), [_tr("全部欄位")]+list(st.session_state[_key].columns), key=f"xfiltercol_{_d}", format_func=lambda c: c if c == _tr("全部欄位") else _col_label(c))
+                if _fcol != _tr("全部欄位"):
+                    _opts = sorted({str(v) for v in st.session_state[_key][_fcol].fillna("") if str(v).strip() not in ("","None","nan")})
+                    _fvals = _fc2.multiselect(_tr("篩選值（可多選）"), _opts, key=f"filtervals_{_d}_{_fcol}")
+                _filt = _fc3.text_input(_tr("篩選關鍵字"), key=f"filter_{_d}", placeholder=_tr("輸入關鍵字篩選"))
+                def _clear_filter(_dd=_d):
+                    for _k in list(st.session_state.keys()):
+                        if _k.startswith((f"xfiltercol_{_dd}", f"filtervals_{_dd}", f"filter_{_dd}")):
+                            del st.session_state[_k]
+                _fc4.markdown("　")
+                _fc4.button(_tr("取消篩選"), key=f"clearfilter_{_d}", on_click=_clear_filter, use_container_width=True)
             _full_df = st.session_state[_key].copy()
             _mask = pd.Series(True, index=_full_df.index)
             if _fvals:
@@ -1753,14 +1874,14 @@ if t7 is not None:
                 if not pd.api.types.is_object_dtype(_editor_df[_c]) and not pd.api.types.is_string_dtype(_editor_df[_c]):
                     _editor_df[_c] = _editor_df[_c].map(
                         lambda v: "" if pd.isna(v) else (f"{v:,.2f}" if isinstance(v,(float,int)) else str(v)))
-            _edited_raw = (st.data_editor if (_d!="Finance" or st.session_state.get("fin_page")=="錄入報表") else (lambda *a,**k: _editor_df))(_editor_df, num_rows="dynamic", use_container_width=True,
+            _edited_raw = (st.data_editor(_editor_df, num_rows="dynamic", use_container_width=True,
                                          key=f"editor_{_d}_{abs(hash(tuple(_editor_df.columns)))%99999}",
                                          column_config={**{c: st.column_config.TextColumn(_col_label(c)) for c in _editor_df.columns},
                                                         **{c: st.column_config.TextColumn(_col_label(c), disabled=True) for c in list(MANAGED_COLS)+["balance"] if c in _editor_df.columns},
                                                         **{c: st.column_config.DateColumn(_col_label(c), format="YYYY-MM-DD") for c in _editor_df.columns if any(k in str(c).lower() for k in ("date","日期","due"))},
                                                         **({c: st.column_config.TextColumn(_col_label(c)) for c in ("客戶","Customer") if c in _editor_df.columns}),
                                                         **({"Sub": st.column_config.TextColumn("Sub")} if "Sub" in _editor_df.columns and _sub_names and _d != "CRM" else {}),
-                                                        })
+                                                        }) if _fin_report else _editor_df)
             _cell_changes = count_cell_changes(
                 _editor_df.fillna("").astype(str).values.tolist(),
                 _edited_raw.fillna("").astype(str).values.tolist())
@@ -1794,14 +1915,13 @@ if t7 is not None:
                                 st.session_state[_dk][_col] = st.session_state[_dk][_col].replace({_old: _new_nm})
                         _log_action("客戶改名同步訂單", f"{_old} -> {_new_nm}")
                 st.session_state["crm_prev_names"] = _now
-            if _d not in ("CRM","Sales","Sales棺材","月結") and (_d!="Finance" or st.session_state.get("fin_page")=="錄入報表"):
+            if _d not in ("CRM","Sales","Sales棺材","月結") and _fin_report:
                 st.download_button(f"{_d} {T('download_csv')}", data=_edited.to_csv(index=False).encode("utf-8-sig"),
                                    file_name=_dl_file(_d), mime="text/csv", key=f"dl_{_d}_csv",
                                    on_click=_log_action, args=(f"下載 {_d} CSV", f"{_d}.csv"))
             # 每個工作頁做完都有儲存：儲存此工作頁 = 以而家張表為準（修改/刪除都反映）；
             # 加入已儲存紀錄之後 = 新行順序加入、舊行更新（import bank statement 用）
-            _sv1 = st.container()
-            if _d != "月結" and (_d!="Finance" or st.session_state.get("fin_page")=="錄入報表") and _sv1.button(_tr("儲存"), key=f"savepage_{_d}", use_container_width=True):
+            if _d != "月結" and _fin_report and st.button(_tr("儲存"), key=f"savepage_{_d}", use_container_width=True):
                 _saved_key = f"saved_{_d}"
                 st.session_state[_saved_key], _blank_n = save_snapshot(_edited)
                 _drive_worksheet("save_worksheet", _d, st.session_state[_saved_key].to_csv(index=False))
@@ -1811,14 +1931,15 @@ if t7 is not None:
                            + (f"（空白行剔走 {_blank_n}）" if _blank_n else ""))
                 st.caption("已儲存版本暫存喺今次使用期間；要長遠保留，請下載已儲存 CSV，"
                            "下次上載返。未駁 Drive 永久保存，重新整理頁面會冇。")
-            _s1, _s2, _s3 = st.columns(3) if (_d!="Finance" or st.session_state.get("fin_page")=="錄入報表") else (st.empty(),st.empty(),st.empty())
-            _sort_col = (_s1.selectbox if (_d!="Finance" or st.session_state.get("fin_page")=="錄入報表") else (lambda *a,**k: list(_edited.columns)[0]))(_ui("sort"), list(_edited.columns), key=f"sort_{_d}", format_func=_col_label)
-            _sort_dir = (_s2.selectbox if (_d!="Finance" or st.session_state.get("fin_page")=="錄入報表") else (lambda *a,**k: _ui("asc")))(_ui("sort"), [_ui("asc"), _ui("desc")], key=f"sortdir_{_d}")
-            if (_d!="Finance" or st.session_state.get("fin_page")=="錄入報表") and _s3.button(_ui("sort"), key=f"sortbtn_{_d}"):
-                st.session_state[_key] = _edited.sort_values(_sort_col, ascending=(_sort_dir == _ui("asc")), na_position="last").reset_index(drop=True)
-                _log_action(f"{_d} 排序", _sort_col)
-                st.rerun()
-            if _d != "月結" and (_d!="Finance" or st.session_state.get("fin_page")=="錄入報表"):
+            if _fin_report:
+                _s1, _s2, _s3 = st.columns(3)
+                _sort_col = _s1.selectbox(_ui("sort"), list(_edited.columns), key=f"sort_{_d}", format_func=_col_label)
+                _sort_dir = _s2.selectbox(_ui("sort"), [_ui("asc"), _ui("desc")], key=f"sortdir_{_d}")
+                if _s3.button(_ui("sort"), key=f"sortbtn_{_d}"):
+                    st.session_state[_key] = _edited.sort_values(_sort_col, ascending=(_sort_dir == _ui("asc")), na_position="last").reset_index(drop=True)
+                    _log_action(f"{_d} 排序", _sort_col)
+                    st.rerun()
+            if _d != "月結" and _fin_report:
                 with st.expander(_tr("修改 / 新增一列（垂直填寫）"), expanded=False):
                     _vmode = st.radio(_tr("模式"), ["修改", "新增"], horizontal=True, key=f"vmode_{_d}", format_func=_tr)
                     _row_no = st.number_input(_tr("第幾列"), min_value=1, max_value=max(len(_edited),1), value=1, key=f"editrow_{_d}") if _vmode == "修改" else 1
@@ -2005,11 +2126,6 @@ if t7 is not None:
                     except Exception as _pe:
                         st.error(f"生產訂單 Template 生成失敗: {_pe}")
             if _d == "Finance":
-                _fin_page=st.session_state.get("fin_page","待確認收款")
-                if _fin_page!="待確認收款":
-                    pass
-                else:
-                    pass
                 if _fin_page=="待確認收款":
                     _pend = st.session_state.get("dept_待確認收款")
                     if _pend is None:
@@ -2018,25 +2134,50 @@ if t7 is not None:
                         _pend = ensure_workbench(pd.read_csv(_iop.StringIO(_drp["csv"]), dtype=str).fillna("")) if _drp and _drp.get("csv") else ensure_workbench(pd.DataFrame(columns=["客戶","單號","金額","貨幣","日期","方法","狀態","配對銀行紀錄","備註"]))
                         st.session_state["dept_待確認收款"] = _pend
                     st.dataframe(_pend[_pend["狀態"]!="已確認"] if "狀態" in _pend else _pend, use_container_width=True, hide_index=True)
-                    with st.expander("入 Invoice No. 搜尋訂單，再入待確認"):
-                        with st.form(key="pend_form"):
+                    with st.expander("入 Invoice No. 搜尋訂單，再入待確認", expanded=True):
+                        from finance_tools import invoice_info as _inv_info2, split_invoice_nos as _split_inv
+                        _gen = st.session_state.get("pend_search_gen", 0)
+                        _p_inv = st.text_input(
+                            "Invoice No.（幾張一齊入數就用逗號分隔，例：A1, A2, A3）",
+                            key=f"pend_inv_search_{_gen}",
+                            placeholder="入完按 Enter，客戶名同總額即刻出").strip()
+                        _invs = _split_inv(_p_inv)
+                        _infos = [i for i in (_inv_info2(order_dfs(), v) for v in _invs) if i]
+                        _missing = [v for v in _invs if v not in {i["invoice"] for i in _infos}]
+                        _found_cust = "、".join(dict.fromkeys(i["customer"] for i in _infos if i["customer"]))
+                        _found_total = sum(i["amount"] for i in _infos)
+                        _found_cur = _infos[0]["currency"] if _infos else "HKD"
+                        if _infos:
+                            for _i in _infos:
+                                st.caption(f"{_i['invoice']}｜客戶：{_i['customer'] or '（未填）'}｜"
+                                           f"{_i['currency']} {_i['amount']:,.2f}")
+                            if len(_infos) > 1:
+                                st.caption(f"合共 {len(_infos)} 張，總額 {_found_cur} {_found_total:,.2f}"
+                                           "（之後配對銀行一筆總額，明細會逐張分攤）")
+                        if _missing:
+                            st.warning("搵唔到訂單：" + "、".join(_missing))
+                        _tag = abs(hash(_p_inv)) % 999999
+                        with st.form(key=f"pend_form_{_gen}", clear_on_submit=True):
                             _pc1,_pc2,_pc3 = st.columns(3)
-                            _p_inv=_pc1.text_input("Invoice No.",key="pend_inv")
-                            _found=""
-                            for _dept in ["Sales","Sales棺材"]:
-                                _df=st.session_state.get(f"dept_{_dept}")
-                                if _df is not None:
-                                    for _c in ["Invoice No.","INV NO."]:
-                                        if _c in _df and (_df[_c].astype(str)==_p_inv).any(): _row=_df[_df[_c].astype(str)==_p_inv].iloc[0]; _found=str(_row.get("Customer") or _row.get("客戶") or "")
-                            if _found: st.caption("客戶: "+_found)
-                            _p_cust=_pc2.text_input("客戶",value=_found,key="pend_cust"); _p_amt=_pc3.text_input("金額",key="pend_amt")
-                            _p_cur=_pc1.selectbox("貨幣",["HKD","USD","RMB","JPY","EUR"],key="pend_cur"); _p_date=_pc2.date_input("日期",value=None,key="pend_date"); _p_m=_pc3.selectbox("方法",["銀行轉賬","FPS","支票","現金","其他"],key="pend_m")
+                            _p_cust=_pc1.text_input("客戶",value=_found_cust,key=f"pend_cust_{_tag}")
+                            _p_amt=_pc2.text_input("金額（總額）",
+                                                   value=f"{_found_total:,.2f}" if _infos else "",
+                                                   key=f"pend_amt_{_tag}")
+                            _cur_opts=["HKD","USD","RMB","JPY","EUR"]
+                            _p_cur=_pc3.selectbox("貨幣",_cur_opts,
+                                                  index=_cur_opts.index(_found_cur) if _found_cur in _cur_opts else 0,
+                                                  key=f"pend_cur_{_tag}")
+                            _p_date=_pc1.date_input("日期",value=None,key="pend_date")
+                            _p_m=_pc2.selectbox("方法",["銀行轉賬","FPS","支票","現金","其他"],key="pend_m")
                             if st.form_submit_button("Save"):
-                                _pend.loc[len(_pend)] = {"客戶":_p_cust,"單號":_p_inv,"金額":_p_amt,"貨幣":_p_cur,"日期":str(_p_date or ""),"方法":_p_m,"狀態":"待確認","配對銀行紀錄":"","備註":""}
-                                st.session_state["dept_待確認收款"]=ensure_workbench(_pend)
-                                _drive_worksheet("save_worksheet","待確認收款",st.session_state["dept_待確認收款"].to_csv(index=False))
-                                pass
-                                st.rerun()
+                                if not _invs:
+                                    st.warning("請先入 Invoice No.")
+                                else:
+                                    _pend.loc[len(_pend)] = {"客戶":_p_cust,"單號":", ".join(_invs),"金額":_p_amt,"貨幣":_p_cur,"日期":str(_p_date or ""),"方法":_p_m,"狀態":"待確認","配對銀行紀錄":"","備註":""}
+                                    st.session_state["dept_待確認收款"]=ensure_workbench(_pend)
+                                    _drive_worksheet("save_worksheet","待確認收款",st.session_state["dept_待確認收款"].to_csv(index=False))
+                                    st.session_state["pend_search_gen"] = _gen + 1
+                                    st.rerun()
                     if len(_pend) and len(_edited):
                         def _clean(v):
                             s=str(v or "").strip()
@@ -2083,11 +2224,17 @@ if t7 is not None:
                                 _selb=st.selectbox("② 銀行紀錄（最接近金額排先）",_sorted,key="pend_bank")
                                 if st.button("③ 確認入賬",key="pend_confirm"):
                                     _pi=_pend_opts[_selp]
+                                    _bank_amt = _bank_opts[_selb][1]
+                                    _detail = mark_invoices_paid(
+                                        _pend.at[_pi,"單號"], _bank_amt,
+                                        str(_pend.at[_pi,"貨幣"] or "HKD"),
+                                        str(_pend.at[_pi,"日期"] or ""))
                                     _pend.at[_pi,"狀態"]="已確認"
                                     _pend.at[_pi,"配對銀行紀錄"]=f"{_bank_opts[_selb][0]} | {_selb}" if _bank_opts[_selb][0]!=_selb else _selb
                                     st.session_state["dept_待確認收款"]=_pend
                                     _drive_worksheet("save_worksheet","待確認收款",_pend.to_csv(index=False))
-                                    st.success("已確認入賬"); st.rerun()
+                                    st.success(f"已確認入賬：銀行總額 {_bank_amt:,.2f}，分攤明細如下")
+                                    st.dataframe(pd.DataFrame(_detail), use_container_width=True, hide_index=True)
                             else:
                                 st.info("暫時未有可配對的銀行入賬紀錄：請先在上面上載／填入 bank statement 的收款行，之後再返嚟配對。")
                 from finance_tools import receivables as _receivables, payroll as _payroll_calc
@@ -2102,22 +2249,41 @@ if t7 is not None:
                     _m1.metric(T("income"), f"HK${_sum['收入']:,.0f}")
                     _m2.metric(T("expense"), f"HK${_sum['支出']:,.0f}")
                     _m3.metric(T("balance"), f"HK${_sum['結餘']:,.0f}")
-                    _bs["配對待確認"]=""
+                    _bs["配對待確認"]=_bs.get("invoice no.", "")
+                    st.caption("配對方法：喺「配對待確認」入 Invoice No.；一筆銀行入賬俾幾張 invoice，"
+                               "就用逗號分隔（例：A1, A2, A3）。系統會用銀行嗰行實際入賬金額同貨幣，"
+                               "按每張訂單金額分攤，明細總和等於銀行總額。")
                     _bs_edit=st.data_editor(_bs, use_container_width=True, key="bs_editor", disabled=["balance"] if "balance" in _bs else [])
                     if st.button("配對並改已付",key="bs_match"):
+                        from finance_tools import report_amount_currency as _rac
+                        _all_detail = []
                         for i,r in _bs_edit.iterrows():
-                            invs=[x.strip() for x in str(r.get("配對待確認","")).replace("，",",").split(",") if x.strip()]
-                            for inv in invs:
-                                for _dept in ["Sales","Sales棺材"]:
-                                    _df=st.session_state.get(f"dept_{_dept}")
-                                    if _df is not None:
-                                        for _c in ["Invoice No.","INV NO."]:
-                                            if _c in _df:
-                                                _mask=_df[_c].astype(str)==inv
-                                                for _pc,_pv in [("Status","已付"),("Paid","已付"),("Paid date",f"{r.get('yy','')}-{r.get('mm','')}-{r.get('dd','')}"),("付款日期",f"{r.get('yy','')}-{r.get('mm','')}-{r.get('dd','')}"),("Paid Amount",r.get("balance","")),("付款金額",r.get("balance","")),("Currency","HKD"),("貨幣","HKD")]:
-                                                    if _pc in _df: _df.loc[_mask,_pc]=_pv
-                                        _drive_worksheet("save_worksheet",_dept,_df.to_csv(index=False))
-                        st.success("已配對，invoice 改已付")
+                            _inv_text = str(r.get("配對待確認","") or "").strip()
+                            if not _inv_text:
+                                continue
+                            _amt, _ccy, _acct = _rac(r)
+                            _yy = str(r.get("yy","") or "").strip()
+                            _mm = str(r.get("mm","") or "").strip()
+                            _dd = str(r.get("dd","") or "").strip()
+                            _months={"Jan":"01","Feb":"02","Mar":"03","Apr":"04","May":"05","Jun":"06",
+                                     "Jul":"07","Aug":"08","Sep":"09","Oct":"10","Nov":"11","Dec":"12"}
+                            _mm = _months.get(_mm[:3], _mm.zfill(2) if _mm.isdigit() else _mm)
+                            _paid_date = f"{_yy}-{_mm}-{_dd.zfill(2) if _dd.isdigit() else _dd}"
+                            _detail = mark_invoices_paid(_inv_text, _amt, _ccy, _paid_date)
+                            for _drow in _detail:
+                                _drow["銀行總額"] = _amt
+                                _drow["入賬戶口欄"] = _acct
+                            _all_detail += _detail
+                            if i in _edited.index and "invoice no." in _edited.columns:
+                                _edited.at[i, "invoice no."] = _inv_text
+                        if _all_detail:
+                            st.session_state[_key] = ensure_workbench(_edited)
+                            _drive_worksheet("save_worksheet", _d,
+                                             st.session_state[_key].to_csv(index=False))
+                            st.success("已配對，invoice 改已付；分攤明細（總和等於銀行總額）：")
+                            st.dataframe(pd.DataFrame(_all_detail), use_container_width=True, hide_index=True)
+                        else:
+                            st.warning("未有入 Invoice No.，冇配對到任何單")
                     st.download_button(f"報表 {T('download_csv')}",
                                        data=_bs.to_csv(index=False).encode("utf-8-sig"),
                                        file_name="balance_sheet.csv", mime="text/csv", key="dl_bs_csv",
