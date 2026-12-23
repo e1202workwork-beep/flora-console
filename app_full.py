@@ -1437,6 +1437,7 @@ if t7 is not None:
                 try:
                     from finance_tools import parse_bank_statement_pdf
                     st.session_state[_key] = ensure_workbench(parse_bank_statement_pdf(_bank_top.getvalue()))
+                    _drive_worksheet("save_worksheet", _d, st.session_state[_key].to_csv(index=False))
                     _log_action("上載 bank statement PDF",
                                 f"{_bank_top.name} | {len(st.session_state[_key])} 行")
                     st.success(f"{_bank_top.name}: {len(st.session_state[_key])} rows"); st.rerun()
