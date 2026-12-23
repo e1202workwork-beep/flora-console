@@ -2092,73 +2092,74 @@ if t7 is not None:
                             else:
                                 st.info("暫時未有可配對的銀行入賬紀錄：請先在上面上載／填入 bank statement 的收款行，之後再返嚟配對。")
                 from finance_tools import receivables as _receivables, payroll as _payroll_calc
-                from finance_tools import balance_summary as _balance_summary
-                st.subheader(T("balance_sheet"))
-                _c1, _c2 = st.columns(2)
-                _from = _c1.date_input(T("from_date"), value=None, key="bs_from")
-                _to = _c2.date_input(T("to_date"), value=None, key="bs_to")
-                _bs, _sum = _balance_summary(_edited, _from, _to)
-                _m1, _m2, _m3 = st.columns(3)
-                _m1.metric(T("income"), f"HK${_sum['收入']:,.0f}")
-                _m2.metric(T("expense"), f"HK${_sum['支出']:,.0f}")
-                _m3.metric(T("balance"), f"HK${_sum['結餘']:,.0f}")
-                _bs["配對待確認"]=""
-                _bs_edit=st.data_editor(_bs, use_container_width=True, key="bs_editor", disabled=["balance"] if "balance" in _bs else [])
-                if st.button("配對並改已付",key="bs_match"):
-                    for i,r in _bs_edit.iterrows():
-                        inv=str(r.get("配對待確認","")).strip()
-                        if inv:
-                            for _dept in ["Sales","Sales棺材"]:
-                                _df=st.session_state.get(f"dept_{_dept}")
-                                if _df is not None:
-                                    for _c in ["Invoice No.","INV NO."]:
-                                        if _c in _df:
-                                            _mask=_df[_c].astype(str)==inv
-                                            for _pc,_pv in [("Status","已付"),("Paid","已付"),("Paid date",f"{r.get('yy','')}-{r.get('mm','')}-{r.get('dd','')}"),("付款日期",f"{r.get('yy','')}-{r.get('mm','')}-{r.get('dd','')}"),("Paid Amount",r.get("balance","")),("付款金額",r.get("balance","")),("Currency","HKD"),("貨幣","HKD")]:
-                                                if _pc in _df: _df.loc[_mask,_pc]=_pv
-                                    _drive_worksheet("save_worksheet",_dept,_df.to_csv(index=False))
-                    st.success("已配對，invoice 改已付")
-                st.download_button(f"報表 {T('download_csv')}",
-                                   data=_bs.to_csv(index=False).encode("utf-8-sig"),
-                                   file_name="balance_sheet.csv", mime="text/csv", key="dl_bs_csv",
-                                   on_click=_log_action, args=("下載報表 CSV", "balance_sheet.csv"))
-                st.subheader(T("receivables"))
-                _orders_src = st.session_state.get("orders_df")
-                if _orders_src is None or _orders_src.empty:
-                    _orders_src = load_orders(SAMPLE_EXCEL)
-                _rec = _receivables(_orders_src)
-                st.dataframe(_rec[["訂單編號", "客戶名稱", "金額", "日期", "收款狀態", "已過日數"]],
-                             use_container_width=True)
-                st.metric(T("unpaid_total"),
-                          f"HK${_rec.loc[_rec['收款狀態'] == '未收', '金額'].sum():,.0f}")
-                st.download_button(f"{T('receivables')} {T('download_csv')}",
-                                   data=_rec.to_csv(index=False).encode("utf-8-sig"),
-                                   file_name="receivables.csv", mime="text/csv", key="dl_rec_csv",
-                                   on_click=_log_action, args=("下載應收 CSV", "receivables.csv"))
-                st.subheader(T("payroll"))
-                st.caption(T("payroll_note"))
-                _pay = st.data_editor(pd.DataFrame([{"員工": "", "基本薪金": 0, "Bonus": 0, "Commission": 0,
-                                                     "Special allowance": 0, "扣減": 0}]),
-                                      num_rows="dynamic", use_container_width=True, key="payroll_editor")
-                if not _pay.empty:
-                    _p = _payroll_calc(_pay)
-                    st.dataframe(_p, use_container_width=True)
-                    st.download_button(f"{T('payroll')} {T('download_csv')}",
-                                       data=_p.to_csv(index=False).encode("utf-8-sig"),
-                                       file_name="payroll.csv", mime="text/csv", key="dl_pay_csv",
-                                       on_click=_log_action, args=("下載出糧 CSV", "payroll.csv"))
-                    if st.button("儲存出糧表", key="save_payroll"):
-                        st.session_state["saved_payroll"] = _pay.copy()
-                        _log_action("儲存出糧表", f"共 {len(_pay)} 行")
-                        st.success(f"已儲存出糧表，共 {len(_pay)} 行")
-                    if "saved_payroll" in st.session_state:
-                        st.download_button("下載已儲存出糧表 CSV",
-                                           data=st.session_state["saved_payroll"].to_csv(index=False).encode("utf-8-sig"),
-                                           file_name="payroll_saved.csv", mime="text/csv",
-                                           key="dl_saved_payroll",
-                                           on_click=_log_action,
-                                           args=("下載已儲存出糧表 CSV", "payroll_saved.csv"))
-            st.divider()
+                if _fin_page=="錄入報表":
+                    from finance_tools import balance_summary as _balance_summary
+                    st.subheader(T("balance_sheet"))
+                    _c1, _c2 = st.columns(2)
+                    _from = _c1.date_input(T("from_date"), value=None, key="bs_from")
+                    _to = _c2.date_input(T("to_date"), value=None, key="bs_to")
+                    _bs, _sum = _balance_summary(_edited, _from, _to)
+                    _m1, _m2, _m3 = st.columns(3)
+                    _m1.metric(T("income"), f"HK${_sum['收入']:,.0f}")
+                    _m2.metric(T("expense"), f"HK${_sum['支出']:,.0f}")
+                    _m3.metric(T("balance"), f"HK${_sum['結餘']:,.0f}")
+                    _bs["配對待確認"]=""
+                    _bs_edit=st.data_editor(_bs, use_container_width=True, key="bs_editor", disabled=["balance"] if "balance" in _bs else [])
+                    if st.button("配對並改已付",key="bs_match"):
+                        for i,r in _bs_edit.iterrows():
+                            inv=str(r.get("配對待確認","")).strip()
+                            if inv:
+                                for _dept in ["Sales","Sales棺材"]:
+                                    _df=st.session_state.get(f"dept_{_dept}")
+                                    if _df is not None:
+                                        for _c in ["Invoice No.","INV NO."]:
+                                            if _c in _df:
+                                                _mask=_df[_c].astype(str)==inv
+                                                for _pc,_pv in [("Status","已付"),("Paid","已付"),("Paid date",f"{r.get('yy','')}-{r.get('mm','')}-{r.get('dd','')}"),("付款日期",f"{r.get('yy','')}-{r.get('mm','')}-{r.get('dd','')}"),("Paid Amount",r.get("balance","")),("付款金額",r.get("balance","")),("Currency","HKD"),("貨幣","HKD")]:
+                                                    if _pc in _df: _df.loc[_mask,_pc]=_pv
+                                        _drive_worksheet("save_worksheet",_dept,_df.to_csv(index=False))
+                        st.success("已配對，invoice 改已付")
+                    st.download_button(f"報表 {T('download_csv')}",
+                                       data=_bs.to_csv(index=False).encode("utf-8-sig"),
+                                       file_name="balance_sheet.csv", mime="text/csv", key="dl_bs_csv",
+                                       on_click=_log_action, args=("下載報表 CSV", "balance_sheet.csv"))
+                    st.subheader(T("receivables"))
+                    _orders_src = st.session_state.get("orders_df")
+                    if _orders_src is None or _orders_src.empty:
+                        _orders_src = load_orders(SAMPLE_EXCEL)
+                    _rec = _receivables(_orders_src)
+                    st.dataframe(_rec[["訂單編號", "客戶名稱", "金額", "日期", "收款狀態", "已過日數"]],
+                                 use_container_width=True)
+                    st.metric(T("unpaid_total"),
+                              f"HK${_rec.loc[_rec['收款狀態'] == '未收', '金額'].sum():,.0f}")
+                    st.download_button(f"{T('receivables')} {T('download_csv')}",
+                                       data=_rec.to_csv(index=False).encode("utf-8-sig"),
+                                       file_name="receivables.csv", mime="text/csv", key="dl_rec_csv",
+                                       on_click=_log_action, args=("下載應收 CSV", "receivables.csv"))
+                    st.subheader(T("payroll"))
+                    st.caption(T("payroll_note"))
+                    _pay = st.data_editor(pd.DataFrame([{"員工": "", "基本薪金": 0, "Bonus": 0, "Commission": 0,
+                                                         "Special allowance": 0, "扣減": 0}]),
+                                          num_rows="dynamic", use_container_width=True, key="payroll_editor")
+                    if not _pay.empty:
+                        _p = _payroll_calc(_pay)
+                        st.dataframe(_p, use_container_width=True)
+                        st.download_button(f"{T('payroll')} {T('download_csv')}",
+                                           data=_p.to_csv(index=False).encode("utf-8-sig"),
+                                           file_name="payroll.csv", mime="text/csv", key="dl_pay_csv",
+                                           on_click=_log_action, args=("下載出糧 CSV", "payroll.csv"))
+                        if st.button("儲存出糧表", key="save_payroll"):
+                            st.session_state["saved_payroll"] = _pay.copy()
+                            _log_action("儲存出糧表", f"共 {len(_pay)} 行")
+                            st.success(f"已儲存出糧表，共 {len(_pay)} 行")
+                        if "saved_payroll" in st.session_state:
+                            st.download_button("下載已儲存出糧表 CSV",
+                                               data=st.session_state["saved_payroll"].to_csv(index=False).encode("utf-8-sig"),
+                                               file_name="payroll_saved.csv", mime="text/csv",
+                                               key="dl_saved_payroll",
+                                               on_click=_log_action,
+                                               args=("下載已儲存出糧表 CSV", "payroll_saved.csv"))
+                st.divider()
 
 if t6 is not None:
     with t6:
