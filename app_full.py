@@ -743,7 +743,7 @@ elif st.session_state.get("session_token") and check_session(st.session_state.se
 else:
     # 未登入收起查詢訂單 (Flora 2026-12-16 揀)
     _visible = [1, 2, 4]
-_all_labels = {1: T("tab1"), 2: T("tab2"), 3: T("tab3"), 4: T("tab4"), 5: T("tab5"), 6: "Dashboard", 7: T("workbench")}
+_all_labels = {1: T("tab1"), 2: T("tab2"), 3: T("tab3"), 4: T("tab4"), 5: T("tab5"), 6: "Dashboard", 7: ("訂單" if _dept_view=="Sales" else T("workbench"))}
 _tabs = st.tabs([_all_labels[i] for i in _visible])
 _tab_map = dict(zip(_visible, _tabs))
 import contextlib as _ctx
