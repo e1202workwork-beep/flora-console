@@ -2009,7 +2009,7 @@ if t7 is not None:
                 if _fin_page!="待確認收款":
                     pass
                 else:
-                    st.subheader("待確認收款")
+                    pass
                 if _fin_page=="待確認收款":
                     _pend = st.session_state.get("dept_待確認收款")
                     if _pend is None:
