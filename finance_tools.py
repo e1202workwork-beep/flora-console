@@ -92,13 +92,20 @@ def parse_bank_statement_pdf(data):
     _ym = re.search(r"Statement Date\s+\d{1,2}\s+\w+\s+(\d{4})", text)
     _year = int(_ym.group(1)) if _ym else 2026
     rows, cur = [], None
+    account = "Bank Saving HKD"
     date_re = re.compile(r"^\s*(\d{1,2})\s+(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\b\s*(.*)")
     amt_re = re.compile(r"[\d,]+\.\d{2}")
     for line in text.splitlines():
+        low=line.lower()
+        for cur_code in ["JPY","USD","RMB","CNY","AUD","GBP","CAD","EUR","HKD"]:
+            if cur_code.lower() in low and ("saving" in low or "current" in low or "statement" in low):
+                account = "Bank Saving HKD" if cur_code=="HKD" and "current" not in low else "Bank Current HKD" if cur_code=="HKD" else f"Bank Saving/Current {'RMB' if cur_code=='CNY' else cur_code}"
+        if "current" in low and "statement" not in low and not date_re.match(line):
+            if "HKD" in account: account="Bank Current HKD"
         m = date_re.match(line)
         if m:
             if cur: rows.append(cur)
-            cur = {"dd": int(m.group(1)), "mm": m.group(2), "desc": m.group(3).strip(), "amts": amt_re.findall(line)}
+            cur = {"dd": int(m.group(1)), "mm": m.group(2), "desc": m.group(3).strip(), "amts": amt_re.findall(line), "account": account}
         elif cur is not None:
             cur["amts"] += amt_re.findall(line)
             t = line.strip()
@@ -115,6 +122,6 @@ def parse_bank_statement_pdf(data):
         prev = balance
         row = {c: "" for c in FINANCE_COLS}
         row.update({"yy": _year, "mm": {"Jan":1,"Feb":2,"Mar":3,"Apr":4,"May":5,"Jun":6,"Jul":7,"Aug":8,"Sep":9,"Oct":10,"Nov":11,"Dec":12}[r["mm"]], "dd": r["dd"], "p/r": "r" if amt >= 0 else "p",
-                    "balance": round(amt,2), "description": re.sub(r"\s*[\d,]+\.\d{2}\s*"," ",r["desc"]).strip(), "Bank Saving HKD": round(amt,2)})
+                    "balance": round(amt,2), "description": re.sub(r"\s*[\d,]+\.\d{2}\s*"," ",r["desc"]).strip(), r.get("account","Bank Saving HKD"): round(amt,2)})
         out.append(row)
     return pd.DataFrame(out, columns=FINANCE_COLS)
