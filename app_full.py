@@ -2012,7 +2012,7 @@ if t7 is not None:
                     import io as _iop
                     _pend = ensure_workbench(pd.read_csv(_iop.StringIO(_drp["csv"]), dtype=str).fillna("")) if _drp and _drp.get("csv") else ensure_workbench(pd.DataFrame(columns=["客戶","單號","金額","貨幣","日期","方法","狀態","配對銀行紀錄","備註"]))
                     st.session_state["dept_待確認收款"] = _pend
-                st.dataframe(_pend, use_container_width=True, hide_index=True)
+                st.dataframe(_pend[_pend["狀態"]!="已確認"] if "狀態" in _pend else _pend, use_container_width=True, hide_index=True)
                 with st.expander("新增已知付款（匯款單 / email）"):
                     _pc1,_pc2,_pc3 = st.columns(3)
                     _p_cust=_pc1.text_input("客戶",key="pend_cust"); _p_inv=_pc2.text_input("單號",key="pend_inv"); _p_amt=_pc3.text_input("金額",key="pend_amt")
