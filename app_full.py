@@ -1685,12 +1685,12 @@ if t7 is not None:
                 if _m_paid != "全部":
                     _mdf = _mdf[_mdf.get("已付/未付", pd.Series("",index=_mdf.index)).fillna("").astype(str).str.contains("已付" if _m_paid=="已付款" else "未付")]
             _fc1,_fc2,_fc3,_fc4 = st.columns([2,2,2,1]) if (_d!="Finance" or st.session_state.get("fin_page")=="錄入報表") else (st.empty(),st.empty(),st.empty(),st.empty())
-            _fcol = _fc1.selectbox(_tr("篩選欄位"), [_tr("全部欄位")]+list(st.session_state[_key].columns), key=f"xfiltercol_{_d}", format_func=lambda c: c if c == _tr("全部欄位") else _col_label(c))
+            _fcol = (_fc1.selectbox if (_d!="Finance" or st.session_state.get("fin_page")=="錄入報表") else (lambda *a,**k: _tr("全部欄位")))(_tr("篩選欄位"), [_tr("全部欄位")]+list(st.session_state[_key].columns), key=f"xfiltercol_{_d}", format_func=lambda c: c if c == _tr("全部欄位") else _col_label(c))
             _fvals = []
             if _fcol != _tr("全部欄位"):
                 _opts = sorted({str(v) for v in st.session_state[_key][_fcol].fillna("") if str(v).strip() not in ("","None","nan")})
                 _fvals = _fc2.multiselect(_tr("篩選值（可多選）"), _opts, key=f"filtervals_{_d}_{_fcol}")
-            _filt = _fc3.text_input(_tr("篩選關鍵字"), key=f"filter_{_d}", placeholder=_tr("輸入關鍵字篩選"))
+            _filt = (_fc3.text_input if (_d!="Finance" or st.session_state.get("fin_page")=="錄入報表") else (lambda *a,**k: ""))(_tr("篩選關鍵字"), key=f"filter_{_d}", placeholder=_tr("輸入關鍵字篩選"))
             def _clear_filter(_dd=_d):
                 for _k in list(st.session_state.keys()):
                     if _k.startswith((f"xfiltercol_{_dd}", f"filtervals_{_dd}", f"filter_{_dd}")):
