@@ -1464,7 +1464,7 @@ if t7 is not None:
                     pass
                 except Exception as _e:
                     st.error(str(_e))
-            if _d != "月結":
+            if _d != "月結" and (_d!="Finance" or st.session_state.get("fin_page")=="錄入報表"):
                 with st.form(key=f"addcol_form_{_d}"):
                     _new_col = st.text_input(_tr("新增欄位"), placeholder=_tr("欄位名"))
                     if st.form_submit_button(_tr("＋ 加欄")) and _new_col.strip():
@@ -1523,7 +1523,7 @@ if t7 is not None:
                 st.session_state[_key] = ensure_workbench(_dfm)
                 for _w in sorted({w for _, _, ws in _prices for w in ws}):
                     st.warning(_w)
-            if _d != "月結":
+            if _d != "月結" and (_d!="Finance" or st.session_state.get("fin_page")=="錄入報表"):
                 _f1, _f2, _f3 = st.columns([1, 2, 1])
                 _fcol = _f1.selectbox(_tr("公式欄位"), list(st.session_state[_key].columns), key=f"filtercol_{_d}", format_func=_col_label)
                 _fexpr = _f2.text_input("公式（例：Bank Saving HKD * -1）", key=f"fexpr_{_d}")
@@ -1819,7 +1819,7 @@ if t7 is not None:
                 _log_action(f"{_d} 排序", _sort_col)
                 st.rerun()
             st.caption("顯示欄位：點擊 x 隱藏，如需再次顯示請於下拉選單選擇；拖曳標籤可調整次序。")
-            if _d != "月結":
+            if _d != "月結" and (_d!="Finance" or st.session_state.get("fin_page")=="錄入報表"):
                 with st.expander(_tr("修改 / 新增一列（垂直填寫）"), expanded=False):
                     _vmode = st.radio(_tr("模式"), ["修改", "新增"], horizontal=True, key=f"vmode_{_d}", format_func=_tr)
                     _row_no = st.number_input(_tr("第幾列"), min_value=1, max_value=max(len(_edited),1), value=1, key=f"editrow_{_d}") if _vmode == "修改" else 1
