@@ -1812,8 +1812,8 @@ if t7 is not None:
                 st.caption("已儲存版本暫存喺今次使用期間；要長遠保留，請下載已儲存 CSV，"
                            "下次上載返。未駁 Drive 永久保存，重新整理頁面會冇。")
             _s1, _s2, _s3 = st.columns(3) if (_d!="Finance" or st.session_state.get("fin_page")=="錄入報表") else (st.empty(),st.empty(),st.empty())
-            _sort_col = _s1.selectbox(_ui("sort"), list(_edited.columns), key=f"sort_{_d}", format_func=_col_label)
-            _sort_dir = _s2.selectbox(_ui("sort"), [_ui("asc"), _ui("desc")], key=f"sortdir_{_d}")
+            _sort_col = (_s1.selectbox if (_d!="Finance" or st.session_state.get("fin_page")=="錄入報表") else (lambda *a,**k: list(_edited.columns)[0]))(_ui("sort"), list(_edited.columns), key=f"sort_{_d}", format_func=_col_label)
+            _sort_dir = (_s2.selectbox if (_d!="Finance" or st.session_state.get("fin_page")=="錄入報表") else (lambda *a,**k: _ui("asc")))(_ui("sort"), [_ui("asc"), _ui("desc")], key=f"sortdir_{_d}")
             if _s3.button(_ui("sort"), key=f"sortbtn_{_d}"):
                 st.session_state[_key] = _edited.sort_values(_sort_col, ascending=(_sort_dir == _ui("asc")), na_position="last").reset_index(drop=True)
                 _log_action(f"{_d} 排序", _sort_col)
