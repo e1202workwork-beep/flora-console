@@ -2080,7 +2080,20 @@ if t7 is not None:
                 _m1.metric(T("income"), f"HK${_sum['收入']:,.0f}")
                 _m2.metric(T("expense"), f"HK${_sum['支出']:,.0f}")
                 _m3.metric(T("balance"), f"HK${_sum['結餘']:,.0f}")
-                st.dataframe(_bs, use_container_width=True)
+                _bs["配對待確認"]=""
+                _bs_edit=st.data_editor(_bs, use_container_width=True, key="bs_editor")
+                if st.button("配對並改已付",key="bs_match"):
+                    for i,r in _bs_edit.iterrows():
+                        inv=str(r.get("配對待確認","")).strip()
+                        if inv:
+                            for _dept in ["Sales","Sales棺材"]:
+                                _df=st.session_state.get(f"dept_{_dept}")
+                                if _df is not None:
+                                    for _c in ["Invoice No.","INV NO."]:
+                                        if _c in _df:
+                                            _df.loc[_df[_c].astype(str)==inv, "Status" if "Status" in _df else "Paid"]="已付"
+                                    _drive_worksheet("save_worksheet",_dept,_df.to_csv(index=False))
+                    st.success("已配對，invoice 改已付")
                 st.download_button(f"報表 {T('download_csv')}",
                                    data=_bs.to_csv(index=False).encode("utf-8-sig"),
                                    file_name="balance_sheet.csv", mime="text/csv", key="dl_bs_csv",
