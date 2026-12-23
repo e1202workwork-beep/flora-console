@@ -1696,7 +1696,7 @@ if t7 is not None:
                     if _k.startswith((f"xfiltercol_{_dd}", f"filtervals_{_dd}", f"filter_{_dd}")):
                         del st.session_state[_k]
             _fc4.markdown("　")
-            _fc4.button(_tr("取消篩選"), key=f"clearfilter_{_d}", on_click=_clear_filter, use_container_width=True)
+            _fc4.button(_tr("取消篩選") if (_d!="Finance" or st.session_state.get("fin_page")=="錄入報表") else None, key=f"clearfilter_{_d}", on_click=_clear_filter, use_container_width=True)
             _full_df = st.session_state[_key].copy()
             _mask = pd.Series(True, index=_full_df.index)
             if _fvals:
@@ -1794,14 +1794,14 @@ if t7 is not None:
                                 st.session_state[_dk][_col] = st.session_state[_dk][_col].replace({_old: _new_nm})
                         _log_action("客戶改名同步訂單", f"{_old} -> {_new_nm}")
                 st.session_state["crm_prev_names"] = _now
-            if _d not in ("CRM","Sales","Sales棺材","月結"):
+            if _d not in ("CRM","Sales","Sales棺材","月結") and (_d!="Finance" or st.session_state.get("fin_page")=="錄入報表"):
                 st.download_button(f"{_d} {T('download_csv')}", data=_edited.to_csv(index=False).encode("utf-8-sig"),
                                    file_name=_dl_file(_d), mime="text/csv", key=f"dl_{_d}_csv",
                                    on_click=_log_action, args=(f"下載 {_d} CSV", f"{_d}.csv"))
             # 每個工作頁做完都有儲存：儲存此工作頁 = 以而家張表為準（修改/刪除都反映）；
             # 加入已儲存紀錄之後 = 新行順序加入、舊行更新（import bank statement 用）
             _sv1 = st.container()
-            if _d != "月結" and _sv1.button(_tr("儲存"), key=f"savepage_{_d}", use_container_width=True):
+            if _d != "月結" and (_d!="Finance" or st.session_state.get("fin_page")=="錄入報表") and _sv1.button(_tr("儲存"), key=f"savepage_{_d}", use_container_width=True):
                 _saved_key = f"saved_{_d}"
                 st.session_state[_saved_key], _blank_n = save_snapshot(_edited)
                 _drive_worksheet("save_worksheet", _d, st.session_state[_saved_key].to_csv(index=False))
@@ -1814,7 +1814,7 @@ if t7 is not None:
             _s1, _s2, _s3 = st.columns(3) if (_d!="Finance" or st.session_state.get("fin_page")=="錄入報表") else (st.empty(),st.empty(),st.empty())
             _sort_col = (_s1.selectbox if (_d!="Finance" or st.session_state.get("fin_page")=="錄入報表") else (lambda *a,**k: list(_edited.columns)[0]))(_ui("sort"), list(_edited.columns), key=f"sort_{_d}", format_func=_col_label)
             _sort_dir = (_s2.selectbox if (_d!="Finance" or st.session_state.get("fin_page")=="錄入報表") else (lambda *a,**k: _ui("asc")))(_ui("sort"), [_ui("asc"), _ui("desc")], key=f"sortdir_{_d}")
-            if _s3.button(_ui("sort"), key=f"sortbtn_{_d}"):
+            if (_d!="Finance" or st.session_state.get("fin_page")=="錄入報表") and _s3.button(_ui("sort"), key=f"sortbtn_{_d}"):
                 st.session_state[_key] = _edited.sort_values(_sort_col, ascending=(_sort_dir == _ui("asc")), na_position="last").reset_index(drop=True)
                 _log_action(f"{_d} 排序", _sort_col)
                 st.rerun()
