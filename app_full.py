@@ -2106,8 +2106,8 @@ if t7 is not None:
                     _bs_edit=st.data_editor(_bs, use_container_width=True, key="bs_editor", disabled=["balance"] if "balance" in _bs else [])
                     if st.button("配對並改已付",key="bs_match"):
                         for i,r in _bs_edit.iterrows():
-                            inv=str(r.get("配對待確認","")).strip()
-                            if inv:
+                            invs=[x.strip() for x in str(r.get("配對待確認","")).replace("，",",").split(",") if x.strip()]
+                            for inv in invs:
                                 for _dept in ["Sales","Sales棺材"]:
                                     _df=st.session_state.get(f"dept_{_dept}")
                                     if _df is not None:
