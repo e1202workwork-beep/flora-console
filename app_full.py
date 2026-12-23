@@ -1361,6 +1361,8 @@ if t7 is not None:
         def _ui(k):
             return _UI[k][_LANG_IDX.get(_lang, 0)]
         _show_depts = [_dept_view]
+        if _dept_view == "Finance":
+            st.radio("財務工作台", ["交易的附件上傳","待確認收款","錄入報表"], horizontal=True, key="fin_page")
         if _dept_view == "Sales":
             # 棺材係 Sales 入面第二個工作台, 唔係獨立部門 (部門權限照舊)
             _sales_kind = st.radio(_tr("銷售工作台"), ["其他產品 / 服務", "棺材", "客戶資料", "月結表", "價格表", "中轉站"],
@@ -2004,7 +2006,7 @@ if t7 is not None:
                     except Exception as _pe:
                         st.error(f"生產訂單 Template 生成失敗: {_pe}")
             if _d == "Finance":
-                _fin_page=st.radio("Finance", ["交易的附件上傳","待確認收款","錄入報表"], horizontal=True, key="fin_page")
+                _fin_page=st.session_state.get("fin_page","待確認收款")
                 if _fin_page=="待確認收款": st.subheader("待確認收款")
                 _pend = st.session_state.get("dept_待確認收款")
                 if _pend is None:
