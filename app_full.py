@@ -2020,6 +2020,7 @@ if t7 is not None:
                         _pend.loc[len(_pend)] = {"客戶":_p_cust,"單號":_p_inv,"金額":_p_amt,"貨幣":_p_cur,"日期":str(_p_date or ""),"方法":_p_m,"狀態":"待確認","配對銀行紀錄":"","備註":""}
                         st.session_state["dept_待確認收款"]=ensure_workbench(_pend)
                         _drive_worksheet("save_worksheet","待確認收款",st.session_state["dept_待確認收款"].to_csv(index=False))
+                        for _k in ["pend_cust","pend_inv","pend_amt"]: st.session_state[_k]=""
                         st.rerun()
                 if len(_pend) and len(_edited):
                     _opts=[f"{i}: {r.get('客戶','')} {r.get('單號','')} {r.get('貨幣','')} {r.get('金額','')} {r.get('日期','')}" for i,r in _pend.iterrows() if str(r.get("狀態",""))!="已確認"]
