@@ -2004,7 +2004,7 @@ if t7 is not None:
                     except Exception as _pe:
                         st.error(f"生產訂單 Template 生成失敗: {_pe}")
             if _d == "Finance":
-                _fin_page=st.radio("Finance", ["待確認收款","報表","應收","出糧"], horizontal=True, key="fin_page")
+                _fin_page=st.radio("Finance", ["交易的附件上傳","待確認收款","錄入報表"], horizontal=True, key="fin_page")
                 if _fin_page=="待確認收款": st.subheader("待確認收款")
                 _pend = st.session_state.get("dept_待確認收款")
                 if _pend is None:
