@@ -115,6 +115,6 @@ def parse_bank_statement_pdf(data):
         prev = balance
         row = {c: "" for c in FINANCE_COLS}
         row.update({"yy": _year, "mm": {"Jan":1,"Feb":2,"Mar":3,"Apr":4,"May":5,"Jun":6,"Jul":7,"Aug":8,"Sep":9,"Oct":10,"Nov":11,"Dec":12}[r["mm"]], "dd": r["dd"], "p/r": "r" if amt >= 0 else "p",
-                    "balance": balance, "description": re.sub(r"\s*[\d,]+\.\d{2}\s*"," ",r["desc"]).strip(), "Bank Saving HKD": round(amt,2)})
+                    "balance": round(amt,2), "description": re.sub(r"\s*[\d,]+\.\d{2}\s*"," ",r["desc"]).strip(), "Bank Saving HKD": round(amt,2)})
         out.append(row)
     return pd.DataFrame(out, columns=FINANCE_COLS)
