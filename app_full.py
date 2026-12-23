@@ -721,13 +721,7 @@ else:
 _can_orders = _dept_view in _ORDER_DEPTS
 if _is_admin:
     # Present 模式放左邊欄部門下面, 主畫面淨係頁籤, 唔好同啲頁混亂
-    st.sidebar.divider()
-    _present = st.sidebar.selectbox(
-        T("present_mode"),
-        ["all", "search", "ops", "dashboard"],
-        format_func=lambda x: {"all": T("present_all"), "search": T("present_search"),
-                               "ops": T("present_ops"), "dashboard": "Dashboard"}[x],
-        key="present_mode")
+    _present = "all"
     _visible = {"all": [1, 2, 3, 7, 6, 4, 5], "search": [1, 2, 4, 5],
                 "ops": [3, 7, 4, 5], "dashboard": [6, 4, 5]}[_present]
     if not _can_orders or _dept_view == "Sales":
