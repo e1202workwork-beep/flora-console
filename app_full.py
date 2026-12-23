@@ -2004,6 +2004,34 @@ if t7 is not None:
                     except Exception as _pe:
                         st.error(f"生產訂單 Template 生成失敗: {_pe}")
             if _d == "Finance":
+                st.subheader("待確認收款")
+                _pend = st.session_state.get("dept_待確認收款")
+                if _pend is None:
+                    _drp = _drive_worksheet("get_worksheet", "待確認收款")
+                    import io as _iop
+                    _pend = ensure_workbench(pd.read_csv(_iop.StringIO(_drp["csv"]), dtype=str).fillna("")) if _drp and _drp.get("csv") else ensure_workbench(pd.DataFrame(columns=["客戶","單號","金額","貨幣","日期","方法","狀態","配對銀行紀錄","備註"]))
+                    st.session_state["dept_待確認收款"] = _pend
+                st.dataframe(_pend, use_container_width=True, hide_index=True)
+                with st.expander("新增已知付款（匯款單 / email）"):
+                    _pc1,_pc2,_pc3 = st.columns(3)
+                    _p_cust=_pc1.text_input("客戶",key="pend_cust"); _p_inv=_pc2.text_input("單號",key="pend_inv"); _p_amt=_pc3.text_input("金額",key="pend_amt")
+                    _p_cur=_pc1.selectbox("貨幣",["HKD","USD","RMB","JPY","EUR"],key="pend_cur"); _p_date=_pc2.date_input("日期",value=None,key="pend_date"); _p_m=_pc3.selectbox("方法",["銀行轉賬","FPS","支票","現金","其他"],key="pend_m")
+                    if st.button("記錄待確認",key="pend_add"):
+                        _pend.loc[len(_pend)] = {"客戶":_p_cust,"單號":_p_inv,"金額":_p_amt,"貨幣":_p_cur,"日期":str(_p_date or ""),"方法":_p_m,"狀態":"待確認","配對銀行紀錄":"","備註":""}
+                        st.session_state["dept_待確認收款"]=ensure_workbench(_pend)
+                        _drive_worksheet("save_worksheet","待確認收款",st.session_state["dept_待確認收款"].to_csv(index=False))
+                        st.rerun()
+                if len(_pend) and len(_edited):
+                    _opts=[f"{i}: {r.get('客戶','')} {r.get('單號','')} {r.get('貨幣','')} {r.get('金額','')} {r.get('日期','')}" for i,r in _pend.iterrows() if str(r.get("狀態",""))!="已確認"]
+                    if _opts:
+                        _selp=st.selectbox("揀已知付款配對銀行紀錄",_opts,key="pend_sel")
+                        _bank_opts=[f"{i}: {r.get('description','')} {r.get('Bank Saving HKD','')}" for i,r in _edited.iterrows()]
+                        _selb=st.selectbox("銀行紀錄（金額可因 charges 不同）",_bank_opts,key="pend_bank")
+                        if st.button("確認入賬",key="pend_confirm"):
+                            _pi=int(_selp.split(":")[0]); _pend.at[_pi,"狀態"]="已確認"; _pend.at[_pi,"配對銀行紀錄"]=_selb
+                            st.session_state["dept_待確認收款"]=_pend
+                            _drive_worksheet("save_worksheet","待確認收款",_pend.to_csv(index=False))
+                            st.success("已確認入賬"); st.rerun()
                 from finance_tools import receivables as _receivables, payroll as _payroll_calc
                 from finance_tools import balance_summary as _balance_summary
                 st.subheader(T("balance_sheet"))
