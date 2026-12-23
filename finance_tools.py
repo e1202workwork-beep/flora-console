@@ -89,7 +89,7 @@ def map_bank_statement(raw):
                 for c in FINANCE_COLS[10:27]:
                     if row.get(c) not in ("",None):
                         for c2 in FINANCE_COLS[10:27]:
-                            if m.get(c2) not in ("",None) and abs(float(m[c2])+float(row[c]))<0.01:
+                            if m.get(c2) not in ("",None) and (abs(float(m[c2])+float(row[c]))<0.01 or float(m[c2])*float(row[c])<0):
                                 found=m
         if found:
             for c in FINANCE_COLS[10:27]:
@@ -149,7 +149,7 @@ def parse_bank_statement_pdf(data):
                 for c in FINANCE_COLS[10:27]:
                     if row.get(c) not in ("",None):
                         for c2 in FINANCE_COLS[10:27]:
-                            if m.get(c2) not in ("",None) and abs(float(m[c2])+float(row[c]))<0.01:
+                            if m.get(c2) not in ("",None) and (abs(float(m[c2])+float(row[c]))<0.01 or float(m[c2])*float(row[c])<0):
                                 found=m
         if found:
             for c in FINANCE_COLS[10:27]:
