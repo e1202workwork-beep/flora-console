@@ -1754,7 +1754,7 @@ if t7 is not None:
             _edited_raw = st.data_editor(_editor_df, num_rows="dynamic", use_container_width=True,
                                          key=f"editor_{_d}_{abs(hash(tuple(_editor_df.columns)))%99999}",
                                          column_config={**{c: st.column_config.TextColumn(_col_label(c)) for c in _editor_df.columns},
-                                                        **{c: st.column_config.TextColumn(_col_label(c), disabled=True) for c in MANAGED_COLS if c in _editor_df.columns},
+                                                        **{c: st.column_config.TextColumn(_col_label(c), disabled=True) for c in list(MANAGED_COLS)+["balance"] if c in _editor_df.columns},
                                                         **{c: st.column_config.DateColumn(_col_label(c), format="YYYY-MM-DD") for c in _editor_df.columns if any(k in str(c).lower() for k in ("date","日期","due"))},
                                                         **({c: st.column_config.TextColumn(_col_label(c)) for c in ("客戶","Customer") if c in _editor_df.columns}),
                                                         **({"Sub": st.column_config.TextColumn("Sub")} if "Sub" in _editor_df.columns and _sub_names and _d != "CRM" else {}),
@@ -2082,7 +2082,7 @@ if t7 is not None:
                 _m2.metric(T("expense"), f"HK${_sum['支出']:,.0f}")
                 _m3.metric(T("balance"), f"HK${_sum['結餘']:,.0f}")
                 _bs["配對待確認"]=""
-                _bs_edit=st.data_editor(_bs, use_container_width=True, key="bs_editor")
+                _bs_edit=st.data_editor(_bs, use_container_width=True, key="bs_editor", disabled=["balance"] if "balance" in _bs else [])
                 if st.button("配對並改已付",key="bs_match"):
                     for i,r in _bs_edit.iterrows():
                         inv=str(r.get("配對待確認","")).strip()
