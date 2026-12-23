@@ -1547,7 +1547,7 @@ if t7 is not None:
                 _all_cols = [c for c in _all_cols if c not in _hide]
             _show_cols = st.multiselect(_tr("顯示欄位"), _all_cols,
                                         default=_all_cols, key=f"showcols_{_d}_{abs(hash(tuple(_all_cols)))%999999}", format_func=_col_label)
-            if _d not in ("CRM","月結","價格表","Sales","Sales棺材"):
+            if _d not in ("CRM","月結","價格表","Sales","Sales棺材") and (_d!="Finance" or st.session_state.get("fin_page")=="交易的附件上傳"):
                 st.markdown("**" + T("tx_attachments") + "**")
                 st.caption(T("tx_attachments_note"))
                 _att1, _att2 = st.columns([1, 3])
@@ -2007,7 +2007,10 @@ if t7 is not None:
                         st.error(f"生產訂單 Template 生成失敗: {_pe}")
             if _d == "Finance":
                 _fin_page=st.session_state.get("fin_page","待確認收款")
-                if _fin_page=="待確認收款": st.subheader("待確認收款")
+                if _fin_page!="待確認收款":
+                    pass
+                else:
+                    st.subheader("待確認收款")
                 _pend = st.session_state.get("dept_待確認收款")
                 if _pend is None:
                     _drp = _drive_worksheet("get_worksheet", "待確認收款")
