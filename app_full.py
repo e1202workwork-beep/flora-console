@@ -1419,7 +1419,7 @@ if t7 is not None:
                 if _dup_subs: st.warning("Sub 重複：" + ", ".join(_dup_subs))
                 st.session_state[_key] = ensure_workbench(_cdf2)
             st.session_state[_key] = ensure_workbench(st.session_state[_key])
-            _top1, _top2, _top3 = st.columns(3)
+            _top1, _top2, _top3 = st.columns(3) if (_d!="Finance" or st.session_state.get("fin_page")=="錄入報表") else (st.empty(),st.empty(),st.empty())
             _up = _top1.file_uploader(_tr("上載 CSV"), type=["csv"], key=f"upload_{_d}")
             if _up is None:
                 st.session_state.pop(f"upload_seen_{_d}", None)
