@@ -2058,7 +2058,8 @@ if t7 is not None:
                         _selp=st.selectbox("① 已知付款（待確認）",list(_pend_opts),key="pend_sel")
                         if _bank_opts:
                             _target=_num(_pend.at[_pend_opts[_selp],"金額"]) if "金額" in _pend else 0
-                            _sorted=sorted(_bank_opts, key=lambda k: abs(_bank_opts[k][1]-_target))
+                            _kw=st.text_input("銀行紀錄關鍵字",key="pend_kw")
+                            _sorted=sorted([k for k in _bank_opts if _kw.lower() in k.lower()], key=lambda k: abs(_bank_opts[k][1]-_target))
                             _selb=st.selectbox("② 銀行紀錄（最接近金額排先）",_sorted,key="pend_bank")
                             if st.button("③ 確認入賬",key="pend_confirm"):
                                 _pi=_pend_opts[_selp]
