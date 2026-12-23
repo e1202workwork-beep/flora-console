@@ -1776,6 +1776,11 @@ if t7 is not None:
             else:
                 st.session_state[_key] = sync_editor(st.session_state[_key], _edited_raw)
             _edited = st.session_state[_key]
+            if _d == "Finance" and "balance" in _edited:
+                for _i,_r in _edited.iterrows():
+                    _edited.at[_i,"balance"]=sum(float(str(_r.get(_c,"")).replace(",","") or 0) for _c in _edited.columns[12:] if str(_r.get(_c,"")).strip() not in ("","nan","None"))
+                st.session_state[_key]=_edited
+                if _cell_changes: _drive_worksheet("save_worksheet",_d,_edited.to_csv(index=False))
             if _d == "CRM":
                 _prev = st.session_state.get("crm_prev_names", {})
                 _now = {str(r[TX_ID]): str(r.get("客戶名稱") or r.get("中文公司名稱") or r.get("簡稱") or "").strip() for r in _edited.to_dict("records")}
