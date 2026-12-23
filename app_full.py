@@ -1811,14 +1811,14 @@ if t7 is not None:
                            + (f"（空白行剔走 {_blank_n}）" if _blank_n else ""))
                 st.caption("已儲存版本暫存喺今次使用期間；要長遠保留，請下載已儲存 CSV，"
                            "下次上載返。未駁 Drive 永久保存，重新整理頁面會冇。")
-            _s1, _s2, _s3 = st.columns(3)
+            _s1, _s2, _s3 = st.columns(3) if (_d!="Finance" or st.session_state.get("fin_page")=="錄入報表") else (st.empty(),st.empty(),st.empty())
             _sort_col = _s1.selectbox(_ui("sort"), list(_edited.columns), key=f"sort_{_d}", format_func=_col_label)
             _sort_dir = _s2.selectbox(_ui("sort"), [_ui("asc"), _ui("desc")], key=f"sortdir_{_d}")
             if _s3.button(_ui("sort"), key=f"sortbtn_{_d}"):
                 st.session_state[_key] = _edited.sort_values(_sort_col, ascending=(_sort_dir == _ui("asc")), na_position="last").reset_index(drop=True)
                 _log_action(f"{_d} 排序", _sort_col)
                 st.rerun()
-            st.caption("顯示欄位：點擊 x 隱藏，如需再次顯示請於下拉選單選擇；拖曳標籤可調整次序。")
+            st.caption("顯示欄位：點擊 x 隱藏，如需再次顯示請於下拉選單選擇；拖曳標籤可調整次序。") if (_d!="Finance" or st.session_state.get("fin_page")=="錄入報表") else None
             if _d != "月結" and (_d!="Finance" or st.session_state.get("fin_page")=="錄入報表"):
                 with st.expander(_tr("修改 / 新增一列（垂直填寫）"), expanded=False):
                     _vmode = st.radio(_tr("模式"), ["修改", "新增"], horizontal=True, key=f"vmode_{_d}", format_func=_tr)
