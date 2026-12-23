@@ -1684,7 +1684,7 @@ if t7 is not None:
                     _mdf = _mdf[(_od >= pd.Timestamp(_m_dates[0])) & (_od <= pd.Timestamp(_m_dates[1]))]
                 if _m_paid != "全部":
                     _mdf = _mdf[_mdf.get("已付/未付", pd.Series("",index=_mdf.index)).fillna("").astype(str).str.contains("已付" if _m_paid=="已付款" else "未付")]
-            _fc1,_fc2,_fc3,_fc4 = st.columns([2,2,2,1])
+            _fc1,_fc2,_fc3,_fc4 = st.columns([2,2,2,1]) if (_d!="Finance" or st.session_state.get("fin_page")=="錄入報表") else (st.empty(),st.empty(),st.empty(),st.empty())
             _fcol = _fc1.selectbox(_tr("篩選欄位"), [_tr("全部欄位")]+list(st.session_state[_key].columns), key=f"xfiltercol_{_d}", format_func=lambda c: c if c == _tr("全部欄位") else _col_label(c))
             _fvals = []
             if _fcol != _tr("全部欄位"):
