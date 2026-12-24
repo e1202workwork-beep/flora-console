@@ -1900,7 +1900,7 @@ if t7 is not None:
                 st.session_state["crm_prev_names"] = _now
             _att_rows = [i for i, r in _edited.iterrows()
                          if str(r.get(ATTACHMENT, "") or "").strip()]
-            if _att_rows and _fin_report:
+            if _att_rows and _fin_report and _d not in ("Sales","Sales棺材"):
                 with st.expander("📎 附件下載（揀邊一行）", expanded=True):
                     _att_idx = st.selectbox("邊一行嘅附件", _att_rows,
                         format_func=lambda i: f"No. {_edited.at[i, NO]} · {str(_edited.at[i, ATTACHMENT])[:60]}",
