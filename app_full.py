@@ -376,6 +376,18 @@ def _drive_template(action, dept, content_b64=None):
     except Exception:
         return None
 
+def _drive_attachment(action, dept, tx_id, **kw):
+    try:
+        import requests as _rq
+        from drive_upload import _secret
+        url, token = _secret("APPS_SCRIPT_UPLOAD_URL"), _secret("APPS_SCRIPT_UPLOAD_TOKEN")
+        if not url or not token: return None
+        payload = {"token": token, "action": action, "dept": dept, "tx_id": str(tx_id)}
+        payload.update(kw)
+        return _rq.post(url, json=payload, timeout=60).json()
+    except Exception:
+        return None
+
 def load_dept_df(dept):
     """拎某部門工作頁 DataFrame: session 有用 session, 冇就由 Drive 載入。"""
     key = f"dept_{dept}"
@@ -760,12 +772,20 @@ def _attachment_downloads(dept, row, key_prefix):
         return
     _store = _st.session_state.get(f"attachments_{dept}", {})
     _files = _store.get(str(row.get(TX_ID, "") or ""), [])
+    if not _files:
+        _lst = _drive_attachment("list_tx_attachments", dept, row.get(TX_ID, ""))
+        if _lst and _lst.get("ok"):
+            for _f in _lst.get("files", []):
+                _got = _drive_attachment("get_tx_attachment", dept, row.get(TX_ID, ""), id=_f["id"])
+                if _got and _got.get("ok"):
+                    import base64 as _b64
+                    _files.append((_got.get("name") or _f["name"], _b64.b64decode(_got["content_b64"])))
     if _files:
         for _fn, _fb in _files:
             _st.download_button(f"⬇ {_fn}", data=_fb, file_name=_fn,
                                 key=f"{key_prefix}_{file_key(_fn, _fb)[:12]}")
     else:
-        _st.caption(f"附件檔名：{_names}（檔案內容未喺今次登入入面，重新上載後先下載到）")
+        _st.caption(f"附件檔名：{_names}（Drive 未搵到檔案內容；舊附件要重新上載一次，之後會永久存喺 Drive）")
 
 # 權限: 每個 email 逐頁設定 無/只讀/可編輯; 部門工作台逐部門設定, 可多部門不同權限
 _ORDER_DEPTS = ("全部部門", "全部", "Sales", "Finance")
@@ -1141,10 +1161,35 @@ if _show(3):
                 return False
             return _paid_date not in ("", "None", "nan")
         _paid_mask = _sdf.apply(_is_paid, axis=1)
-        _pf = st.selectbox("篩選已付 / 未付", ["全部", "已付", "未付"], key=f"payfilter_{_sd}")
+        _f1, _f2, _f3, _f4 = st.columns(4)
+        _pf = _f1.selectbox("篩選已付 / 未付", ["全部", "已付", "未付"], key=f"payfilter_{_sd}")
+        _cust_col = "Customer" if "Customer" in _sdf.columns else "客戶"
+        _companies = ["全部公司"] + sorted({str(v).strip() for v in _sdf.get(_cust_col, []) if str(v).strip()})
+        _company = _f2.selectbox("公司名", _companies, key=f"qcompany_{_sd}")
+        _keyword = _f3.text_input("關鍵字（單號／客戶／任何欄位）", key=f"qkw_{_sd}").strip().lower()
+        _date_col = next((c for c in ["Invoice Date","訂購日期","Date of INV"] if c in _sdf.columns), None)
+        _range = _f4.date_input("日期範圍", value=(), key=f"qrange_{_sd}")
         _show_df = _sdf if _pf == "全部" else _sdf[_paid_mask if _pf == "已付" else ~_paid_mask]
+        if _company != "全部公司":
+            _show_df = _show_df[_show_df[_cust_col].astype(str).str.strip() == _company]
+        if _keyword:
+            _show_df = _show_df[_show_df.astype(str).apply(
+                lambda r: _keyword in " ".join(r.values).lower(), axis=1)]
+        if _date_col and isinstance(_range, (list, tuple)) and len(_range) == 2:
+            _dates = pd.to_datetime(_show_df[_date_col], errors="coerce").dt.date
+            _show_df = _show_df[(_dates >= _range[0]) & (_dates <= _range[1])]
+        st.caption(f"共 {len(_show_df)} 條；㩒表格其中一行，下面即顯示全部詳情。")
         _cols = [c for c in ["Customer","客戶","Sub","Invoice No.","INV NO.","Invoice Date","訂購日期","Date of INV","Amt","Currency","總額(自動)","總額（自動）","Status","Paid","Paid date","Paid Amount","Payment Method","付款日期","付款金額","付款方法"] if c in _show_df.columns]
-        st.dataframe(_show_df[_cols] if _cols else _show_df, use_container_width=True, hide_index=True)
+        _event = st.dataframe(_show_df[_cols] if _cols else _show_df, use_container_width=True,
+                              hide_index=True, on_select="rerun", selection_mode="single-row",
+                              key=f"qtable_{_sd}")
+        _clicked = None
+        try:
+            _sel_rows = _event.selection.rows
+            if _sel_rows:
+                _clicked = list(_show_df.index)[_sel_rows[0]]
+        except Exception:
+            pass
         if len(_show_df):
             def _row_label(_idx):
                 _row = _sdf.loc[_idx]
@@ -1152,8 +1197,9 @@ if _show(3):
                 _inv = str(_row.get("Invoice No.", "") or _row.get("INV NO.", "") or "").strip()
                 _no = str(_row.get("No.", "") or "").strip()
                 return " · ".join(x for x in [f"No. {_no}" if _no else f"第 {_idx + 1} 列", _who, _inv] if x)
-            _edit_idx = st.selectbox("選擇要改付款資料嘅訂單", list(_show_df.index),
-                                     format_func=_row_label, key=f"payrow_{_sd}_{_pf}")
+            _edit_idx = _clicked if _clicked is not None else st.selectbox(
+                "選擇要睇詳情／改付款資料嘅訂單", list(_show_df.index),
+                format_func=_row_label, key=f"payrow_{_sd}_{_pf}")
             with st.expander("📋 查看全部詳情（只讀）", expanded=True):
                 _detail = _sdf.loc[_edit_idx]
                 st.dataframe(pd.DataFrame({"欄位": list(_detail.index),
@@ -1657,6 +1703,10 @@ if t7 is not None:
                                 _seen.add(file_key(_fn, _fb))
                             if _fresh:
                                 _store[_tx_id], _added = merge_attachments(_store.get(_tx_id, []), _fresh)
+                                import base64 as _b64u
+                                for _fn, _fb in _fresh:
+                                    _drive_attachment("upload_tx_attachment", _info["dept"], _tx_id,
+                                                      filename=_fn, content_b64=_b64u.b64encode(_fb).decode())
                                 for _idx in _info["index"]:
                                     _odf.at[_idx, ATTACHMENT] = attachment_names(_store[_tx_id])
                                 st.session_state[f"dept_{_info['dept']}"] = ensure_workbench(_odf)
