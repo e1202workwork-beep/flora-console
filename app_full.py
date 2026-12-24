@@ -772,7 +772,10 @@ def _attachment_downloads(dept, row, key_prefix):
         return
     _store = _st.session_state.get(f"attachments_{dept}", {})
     _files = _store.get(str(row.get(TX_ID, "") or ""), [])
-    if not _files:
+    _cache_key = f"att_cache_{dept}_{row.get(TX_ID,'')}"
+    if not _files and _cache_key in _st.session_state:
+        _files = _st.session_state[_cache_key]
+    if not _files and _cache_key not in _st.session_state:
         _lst = _drive_attachment("list_tx_attachments", dept, row.get(TX_ID, ""))
         if _lst and _lst.get("ok"):
             for _f in _lst.get("files", []):
@@ -780,6 +783,7 @@ def _attachment_downloads(dept, row, key_prefix):
                 if _got and _got.get("ok"):
                     import base64 as _b64
                     _files.append((_got.get("name") or _f["name"], _b64.b64decode(_got["content_b64"])))
+    _st.session_state[_cache_key] = _files
     # 同名同內容只顯示一份 (舊重複上載唔好刷屏)
     _seen=set(); _uniq=[]
     for _fn,_fb in _files:
