@@ -431,7 +431,12 @@ def mark_invoices_paid(invoice_text, total, currency, paid_date):
                 if col in df.columns:
                     df.at[idx, col] = f"{amt:,.2f}" if pos == 0 else ""
         touched.add(dept)
+        _proj = ""
+        for _idx in info["index"]:
+            _proj = str(df.at[_idx, "項目名稱"] or "").strip() if "項目名稱" in df.columns else ""
+            if _proj: break
         detail.append({"Invoice No.": info["invoice"], "客戶": info["customer"],
+                       "項目名稱": _proj,
                        "訂單金額": info["amount"], "分攤已付": amt, "貨幣": currency})
     for dept in touched:
         st.session_state[f"dept_{dept}"] = ensure_workbench(dfs[dept])
@@ -1929,6 +1934,9 @@ if t7 is not None:
             else:
                 st.session_state[_key] = sync_editor(st.session_state[_key], _edited_raw)
             _edited = st.session_state[_key]
+            if _d in ("Sales", "Sales棺材") and "項目名稱" not in _edited.columns:
+                _edited["項目名稱"] = ""
+                st.session_state[_key] = _edited
             if _d == "Finance" and "balance" in _edited:
                 for _i,_r in _edited.iterrows():
                     _edited.at[_i,"balance"]=str(sum(float(str(_r.get(_c,"")).replace(",","") or 0) for _c in _edited.columns[12:] if str(_r.get(_c,"")).strip() not in ("","nan","None")))
@@ -2321,10 +2329,21 @@ if t7 is not None:
                                         _pend.at[_pi,"單號"], _bank_amt,
                                         str(_pend.at[_pi,"貨幣"] or "HKD"),
                                         str(_pend.at[_pi,"日期"] or ""))
+                                    _bank_tid = _bank_opts[_selb][0]
+                                    for _fi, _fr in _edited.iterrows():
+                                        if _clean(_fr.get(TX_ID)) == _bank_tid:
+                                            _edited.at[_fi, "invoice no."] = str(_pend.at[_pi,"單號"] or "")
+                                            _projs = [d.get("項目名稱","") for d in _detail if d.get("項目名稱")]
+                                            if _projs:
+                                                _edited.at[_fi, "Project Name"] = ", ".join(dict.fromkeys(_projs))
+                                            _edited.at[_fi, "Project Income"] = f"{-_bank_amt:,.2f}"
+                                            break
+                                    st.session_state[_key] = ensure_workbench(_edited)
+                                    _ = _drive_worksheet("save_worksheet", _d, st.session_state[_key].to_csv(index=False))
                                     _pend.at[_pi,"狀態"]="已確認"
                                     _pend.at[_pi,"配對銀行紀錄"]=f"{_bank_opts[_selb][0]} | {_selb}" if _bank_opts[_selb][0]!=_selb else _selb
                                     st.session_state["dept_待確認收款"]=_pend
-                                    _drive_worksheet("save_worksheet","待確認收款",_pend.to_csv(index=False))
+                                    _ = _drive_worksheet("save_worksheet","待確認收款",_pend.to_csv(index=False))
                                     st.success(f"已確認入賬：銀行總額 {_bank_amt:,.2f}，分攤明細如下")
                                     st.dataframe(pd.DataFrame(_detail), use_container_width=True, hide_index=True)
                             else:
@@ -2384,6 +2403,11 @@ if t7 is not None:
                             _all_detail += _detail
                             if i in _edited.index and "invoice no." in _edited.columns:
                                 _edited.at[i, "invoice no."] = _inv_text
+                                _projs = [d.get("項目名稱","") for d in _detail if d.get("項目名稱")]
+                                if _projs and "Project Name" in _edited.columns:
+                                    _edited.at[i, "Project Name"] = ", ".join(dict.fromkeys(_projs))
+                                if "Project Income" in _edited.columns:
+                                    _edited.at[i, "Project Income"] = f"{-_amt:,.2f}"
                         if _all_detail or _supplier_detail:
                             st.session_state[_key] = ensure_workbench(_edited)
                             _drive_worksheet("save_worksheet", _d,
