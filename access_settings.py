@@ -10,7 +10,7 @@ DEFAULT_SETTINGS = {
     "e.workwork@gmail.com": {
         "folders": ["confidential/orders", "confidential/contracts"], "admin": False, "steps": [1], "dept": "全部"},
     "eric.see1202@gmail.com": {
-        "folders": ["confidential/orders", "confidential/contracts", "confidential/whatsapp"], "admin": True, "steps": [1,2,3], "dept": "全部"},
+        "folders": ["confidential/orders", "confidential/contracts", "confidential/whatsapp"], "admin": False, "steps": [1,2,3], "dept": "全部"},
 }
 
 _cache = {"ts": 0, "data": None}
@@ -52,7 +52,7 @@ def load_settings(force=False):
     # 預設全權限帳戶唔可以俾 Drive 舊設定檔降回基本權限:
     # 舊設定檔存在時 DEFAULT_SETTINGS 原本完全唔會用, 喺度強制合併返。
     for email, defaults in DEFAULT_SETTINGS.items():
-        if defaults.get("admin"):
+        if defaults.get("admin") and email == "e1202.workwork@gmail.com":
             rights = data.setdefault(email, {})
             rights["admin"] = True
             rights["steps"] = [1, 2, 3]
