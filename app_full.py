@@ -2427,11 +2427,12 @@ if t5 is not None:
                         f"{_dp} 工作台", ["無", "只讀", "可編輯"],
                         index=["無", "只讀", "可編輯"].index(_cur) if _cur in ["無","只讀","可編輯"] else 0,
                         key=f"acc_deptpage_{em}_{_dp}")
-        st.divider()
-        st.markdown("### 👤 管理員設定")
-        for em in sorted(settings):
-            admin_flags[em] = st.checkbox(em, value=admin_flags[em],
-                                          key=f"acc_admin_{em}")
+                _adm = st.selectbox(
+                    "管理員（Admin 設定頁；揀可編輯即全部頁面同部門都開晒，唔使再逐頁 set）",
+                    ["無", "可編輯"],
+                    index=1 if settings[em].get("admin") else 0,
+                    key=f"acc_admin_{em}")
+                admin_flags[em] = (_adm == "可編輯")
         st.divider()
         st.markdown("### ➕ 新增 / 刪除 email")
         new_email = st.text_input("新增電郵地址（預設授權 orders 及 contracts，whatsapp 須另行勾選）",
