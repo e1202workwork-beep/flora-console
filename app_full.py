@@ -780,6 +780,13 @@ def _attachment_downloads(dept, row, key_prefix):
                 if _got and _got.get("ok"):
                     import base64 as _b64
                     _files.append((_got.get("name") or _f["name"], _b64.b64decode(_got["content_b64"])))
+    # 同名同內容只顯示一份 (舊重複上載唔好刷屏)
+    _seen=set(); _uniq=[]
+    for _fn,_fb in _files:
+        _k=file_key(_fn,_fb)
+        if _k in _seen: continue
+        _seen.add(_k); _uniq.append((_fn,_fb))
+    _files=_uniq
     if _files:
         for _i, (_fn, _fb) in enumerate(_files):
             _st.download_button(f"⬇ {_fn}", data=_fb, file_name=_fn,
@@ -1981,7 +1988,11 @@ if t7 is not None:
                         if _sales_files:
                             import base64 as _b64s
                             _store = st.session_state.setdefault(f"attachments_{_d}", {})
-                            _fresh = [(f.name, f.getvalue()) for f in _sales_files]
+                            _done_key = f"att_uploaded_{_d}_{_att_tx}"
+                            _done = st.session_state.setdefault(_done_key, set())
+                            _fresh = [(f.name, f.getvalue()) for f in _sales_files
+                                      if file_key(f.name, f.getvalue()) not in _done]
+                            _done.update(file_key(n, b) for n, b in _fresh)
                             _store[_att_tx], _added = merge_attachments(_store.get(_att_tx, []), _fresh)
                             for _fn, _fb in _fresh:
                                 _drive_attachment("upload_tx_attachment", _d, _att_tx,
@@ -1989,7 +2000,8 @@ if t7 is not None:
                             st.session_state[_key].iloc[_row_idx, st.session_state[_key].columns.get_loc(ATTACHMENT)] = attachment_names(_store[_att_tx])
                             _drive_worksheet("save_worksheet", _d, st.session_state[_key].to_csv(index=False))
                             _log_action(f"{_d} 上載訂單附件", f"第 {_row_no} 行")
-                            st.success("已上載，查詢訂單㩒嗰行就睇到附件。")
+                            if _fresh:
+                                st.success("已上載，查詢訂單㩒嗰行就睇到附件。")
                     if len(_edited) or _vmode == "新增":
                         _vals = {}
                         _dd = {"中轉站":["", DEFAULT_TRANSFER_STATION["名稱"]],"款式":list(STYLE_PRICE),"箱形":list(BOX_PRICE),"尺寸":list(SIZE_PRICE),"瞻仰鏡架":list(MIRROR_PRICE),"棺材保護套":list(COVER_PRICE),"名牌":["要","不要"],"把手":["要","不要"],"襯布":["白色","香檳色","黃色","白色 / 香檳色"]}
