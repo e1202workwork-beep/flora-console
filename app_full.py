@@ -1857,21 +1857,20 @@ if t7 is not None:
                 if not pd.api.types.is_object_dtype(_editor_df[_c]) and not pd.api.types.is_string_dtype(_editor_df[_c]):
                     _editor_df[_c] = _editor_df[_c].map(
                         lambda v: "" if pd.isna(v) else (f"{v:,.2f}" if isinstance(v,(float,int)) else str(v)))
-            _editor_event = None
-            _edited_raw = (st.data_editor(_editor_df, num_rows="dynamic" if _can_edit_dept else "fixed", disabled=not _can_edit_dept, use_container_width=True,
-                                         key=f"editor_{_d}_{abs(hash(tuple(_editor_df.columns)))%99999}",
-                                         column_config={**{c: st.column_config.TextColumn(_col_label(c)) for c in _editor_df.columns},
-                                                        **{c: st.column_config.TextColumn(_col_label(c), disabled=True) for c in list(MANAGED_COLS)+["balance"] if c in _editor_df.columns},
-                                                        **{c: st.column_config.DateColumn(_col_label(c), format="YYYY-MM-DD") for c in _editor_df.columns if any(k in str(c).lower() for k in ("date","日期","due"))},
-                                                        **({c: st.column_config.TextColumn(_col_label(c)) for c in ("客戶","Customer") if c in _editor_df.columns}),
-                                                        **({"Sub": st.column_config.TextColumn("Sub")} if "Sub" in _editor_df.columns and _sub_names and _d != "CRM" else {}),
-                                                        }) if _fin_report else _editor_df)
-            try:
-                _sel_rows = _edited_raw.selection.rows if hasattr(_edited_raw, "selection") else []
-            except Exception:
-                _sel_rows = []
-            if _sel_rows:
-                st.session_state[f"clicked_row_{_d}"] = int(_sel_rows[0]) + 1
+            if _fin_report:
+                st.caption("㩒表格邊一行，下面修改內容就顯示嗰一行：")
+                _main_event = st.dataframe(_editor_df, use_container_width=True, hide_index=True,
+                                           on_select="rerun", selection_mode="single-row",
+                                           key=f"maintable_{_d}")
+                try:
+                    _sel_rows = _main_event.selection.rows
+                except Exception:
+                    _sel_rows = []
+                if _sel_rows:
+                    # 篩選後嘅位置要對返原表行號
+                    _pos = int(_sel_rows[0])
+                    st.session_state[f"clicked_row_{_d}"] = int(_visible_idx[_pos]) + 1 if _pos < len(_visible_idx) else _pos + 1
+            _edited_raw = _editor_df
             _cell_changes = count_cell_changes(
                 _editor_df.fillna("").astype(str).values.tolist(),
                 _edited_raw.fillna("").astype(str).values.tolist())
@@ -1938,17 +1937,6 @@ if t7 is not None:
                     _log_action(f"{_d} 排序", _sort_col)
                     st.rerun()
             if _d != "月結" and _fin_report:
-                st.caption("㩒下面表格邊一行，下面修改內容就顯示嗰一行：")
-                _pick_cols = [c for c in _edited.columns if c not in (TX_ID, ATTACHMENT)][:6]
-                _pick_event = st.dataframe(_edited[_pick_cols], use_container_width=True, hide_index=True,
-                                           on_select="rerun", selection_mode="single-row",
-                                           key=f"pickrow_{_d}")
-                try:
-                    _pick_rows = _pick_event.selection.rows
-                except Exception:
-                    _pick_rows = []
-                if _pick_rows:
-                    st.session_state[f"clicked_row_{_d}"] = int(_pick_rows[0]) + 1
                 with st.expander(_tr("修改 / 新增一列（垂直填寫）"), expanded=True):
                     _vmode = st.radio(_tr("模式"), ["修改", "新增"], horizontal=True, key=f"vmode_{_d}", format_func=_tr)
                     _row_no = st.number_input(_tr("第幾列"), min_value=1, max_value=max(len(_edited),1), value=min(st.session_state.get(f"clicked_row_{_d}",1), max(len(_edited),1)), key=f"editrow_{_d}_{st.session_state.get(f'clicked_row_{_d}',1)}") if _vmode == "修改" else 1
