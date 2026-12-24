@@ -1921,7 +1921,9 @@ if t7 is not None:
                     _editor_df[_c] = _editor_df[_c].map(
                         lambda v: "" if pd.isna(v) else (f"{v:,.2f}" if isinstance(v,(float,int)) else str(v)))
             if _fin_report:
-                st.caption("㩒表格邊一行，下面修改內容就顯示嗰一行：")
+                _tc1, _tc2 = st.columns([5, 1])
+                _tc1.caption("㩒表格邊一行，下面修改內容就顯示嗰一行：")
+                _trash_clicked = _tc2.button("🗑️", key=f"trash_{_d}", help="刪除已揀嗰一行") if _can_edit_dept else False
                 _main_event = st.dataframe(_editor_df, use_container_width=True, hide_index=True,
                                            on_select="rerun", selection_mode="single-row",
                                            key=f"maintable_{_d}")
@@ -1933,6 +1935,15 @@ if t7 is not None:
                     # 篩選後嘅位置要對返原表行號
                     _pos = int(_sel_rows[0])
                     st.session_state[f"clicked_row_{_d}"] = int(_visible_idx[_pos]) + 1 if _pos < len(_visible_idx) else _pos + 1
+            if _fin_report and _trash_clicked and st.session_state.get(f"clicked_row_{_d}"):
+                _del_idx = int(st.session_state[f"clicked_row_{_d}"]) - 1
+                if 0 <= _del_idx < len(st.session_state[_key]):
+                    st.session_state[_key] = ensure_workbench(
+                        st.session_state[_key].drop(st.session_state[_key].index[_del_idx]).reset_index(drop=True))
+                    _ = _drive_worksheet("save_worksheet", _d, st.session_state[_key].to_csv(index=False))
+                    _log_action(f"{_d} 刪除一行", f"第 {_del_idx + 1} 行")
+                    st.session_state.pop(f"clicked_row_{_d}", None)
+                    st.success("已刪除嗰一行"); st.rerun()
             _edited_raw = _editor_df
             _cell_changes = count_cell_changes(
                 _editor_df.fillna("").astype(str).values.tolist(),
