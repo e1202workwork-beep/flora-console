@@ -2034,11 +2034,41 @@ if t7 is not None:
                         # 客戶資料頁之後改咗唔會自動改現有訂單（快照，要手動更新）
                         _autofill = bool(_crm_match) and (_vmode == "新增" or str(_sel_sub).strip() != _stored_sub)
                         _field_src = {"Address":"地址","Address 2":"地址2","Country":"國家/地區","Tel":"電話","Email":"電郵","Attn":"聯絡人","Delivery Address":"送貨地址","Delivery Attn":"聯絡人","聯絡人":"聯絡人","電話":"聯絡電話","送貨地址":"送貨地址"}
+                        _FIN_GROUPS = {
+                            "銀行賬戶": ["Bank Saving/Current JPY","Bank Saving/Current USD","Bank Saving/Current RMB","Bank Saving HKD","Bank Saving/Current AUD","Bank Saving/Current GBP","Bank Saving/Current CAD","Bank Saving/Current EUR","Bank Current HKD","Bank Time USD"],
+                            "一般開支": ["Accomodation","Meal","Transportation","Entertainment (incl. gifts)","IT / Tel / Comm","Office Equipment","Rent","Medical","Bank charge / interest","salary","MPF","Mis"],
+                            "項目相關": ["Project Name","Project Income","Expenses - participation fee","Expenses - temp staff","Expenses - Accomodation","Expenses - Meal","Expenses - Transport","Expenses - Telecom","Expenses - Gifts","Expenses - Others","Production"],
+                        } if _d == "Finance" else {}
+                        _grouped = {c for cols in _FIN_GROUPS.values() for c in cols}
+                        _groups_done = set()
                         for _c in sorted([c for c in _edited.columns if c not in MANAGED_COLS], key=lambda c: _ORDER.index(c) if c in _ORDER else 99):
                             _cur = "" if _vmode == "新增" or not len(_edited) else str(_edited.iloc[int(_row_idx)][_c])
                             if _autofill and _c in _field_src:
                                 _cur = str(_crm_match.get(_field_src[_c]) or "")
                             if _cur in ("None","nan","NaT"): _cur = ""
+                            if _d == "Finance" and _c == "balance":
+                                continue  # 結餘係公式，唔使入
+                            if _c in _grouped:
+                                _gname = next(g for g, cols in _FIN_GROUPS.items() if _c in cols)
+                                if _gname in _groups_done:
+                                    _vals[_c] = _cur
+                                    continue
+                                _groups_done.add(_gname)
+                                _gcols = [c for c in _FIN_GROUPS[_gname] if c in _edited.columns]
+                                for _gc in _gcols:
+                                    _vals[_gc] = "" if _vmode == "新增" or not len(_edited) else str(_edited.iloc[int(_row_idx)][_gc])
+                                    if _vals[_gc] in ("None","nan","NaT"): _vals[_gc] = ""
+                                _filled = [c for c in _gcols if str(_vals[c]).strip()]
+                                _g1, _g2 = st.columns([2, 1])
+                                _pick = _g1.selectbox(_gname, [""] + _gcols,
+                                                      index=([""] + _gcols).index(_filled[0]) if _filled else 0,
+                                                      format_func=lambda c: _col_label(c) if c else "（唔填）",
+                                                      key=f"fingroup_{_vmode}_{_row_idx}_{_gname}")
+                                if _pick:
+                                    _amt = _g2.text_input("金額／內容", value=_vals.get(_pick, ""),
+                                                          key=f"fingroup_amt_{_vmode}_{_row_idx}_{_gname}_{_pick}")
+                                    _vals[_pick] = _amt
+                                continue
                             _vk = f"vedit_{_d}_{_vmode}_{_row_idx}_{_c}_{_sel_sub}" if _c in _field_src else f"vedit_{_d}_{_vmode}_{_row_idx}_{_c}"
                             if _c == "Sub" and _d in ("Sales","Sales棺材"):
                                 if st.session_state.get(_vk) not in _sub_opts:
