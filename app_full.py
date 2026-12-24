@@ -1174,7 +1174,7 @@ if _show(3):
             _show_df = _show_df[_show_df[_cust_col].astype(str).str.strip() == _company]
         if _keyword:
             _show_df = _show_df[_show_df.astype(str).apply(
-                lambda r: _keyword in " ".join(r.values).lower(), axis=1)]
+                lambda r: _keyword in " ".join(str(v) for v in r.values).lower(), axis=1)]
         if _date_col and isinstance(_range, (list, tuple)) and len(_range) == 2:
             _dates = pd.to_datetime(_show_df[_date_col], errors="coerce").dt.date
             _show_df = _show_df[(_dates >= _range[0]) & (_dates <= _range[1])]
