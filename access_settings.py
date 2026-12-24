@@ -64,6 +64,8 @@ def load_settings(force=False):
             rights["folders"] = sorted(set(rights.get("folders", [])) | {
                 "confidential/orders", "confidential/contracts",
                 "confidential/whatsapp"})
+    for _r in data.values():
+        _migrate(_r) if "_migrate" in globals() else None
     _cache.update(ts=time.time(), data=data)
     return data
 
@@ -108,3 +110,32 @@ def steps_for(email):
 def dept_for(email):
     r = rights_for(email)
     return "全部" if r.get("admin") else r.get("dept", "全部")
+
+
+PAGES = ["查詢", "增加知識", "查詢訂單", "Dashboard"]
+WORKBENCH_DEPTS = ["Sales", "Marketing", "Finance", "Procurement", "HR", "Admin"]
+PERM_NONE, PERM_READ, PERM_EDIT = "無", "只讀", "可編輯"
+
+def _migrate(rights):
+    """舊 steps+dept 轉新 pages+dept_pages, 已有新格式就唔郁。"""
+    if rights.get("admin"):
+        rights["pages"] = {pg: PERM_EDIT for pg in PAGES}
+        rights["dept_pages"] = {d: PERM_EDIT for d in WORKBENCH_DEPTS}
+        return rights
+    if "pages" not in rights or "dept_pages" not in rights:
+        steps = rights.get("steps", [1]); dept = rights.get("dept", "全部")
+        rights["pages"] = {
+            "查詢": PERM_EDIT if 1 in steps else PERM_NONE,
+            "增加知識": PERM_EDIT if 1 in steps else PERM_NONE,
+            "查詢訂單": PERM_EDIT if 2 in steps else PERM_NONE,
+            "Dashboard": PERM_READ if 3 in steps else PERM_NONE}
+        depts = WORKBENCH_DEPTS if dept == "全部" else [dept]
+        rights["dept_pages"] = {d: (PERM_EDIT if (2 in steps and d in depts) else PERM_NONE)
+                                for d in WORKBENCH_DEPTS}
+    return rights
+
+def pages_for(email):
+    return _migrate(rights_for(email)).get("pages", {})
+
+def dept_pages_for(email):
+    return _migrate(rights_for(email)).get("dept_pages", {})

@@ -750,47 +750,42 @@ def _is_admin_unlocked():
         return False
 
 
-# 權限: 每個 email 按 Admin 設定嘅 steps + 部門; 部門唔係「全部」就強制淨係睇自己部門
-# 左邊唔出第幾步; 睇多過一個部門先出部門揀選
+# 權限: 每個 email 逐頁設定 無/只讀/可編輯; 部門工作台逐部門設定, 可多部門不同權限
 _ORDER_DEPTS = ("全部部門", "全部", "Sales", "Finance")
 _is_admin = _is_admin_unlocked()
-_user_dept = "全部"
-_user_steps = [1, 2, 3]
+_user_pages, _user_dept_pages = {}, {}
 if st.session_state.get("session_token"):
     _chk0 = check_session(st.session_state.session_token)
     if _chk0.get("ok"):
-        from access_settings import steps_for, dept_for
-        _user_steps = steps_for(_chk0["email"])
-        _user_dept = dept_for(_chk0["email"])
-_dept_view = "Finance"
-if _is_admin or _user_dept == "全部":
-    if _is_admin or st.session_state.get("session_token"):
-        _dept_view = st.sidebar.radio(
-            T("dept"),
-            ["Sales", "Marketing", "Finance", "Procurement", "HR", "Admin"],
-            format_func=lambda x: T("all_depts") if x == "全部部門" else x,
-            key="dept_view")
-else:
-    _dept_view = _user_dept
-    st.sidebar.caption(f"部門: {_user_dept}")
+        from access_settings import pages_for, dept_pages_for
+        _user_pages = pages_for(_chk0["email"])
+        _user_dept_pages = dept_pages_for(_chk0["email"])
+def _perm(page):
+    return "可編輯" if _is_admin else _user_pages.get(page, "無")
+def _dept_perm(dept):
+    return "可編輯" if _is_admin else _user_dept_pages.get(dept, "無")
+_allowed_depts = [d for d in ["Sales","Marketing","Finance","Procurement","HR","Admin"]
+                  if _dept_perm(d) != "無"]
+_dept_view = _allowed_depts[0] if _allowed_depts else "Finance"
+if _allowed_depts and (_is_admin or st.session_state.get("session_token")):
+    _dept_view = st.sidebar.radio(T("dept"), _allowed_depts, key="dept_view")
+    if _dept_perm(_dept_view) == "只讀":
+        st.sidebar.caption(f"{_dept_view}: 只讀")
 _can_orders = _dept_view in _ORDER_DEPTS
+_can_edit_dept = _dept_perm(_dept_view) == "可編輯"
 if _is_admin:
-    # Present 模式放左邊欄部門下面, 主畫面淨係頁籤, 唔好同啲頁混亂
-    _present = "all"
-    _visible = {"all": [1, 2, 3, 7, 6, 4, 5], "search": [1, 2, 4, 5],
-                "ops": [3, 7, 4, 5], "dashboard": [6, 4, 5]}[_present]
+    _visible = [1, 2, 3, 7, 6, 4, 5]
     if not _can_orders or _dept_view == "Sales":
         _visible = [i for i in _visible if i != 3]
 elif st.session_state.get("session_token") and check_session(st.session_state.session_token).get("ok"):
-    _allowed = [4]
-    if 1 in _user_steps: _allowed += [1, 2]
-    if 2 in _user_steps:
-        _allowed += [7]
-        if _can_orders and _dept_view != "Sales": _allowed += [3]
-    if 3 in _user_steps: _allowed += [6]
-    _visible = sorted(set(_allowed))
+    _visible = [4]
+    if _perm("查詢") != "無": _visible += [1]
+    if _perm("增加知識") != "無": _visible += [2]
+    if _perm("查詢訂單") != "無" and _can_orders and _dept_view != "Sales": _visible += [3]
+    if _allowed_depts: _visible += [7]
+    if _perm("Dashboard") != "無": _visible += [6]
+    _visible = sorted(set(_visible))
 else:
-    # 未登入收起查詢訂單 (Flora 2026-12-16 揀)
     _visible = [1, 2, 4]
 _all_labels = {1: T("tab1"), 2: T("tab2"), 3: T("tab3"), 4: T("tab4"), 5: T("tab5"), 6: "Dashboard", 7: ("訂單" if _dept_view=="Sales" else T("workbench"))}
 _tabs = st.tabs([_all_labels[i] for i in _visible])
@@ -1166,7 +1161,7 @@ if _show(3):
                 _methods.append(_cur_method)
             _new_method = st.selectbox("付款方法", _methods, index=_methods.index(_cur_method),
                                        key=f"pay_method_{_sd}_{_edit_idx}")
-            if st.button("儲存付款資料", key=f"paysave_{_sd}"):
+            if _perm("查詢訂單") == "可編輯" and st.button("儲存付款資料", key=f"paysave_{_sd}"):
                 _sdf.at[_edit_idx, _pay_schema["status"]] = _new_status
                 _sdf.at[_edit_idx, _pay_schema["date"]] = str(_new_date or "")
                 _sdf.at[_edit_idx, _pay_schema["amount"]] = f"{_new_currency} {_new_amount}".strip() if _new_amount else ""
@@ -1874,7 +1869,7 @@ if t7 is not None:
                 if not pd.api.types.is_object_dtype(_editor_df[_c]) and not pd.api.types.is_string_dtype(_editor_df[_c]):
                     _editor_df[_c] = _editor_df[_c].map(
                         lambda v: "" if pd.isna(v) else (f"{v:,.2f}" if isinstance(v,(float,int)) else str(v)))
-            _edited_raw = (st.data_editor(_editor_df, num_rows="dynamic", use_container_width=True,
+            _edited_raw = (st.data_editor(_editor_df, num_rows="dynamic" if _can_edit_dept else "fixed", disabled=not _can_edit_dept, use_container_width=True,
                                          key=f"editor_{_d}_{abs(hash(tuple(_editor_df.columns)))%99999}",
                                          column_config={**{c: st.column_config.TextColumn(_col_label(c)) for c in _editor_df.columns},
                                                         **{c: st.column_config.TextColumn(_col_label(c), disabled=True) for c in list(MANAGED_COLS)+["balance"] if c in _editor_df.columns},
@@ -1921,7 +1916,7 @@ if t7 is not None:
                                    on_click=_log_action, args=(f"下載 {_d} CSV", f"{_d}.csv"))
             # 每個工作頁做完都有儲存：儲存此工作頁 = 以而家張表為準（修改/刪除都反映）；
             # 加入已儲存紀錄之後 = 新行順序加入、舊行更新（import bank statement 用）
-            if _d != "月結" and _fin_report and st.button(_tr("儲存"), key=f"savepage_{_d}", use_container_width=True):
+            if _can_edit_dept and _d != "月結" and _fin_report and st.button(_tr("儲存"), key=f"savepage_{_d}", use_container_width=True):
                 _saved_key = f"saved_{_d}"
                 st.session_state[_saved_key], _blank_n = save_snapshot(_edited)
                 _drive_worksheet("save_worksheet", _d, st.session_state[_saved_key].to_csv(index=False))
@@ -2256,8 +2251,8 @@ if t7 is not None:
                                "兩邊都用逗號分隔（例：A1, A2, A3）。客人嗰邊系統會用銀行嗰行實際入賬金額同貨幣，"
                                "按每張訂單金額分攤，明細總和等於銀行總額；供應商嗰邊會將幾張 supplier invoice "
                                "一齊寫返入 supplier invoice no.，明細列明銀行總額同每張單號。")
-                    _bs_edit=st.data_editor(_bs, use_container_width=True, key="bs_editor", disabled=["balance"] if "balance" in _bs else [])
-                    if st.button("配對並儲存（客人改已付／供應商記錄）",key="bs_match"):
+                    _bs_edit=st.data_editor(_bs, use_container_width=True, key="bs_editor", disabled=True if not _can_edit_dept else (["balance"] if "balance" in _bs else []))
+                    if _can_edit_dept and st.button("配對並儲存（客人改已付／供應商記錄）",key="bs_match"):
                         from finance_tools import report_amount_currency as _rac
                         _all_detail = []
                         _supplier_detail = []
@@ -2405,21 +2400,33 @@ if t5 is not None:
                 else:
                     granted[em].discard(folder_key)
         st.divider()
-        st.markdown("### 🪜 步驟 + 部門（每個 email）")
-        st.caption("第一步查閱／第一至二步／第一至三步／全部（管理員）。部門選擇「全部」即所有部門，選擇指定部門即只限該部門。")
-        from access_settings import DEPARTMENTS
-        step_choices, dept_choices = {}, {}
+        st.markdown("### 🔐 頁面權限（每個 email 逐頁設定）")
+        st.caption("每頁可揀：無（睇唔到）／只讀（睇到唔改得）／可編輯。"
+                   "部門工作台逐個部門分開設定，員工可以同時有兩個或以上部門，"
+                   "每個部門權限可以唔同，唔使全部部門。")
+        from access_settings import PAGES, WORKBENCH_DEPTS, _migrate
+        page_choices, dept_page_choices = {}, {}
         for em in sorted(settings):
-            _cur = settings[em].get("steps", [1, 2, 3] if settings[em].get("admin") else [1])
-            _label = { (1,): "Step 1", (1,2): "Step 1+2", (1,2,3): "Step 1+2+3"}.get(tuple(_cur), "Step 1")
-            c1, c2 = st.columns(2)
-            step_choices[em] = c1.selectbox(em, ["Step 1", "Step 1+2", "Step 1+2+3"],
-                                            index=["Step 1", "Step 1+2", "Step 1+2+3"].index(_label),
-                                            key=f"acc_steps_{em}")
-            _d = settings[em].get("dept", "全部")
-            dept_choices[em] = c2.selectbox("部門", DEPARTMENTS,
-                                            index=DEPARTMENTS.index(_d) if _d in DEPARTMENTS else 0,
-                                            key=f"acc_dept_{em}")
+            _r = _migrate(settings[em])
+            with st.expander(f"👤 {em}", expanded=False):
+                st.markdown("**一般頁面**")
+                _pc = st.columns(4)
+                page_choices[em] = {}
+                for _i, _pg in enumerate(PAGES):
+                    _cur = _r.get("pages", {}).get(_pg, "無")
+                    page_choices[em][_pg] = _pc[_i].selectbox(
+                        _pg, ["無", "只讀", "可編輯"],
+                        index=["無", "只讀", "可編輯"].index(_cur) if _cur in ["無","只讀","可編輯"] else 0,
+                        key=f"acc_page_{em}_{_pg}")
+                st.markdown("**部門工作台（逐部門）**")
+                _dc = st.columns(3)
+                dept_page_choices[em] = {}
+                for _i, _dp in enumerate(WORKBENCH_DEPTS):
+                    _cur = _r.get("dept_pages", {}).get(_dp, "無")
+                    dept_page_choices[em][_dp] = _dc[_i % 3].selectbox(
+                        f"{_dp} 工作台", ["無", "只讀", "可編輯"],
+                        index=["無", "只讀", "可編輯"].index(_cur) if _cur in ["無","只讀","可編輯"] else 0,
+                        key=f"acc_deptpage_{em}_{_dp}")
         st.divider()
         st.markdown("### 👤 管理員設定")
         for em in sorted(settings):
@@ -2441,12 +2448,14 @@ if t5 is not None:
                     continue
                 new_settings[em] = {"folders": sorted(granted[em]),
                                     "admin": admin_flags[em],
-                                    "steps": {"Step 1": [1], "Step 1+2": [1, 2], "Step 1+2+3": [1, 2, 3]}[step_choices[em]],
-                                    "dept": dept_choices[em]}
+                                    "pages": page_choices[em],
+                                    "dept_pages": dept_page_choices[em]}
             if new_email.strip():
                 new_settings[new_email.strip().lower()] = {
                     "folders": ["confidential/orders", "confidential/contracts"],
-                    "admin": False, "steps": [1], "dept": "全部"}
+                    "admin": False,
+                    "pages": {"查詢": "只讀", "增加知識": "只讀", "查詢訂單": "無", "Dashboard": "無"},
+                    "dept_pages": {}}
             ok, err = save_settings(new_settings)
             _log_action("儲存 access right 設定" if ok else "儲存 access right 失敗",
                         f"共 {len(new_settings)} 個 email"
