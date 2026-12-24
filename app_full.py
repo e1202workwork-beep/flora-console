@@ -775,13 +775,11 @@ _can_orders = _dept_view in _ORDER_DEPTS
 _can_edit_dept = _dept_perm(_dept_view) == "可編輯"
 if _is_admin:
     _visible = [1, 2, 3, 7, 6, 4, 5]
-    if not _can_orders or _dept_view == "Sales":
-        _visible = [i for i in _visible if i != 3]
 elif st.session_state.get("session_token") and check_session(st.session_state.session_token).get("ok"):
     _visible = [4]
     if _perm("查詢") != "無": _visible += [1]
     if _perm("增加知識") != "無": _visible += [2]
-    if _perm("查詢訂單") != "無" and _can_orders and _dept_view != "Sales": _visible += [3]
+    if _perm("查詢訂單") != "無": _visible += [3]
     if _allowed_depts: _visible += [7]
     if _perm("Dashboard") != "無": _visible += [6]
     _visible = sorted(set(_visible))
