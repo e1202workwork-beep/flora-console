@@ -791,7 +791,7 @@ if _allowed_depts and (_is_admin or st.session_state.get("session_token")):
 _can_orders = _dept_view in _ORDER_DEPTS
 _can_edit_dept = _dept_perm(_dept_view) == "可編輯"
 if _is_admin:
-    _visible = [1, 2, 3, 7, 6, 4, 5]
+    _visible = [1, 2, 3, 7, 6, 4, 5]  # 統一次序: 查詢/增加知識/查詢訂單/訂單或報表/Dashboard/登入/Admin
 elif st.session_state.get("session_token") and check_session(st.session_state.session_token).get("ok"):
     _visible = [4]
     if _perm("查詢") != "無": _visible += [1]
@@ -799,7 +799,7 @@ elif st.session_state.get("session_token") and check_session(st.session_state.se
     if _perm("查詢訂單") != "無": _visible += [3]
     if _allowed_depts: _visible += [7]
     if _perm("Dashboard") != "無": _visible += [6]
-    _visible = sorted(set(_visible))
+    _visible = [i for i in [1, 2, 3, 7, 6, 4, 5] if i in set(_visible)]
 else:
     _visible = [1, 2, 4]
 _all_labels = {1: T("tab1"), 2: T("tab2"), 3: T("tab3"), 4: T("tab4"), 5: T("tab5"), 6: "Dashboard", 7: ("訂單" if _dept_view=="Sales" else T("workbench"))}
