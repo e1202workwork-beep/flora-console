@@ -750,6 +750,23 @@ def _is_admin_unlocked():
         return False
 
 
+
+def _attachment_downloads(dept, row, key_prefix):
+    """顯示該行附件下載掣; 檔案內容喺今次 session 先有, 冇就講明只有檔名紀錄。"""
+    import streamlit as _st
+    _names = str(row.get(ATTACHMENT, "") or "").strip()
+    if not _names:
+        _st.caption("附件：無")
+        return
+    _store = _st.session_state.get(f"attachments_{dept}", {})
+    _files = _store.get(str(row.get(TX_ID, "") or ""), [])
+    if _files:
+        for _fn, _fb in _files:
+            _st.download_button(f"⬇ {_fn}", data=_fb, file_name=_fn,
+                                key=f"{key_prefix}_{file_key(_fn, _fb)[:12]}")
+    else:
+        _st.caption(f"附件檔名：{_names}（檔案內容未喺今次登入入面，重新上載後先下載到）")
+
 # 權限: 每個 email 逐頁設定 無/只讀/可編輯; 部門工作台逐部門設定, 可多部門不同權限
 _ORDER_DEPTS = ("全部部門", "全部", "Sales", "Finance")
 _is_admin = _is_admin_unlocked()
@@ -1137,6 +1154,12 @@ if _show(3):
                 return " · ".join(x for x in [f"No. {_no}" if _no else f"第 {_idx + 1} 列", _who, _inv] if x)
             _edit_idx = st.selectbox("選擇要改付款資料嘅訂單", list(_show_df.index),
                                      format_func=_row_label, key=f"payrow_{_sd}_{_pf}")
+            with st.expander("📋 查看全部詳情（只讀）", expanded=True):
+                _detail = _sdf.loc[_edit_idx]
+                st.dataframe(pd.DataFrame({"欄位": list(_detail.index),
+                                           "內容": [str(v or "") for v in _detail.values]}),
+                             use_container_width=True, hide_index=True)
+                _attachment_downloads(_sd, _detail, f"qatt_{_sd}_{_edit_idx}")
             _new_status = st.selectbox("已付 / 未付", ["未付", "已付"],
                                        index=1 if _is_paid(_sdf.loc[_edit_idx]) else 0,
                                        key=f"pay_status_{_sd}_{_edit_idx}")
@@ -1908,6 +1931,14 @@ if t7 is not None:
                                 st.session_state[_dk][_col] = st.session_state[_dk][_col].replace({_old: _new_nm})
                         _log_action("客戶改名同步訂單", f"{_old} -> {_new_nm}")
                 st.session_state["crm_prev_names"] = _now
+            _att_rows = [i for i, r in _edited.iterrows()
+                         if str(r.get(ATTACHMENT, "") or "").strip()]
+            if _att_rows and _fin_report:
+                with st.expander("📎 附件下載（揀邊一行）", expanded=True):
+                    _att_idx = st.selectbox("邊一行嘅附件", _att_rows,
+                        format_func=lambda i: f"No. {_edited.at[i, NO]} · {str(_edited.at[i, ATTACHMENT])[:60]}",
+                        key=f"attdlrow_{_d}")
+                    _attachment_downloads(_d, _edited.loc[_att_idx], f"attdl_{_d}_{_att_idx}")
             if _d not in ("CRM","Sales","Sales棺材","月結") and _fin_report:
                 st.download_button(f"{_d} {T('download_csv')}", data=_edited.to_csv(index=False).encode("utf-8-sig"),
                                    file_name=_dl_file(_d), mime="text/csv", key=f"dl_{_d}_csv",
