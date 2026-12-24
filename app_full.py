@@ -1941,6 +1941,23 @@ if t7 is not None:
                     _vmode = st.radio(_tr("模式"), ["修改", "新增"], horizontal=True, key=f"vmode_{_d}", format_func=_tr)
                     _row_no = st.number_input(_tr("第幾列"), min_value=1, max_value=max(len(_edited),1), value=min(st.session_state.get(f"clicked_row_{_d}",1), max(len(_edited),1)), key=f"editrow_{_d}_{st.session_state.get(f'clicked_row_{_d}',1)}") if _vmode == "修改" else 1
                     _row_idx = int(_row_no) - 1
+                    if _d in ("Sales", "Sales棺材") and _vmode == "修改" and len(_edited) and _can_edit_dept:
+                        _att_tx = str(_edited.iloc[_row_idx].get(TX_ID, "") or "")
+                        st.caption(f"📎 呢行現有附件：{str(_edited.iloc[_row_idx].get(ATTACHMENT,'') or '無')}")
+                        _sales_files = st.file_uploader("上載附件去呢行訂單（可多份，任何檔案類型）",
+                                                        accept_multiple_files=True, key=f"sales_att_up_{_d}_{_att_tx}")
+                        if _sales_files:
+                            import base64 as _b64s
+                            _store = st.session_state.setdefault(f"attachments_{_d}", {})
+                            _fresh = [(f.name, f.getvalue()) for f in _sales_files]
+                            _store[_att_tx], _added = merge_attachments(_store.get(_att_tx, []), _fresh)
+                            for _fn, _fb in _fresh:
+                                _drive_attachment("upload_tx_attachment", _d, _att_tx,
+                                                  filename=_fn, content_b64=_b64s.b64encode(_fb).decode())
+                            st.session_state[_key].iloc[_row_idx, st.session_state[_key].columns.get_loc(ATTACHMENT)] = attachment_names(_store[_att_tx])
+                            _drive_worksheet("save_worksheet", _d, st.session_state[_key].to_csv(index=False))
+                            _log_action(f"{_d} 上載訂單附件", f"第 {_row_no} 行")
+                            st.success("已上載，查詢訂單㩒嗰行就睇到附件。")
                     if len(_edited) or _vmode == "新增":
                         _vals = {}
                         _dd = {"中轉站":["", DEFAULT_TRANSFER_STATION["名稱"]],"款式":list(STYLE_PRICE),"箱形":list(BOX_PRICE),"尺寸":list(SIZE_PRICE),"瞻仰鏡架":list(MIRROR_PRICE),"棺材保護套":list(COVER_PRICE),"名牌":["要","不要"],"把手":["要","不要"],"襯布":["白色","香檳色","黃色","白色 / 香檳色"]}
@@ -2012,28 +2029,6 @@ if t7 is not None:
                             _drive_worksheet("save_worksheet", _d, st.session_state[_key].to_csv(index=False))
                             _log_action(f"{_d} 垂直{_vmode}一列", "")
                             st.session_state.pop(f"editor_{_d}", None); st.success("已儲存"); st.rerun()
-            if _d in ("Sales", "Sales棺材") and len(_edited) and _can_edit_dept:
-                with st.expander("📎 為現有訂單上載附件", expanded=False):
-                    _att_row_no = st.number_input("邊一行訂單", min_value=1, max_value=len(_edited),
-                                                  value=min(st.session_state.get(f"clicked_row_{_d}",1), len(_edited)),
-                                                  key=f"sales_att_row_{_d}")
-                    _att_idx = int(_att_row_no) - 1
-                    _att_tx = str(_edited.iloc[_att_idx].get(TX_ID, "") or "")
-                    st.caption(f"現有附件：{str(_edited.iloc[_att_idx].get(ATTACHMENT,'') or '無')}")
-                    _sales_files = st.file_uploader("上載附件（可多份，任何檔案類型）",
-                                                    accept_multiple_files=True, key=f"sales_att_up_{_d}_{_att_tx}")
-                    if _sales_files:
-                        import base64 as _b64s
-                        _store = st.session_state.setdefault(f"attachments_{_d}", {})
-                        _fresh = [(f.name, f.getvalue()) for f in _sales_files]
-                        _store[_att_tx], _added = merge_attachments(_store.get(_att_tx, []), _fresh)
-                        for _fn, _fb in _fresh:
-                            _drive_attachment("upload_tx_attachment", _d, _att_tx,
-                                              filename=_fn, content_b64=_b64s.b64encode(_fb).decode())
-                        st.session_state[_key].iloc[_att_idx, st.session_state[_key].columns.get_loc(ATTACHMENT)] = attachment_names(_store[_att_tx])
-                        _drive_worksheet("save_worksheet", _d, st.session_state[_key].to_csv(index=False))
-                        _log_action(f"{_d} 上載訂單附件", f"第 {_att_row_no} 行")
-                        st.success("已上載，查詢訂單㩒嗰行就睇到附件。")
             if _d in ("Sales", "Sales棺材") and len(_edited):
                 st.markdown("**" + _ui("gen_docs") + "**")
                 _inv_key = "Invoice No." if _d == "Sales" else "INV NO."
