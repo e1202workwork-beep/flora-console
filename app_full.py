@@ -1206,38 +1206,6 @@ if _show(3):
                                            "內容": [str(v or "") for v in _detail.values]}),
                              use_container_width=True, hide_index=True)
                 _attachment_downloads(_sd, _detail, f"qatt_{_sd}_{_edit_idx}")
-            _new_status = st.selectbox("已付 / 未付", ["未付", "已付"],
-                                       index=1 if _is_paid(_sdf.loc[_edit_idx]) else 0,
-                                       key=f"pay_status_{_sd}_{_edit_idx}")
-            _cur_date_raw = str(_sdf.at[_edit_idx, _pay_schema["date"]] or "").strip()
-            _cur_date = pd.to_datetime(_cur_date_raw, errors="coerce")
-            _new_date = st.date_input("付款日期", value=None if pd.isna(_cur_date) else _cur_date.date(),
-                                      key=f"pay_date_{_sd}_{_edit_idx}")
-            _cur_amount = str(_sdf.at[_edit_idx, _pay_schema["amount"]] or "").strip()
-            _currencies = ["HKD", "USD", "RMB", "CNY", "JPY", "EUR"]
-            _cur_currency = next((c for c in _currencies if _cur_amount.upper().startswith(c)), "HKD")
-            _amount_only = _cur_amount[len(_cur_currency):].strip() if _cur_amount.upper().startswith(_cur_currency) else _cur_amount
-            _c1, _c2 = st.columns([1, 3])
-            _new_currency = _c1.selectbox("貨幣", _currencies, index=_currencies.index(_cur_currency),
-                                          key=f"pay_currency_{_sd}_{_edit_idx}")
-            _new_amount = _c2.text_input("付款金額", value=_amount_only,
-                                         key=f"pay_amount_{_sd}_{_edit_idx}").strip()
-            _methods = ["", "現金", "FPS", "銀行轉賬", "支票", "信用卡", "其他"]
-            _cur_method = str(_sdf.at[_edit_idx, _pay_schema["method"]] or "").strip()
-            if _cur_method and _cur_method not in _methods:
-                _methods.append(_cur_method)
-            _new_method = st.selectbox("付款方法", _methods, index=_methods.index(_cur_method),
-                                       key=f"pay_method_{_sd}_{_edit_idx}")
-            if _perm("查詢訂單") == "可編輯" and st.button("儲存付款資料", key=f"paysave_{_sd}"):
-                _sdf.at[_edit_idx, _pay_schema["status"]] = _new_status
-                _sdf.at[_edit_idx, _pay_schema["date"]] = str(_new_date or "")
-                _sdf.at[_edit_idx, _pay_schema["amount"]] = f"{_new_currency} {_new_amount}".strip() if _new_amount else ""
-                _sdf.at[_edit_idx, _pay_schema["method"]] = _new_method
-                st.session_state[f"dept_{_sd}"] = _sdf
-                _drive_worksheet("save_worksheet", _sd, _sdf.to_csv(index=False))
-                _log_action("更新付款資料", f"{_label} · {_row_label(_edit_idx)} · {_new_status}")
-                st.success("已儲存")
-                st.rerun()
 if _show(4):
   with t4:
     st.subheader(T("login"))
