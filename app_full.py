@@ -1204,9 +1204,7 @@ if _show(3):
                 _inv = str(_row.get("Invoice No.", "") or _row.get("INV NO.", "") or "").strip()
                 _no = str(_row.get("No.", "") or "").strip()
                 return " · ".join(x for x in [f"No. {_no}" if _no else f"第 {_idx + 1} 列", _who, _inv] if x)
-            _edit_idx = _clicked if _clicked is not None else st.selectbox(
-                "選擇要睇詳情／改付款資料嘅訂單", list(_show_df.index),
-                format_func=_row_label, key=f"payrow_{_sd}_{_pf}")
+            _edit_idx = _clicked if _clicked is not None else list(_show_df.index)[0]
             with st.expander("📋 查看全部詳情（只讀）", expanded=True):
                 _detail = _sdf.loc[_edit_idx]
                 st.dataframe(pd.DataFrame({"欄位": list(_detail.index),
