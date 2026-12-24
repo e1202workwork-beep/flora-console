@@ -1252,7 +1252,21 @@ if _show(3):
                     _sdf.at[_edit_idx, _pay_schema["amount"]] = f"{_new_currency} {_new_amount}".strip() if _new_amount else ""
                     _sdf.at[_edit_idx, _pay_schema["method"]] = _new_method
                     st.session_state[f"dept_{_sd}"] = _sdf
-                    _drive_worksheet("save_worksheet", _sd, _sdf.to_csv(index=False))
+                    _ = _drive_worksheet("save_worksheet", _sd, _sdf.to_csv(index=False))
+                    if _new_status == "未付":
+                        _inv_no = str(_sdf.at[_edit_idx, "Invoice No."] if "Invoice No." in _sdf.columns else _sdf.at[_edit_idx, "INV NO."] if "INV NO." in _sdf.columns else "").strip()
+                        _fin = load_dept_df("Finance")
+                        if _inv_no and _fin is not None and len(_fin):
+                            from finance_tools import split_invoice_nos as _split2
+                            for _fi, _fr in _fin.iterrows():
+                                if _inv_no in _split2(str(_fr.get("invoice no.", "") or "")):
+                                    _rest = [x for x in _split2(str(_fr.get("invoice no.", "") or "")) if x != _inv_no]
+                                    _fin.at[_fi, "invoice no."] = ", ".join(_rest)
+                                    if not _rest:
+                                        if "Project Name" in _fin.columns: _fin.at[_fi, "Project Name"] = ""
+                                        if "Project Income" in _fin.columns: _fin.at[_fi, "Project Income"] = ""
+                            st.session_state["dept_Finance"] = ensure_workbench(_fin)
+                            _ = _drive_worksheet("save_worksheet", "Finance", st.session_state["dept_Finance"].to_csv(index=False))
                     _log_action("更新付款資料", f"{_label} · {_row_label(_edit_idx)} · {_new_status}")
                     st.success("已儲存"); st.rerun()
 if _show(4):
