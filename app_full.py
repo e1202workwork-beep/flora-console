@@ -2250,14 +2250,30 @@ if t7 is not None:
                     _m2.metric(T("expense"), f"HK${_sum['支出']:,.0f}")
                     _m3.metric(T("balance"), f"HK${_sum['結餘']:,.0f}")
                     _bs["配對待確認"]=_bs.get("invoice no.", "")
-                    st.caption("配對方法：喺「配對待確認」入 Invoice No.；一筆銀行入賬俾幾張 invoice，"
-                               "就用逗號分隔（例：A1, A2, A3）。系統會用銀行嗰行實際入賬金額同貨幣，"
-                               "按每張訂單金額分攤，明細總和等於銀行總額。")
+                    _bs["配對供應商發票"]=_bs.get("supplier invoice no.", "")
+                    st.caption("配對方法：客人入賬喺「配對待確認」入 Invoice No.；公司付款俾供應商，"
+                               "喺「配對供應商發票」入 supplier invoice no.。一筆金額 settle 多張 invoice，"
+                               "兩邊都用逗號分隔（例：A1, A2, A3）。客人嗰邊系統會用銀行嗰行實際入賬金額同貨幣，"
+                               "按每張訂單金額分攤，明細總和等於銀行總額；供應商嗰邊會將幾張 supplier invoice "
+                               "一齊寫返入 supplier invoice no.，明細列明銀行總額同每張單號。")
                     _bs_edit=st.data_editor(_bs, use_container_width=True, key="bs_editor", disabled=["balance"] if "balance" in _bs else [])
-                    if st.button("配對並改已付",key="bs_match"):
+                    if st.button("配對並儲存（客人改已付／供應商記錄）",key="bs_match"):
                         from finance_tools import report_amount_currency as _rac
                         _all_detail = []
+                        _supplier_detail = []
+                        from finance_tools import split_invoice_nos as _split_invs
                         for i,r in _bs_edit.iterrows():
+                            _sup_text = str(r.get("配對供應商發票","") or "").strip()
+                            if _sup_text:
+                                _sup_list = _split_invs(_sup_text)
+                                _amt_s, _ccy_s, _acct_s = _rac(r)
+                                for _sup in _sup_list:
+                                    _supplier_detail.append({"Supplier Invoice No.": _sup,
+                                                             "銀行總額": _amt_s, "貨幣": _ccy_s,
+                                                             "出賬戶口欄": _acct_s,
+                                                             "同筆 settle 張數": len(_sup_list)})
+                                if i in _edited.index and "supplier invoice no." in _edited.columns:
+                                    _edited.at[i, "supplier invoice no."] = ", ".join(_sup_list)
                             _inv_text = str(r.get("配對待確認","") or "").strip()
                             if not _inv_text:
                                 continue
@@ -2276,12 +2292,16 @@ if t7 is not None:
                             _all_detail += _detail
                             if i in _edited.index and "invoice no." in _edited.columns:
                                 _edited.at[i, "invoice no."] = _inv_text
-                        if _all_detail:
+                        if _all_detail or _supplier_detail:
                             st.session_state[_key] = ensure_workbench(_edited)
                             _drive_worksheet("save_worksheet", _d,
                                              st.session_state[_key].to_csv(index=False))
-                            st.success("已配對，invoice 改已付；分攤明細（總和等於銀行總額）：")
-                            st.dataframe(pd.DataFrame(_all_detail), use_container_width=True, hide_index=True)
+                            if _all_detail:
+                                st.success("已配對，invoice 改已付；分攤明細（總和等於銀行總額）：")
+                                st.dataframe(pd.DataFrame(_all_detail), use_container_width=True, hide_index=True)
+                            if _supplier_detail:
+                                st.success("已記錄供應商付款：一筆金額 settle 多張 supplier invoice，明細如下：")
+                                st.dataframe(pd.DataFrame(_supplier_detail), use_container_width=True, hide_index=True)
                         else:
                             st.warning("未有入 Invoice No.，冇配對到任何單")
                     st.download_button(f"報表 {T('download_csv')}",
