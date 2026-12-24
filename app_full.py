@@ -2101,17 +2101,19 @@ if t7 is not None:
                 # Confidential (有銀行資料, 唔入公開 repo), 之後自動載入。
                 # 冇 template 就唔出原始行列 Excel 扮 invoice。
                 import base64 as _b64_tpl
-                _tpl_key = f"invoice_template_{_d}"
+                _tpl_key = "invoice_template_Sales"  # Sales 同棺材共用同一份 template, 邊個 staff 入都記住
                 _tpl = st.file_uploader(_tr("上載 Invoice Template Excel（上載一次會存起，之後自動用）"),
                                         type=["xlsx"], key=f"tpl_{_d}")
                 if _tpl is not None:
                     _tpl_bytes = _tpl.getvalue()
                     if st.session_state.get(_tpl_key) != _tpl_bytes:
                         st.session_state[_tpl_key] = _tpl_bytes
-                        _drive_template("save_template", _d, _b64_tpl.b64encode(_tpl_bytes).decode())
+                        _drive_template("save_template", "Sales", _b64_tpl.b64encode(_tpl_bytes).decode())
                         _log_action(f"上載 {_d} Invoice Template", _tpl.name)
                 elif _tpl_key not in st.session_state:
-                    _saved_tpl = _drive_template("get_template", _d)
+                    _saved_tpl = _drive_template("get_template", "Sales")
+                    if not ((_saved_tpl or {}).get("content_b64")):
+                        _saved_tpl = _drive_template("get_template", "Sales棺材")
                     _saved_b64 = (_saved_tpl or {}).get("content_b64") or ""
                     st.session_state[_tpl_key] = _b64_tpl.b64decode(_saved_b64) if _saved_b64 else b""
                 _tpl_bytes = st.session_state.get(_tpl_key) or b""
