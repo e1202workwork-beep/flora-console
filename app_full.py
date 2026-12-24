@@ -1226,8 +1226,11 @@ if _show(3):
                                            index=1 if _is_paid(_sdf.loc[_edit_idx]) else 0,
                                            key=f"pay_status_{_sd}_{_edit_idx}")
                 _cur_date = pd.to_datetime(str(_sdf.at[_edit_idx, _pay_schema["date"]] or ""), errors="coerce")
+                _clear_date = st.checkbox("清除付款日期", key=f"pay_clear_date_{_sd}_{_edit_idx}")
                 _new_date = st.date_input("付款日期", value=None if pd.isna(_cur_date) else _cur_date.date(),
-                                          key=f"pay_date_{_sd}_{_edit_idx}")
+                                          key=f"pay_date_{_sd}_{_edit_idx}", disabled=_clear_date)
+                if _clear_date:
+                    _new_date = None
                 _cur_amount = str(_sdf.at[_edit_idx, _pay_schema["amount"]] or "").strip()
                 _currencies = ["HKD", "USD", "RMB", "CNY", "JPY", "EUR"]
                 _cur_currency = next((c for c in _currencies if _cur_amount.upper().startswith(c)), "HKD")
