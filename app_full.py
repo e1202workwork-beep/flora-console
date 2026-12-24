@@ -781,9 +781,9 @@ def _attachment_downloads(dept, row, key_prefix):
                     import base64 as _b64
                     _files.append((_got.get("name") or _f["name"], _b64.b64decode(_got["content_b64"])))
     if _files:
-        for _fn, _fb in _files:
+        for _i, (_fn, _fb) in enumerate(_files):
             _st.download_button(f"⬇ {_fn}", data=_fb, file_name=_fn,
-                                key=f"{key_prefix}_{file_key(_fn, _fb)[:12]}")
+                                key=f"{key_prefix}_{_i}_{file_key(_fn, _fb)[:12]}")
     else:
         _st.caption(f"附件檔名：{_names}（Drive 未搵到檔案內容；舊附件要重新上載一次，之後會永久存喺 Drive）")
 
@@ -1207,7 +1207,7 @@ if _show(3):
                              use_container_width=True, hide_index=True)
                 _attachment_downloads(_sd, _detail, f"qatt_{_sd}_{_edit_idx}")
             if _perm("查詢訂單") == "可編輯":
-                st.markdown("**修改付款資料（Finance 入錯可改）**")
+                st.markdown("**修改付款資料**")
                 _new_status = st.selectbox("已付 / 未付", ["未付", "已付"],
                                            index=1 if _is_paid(_sdf.loc[_edit_idx]) else 0,
                                            key=f"pay_status_{_sd}_{_edit_idx}")
