@@ -860,37 +860,48 @@ _allowed_depts = [d for d in ["Sales","Marketing","Finance","Procurement","HR","
                   and _pkg_dept_allowed(_company_package, d, _is_admin)]
 _dept_view = _allowed_depts[0] if _allowed_depts else "Finance"
 if _allowed_depts and (_is_admin or st.session_state.get("session_token")):
-    _dept_view = st.sidebar.radio(T("dept"), _allowed_depts, key="dept_view")
+    _dept_label = {"Sales": T("dept_sales"), "Marketing": T("dept_marketing"),
+                   "Finance": T("dept_finance"), "Procurement": T("dept_procurement"),
+                   "HR": T("dept_hr"), "Admin": T("dept_admin")}
+    _dept_view = st.sidebar.radio(T("dept"), _allowed_depts, key="dept_view",
+                                  format_func=lambda d: _dept_label.get(d, d))
     if _dept_perm(_dept_view) == "只讀":
-        st.sidebar.caption(f"{_dept_view}: 只讀")
+        st.sidebar.caption(f"{_dept_label.get(_dept_view, _dept_view)}: {T('read_only')}")
 _can_orders = _dept_view in _ORDER_DEPTS
 _can_edit_dept = _dept_perm(_dept_view) == "可編輯"
 # 報告問題: 登入用戶喺 sidebar 直接報, 存 Drive「問題報告」, admin 喺 Admin 設定跟進
 _logged_in = _is_admin or bool(st.session_state.get("session_token")
                                and check_session(st.session_state.session_token).get("ok"))
 if _logged_in:
-    with st.sidebar.expander("🛠 報告問題", expanded=False):
+    with st.sidebar.expander(T("report_problem"), expanded=False):
         from problem_reports import PAGES as _pr_pages, make_report as _pr_make, append_report as _pr_append
         with st.form(key="problem_report_form", clear_on_submit=False):
             _pr_default = _dept_view if _dept_view in _pr_pages else "其他"
-            _pr_page = st.selectbox("邊一頁／部門出問題", _pr_pages,
-                                    index=_pr_pages.index(_pr_default), key="pr_page")
-            _pr_desc = st.text_area("問題描述（必填）", key="pr_desc",
-                                    placeholder="例如：撳儲存之後冇反應，畫面顯示……")
-            _pr_contact = st.text_input("聯絡方法（可選）", key="pr_contact")
-            if st.form_submit_button("提交報告"):
+            _pr_label = {"查詢": T("tab1"), "增加知識": T("tab2"), "查詢訂單": T("tab3"),
+                         "Sales": T("dept_sales"), "Finance": T("dept_finance"),
+                         "做賬": T("accounting"), "Marketing": T("dept_marketing"),
+                         "Procurement": T("dept_procurement"), "HR": T("dept_hr"),
+                         "Admin": T("dept_admin"), "Dashboard": "Dashboard",
+                         "其他": T("other")}
+            _pr_page = st.selectbox(T("report_page"), _pr_pages,
+                                    index=_pr_pages.index(_pr_default), key="pr_page",
+                                    format_func=lambda x: _pr_label.get(x, x))
+            _pr_desc = st.text_area(T("report_desc"), key="pr_desc",
+                                    placeholder=T("report_desc_ph"))
+            _pr_contact = st.text_input(T("report_contact"), key="pr_contact")
+            if st.form_submit_button(T("report_submit")):
                 _pr_row, _pr_err = _pr_make(_current_email(), _pr_page, _pr_desc, _pr_contact)
                 if _pr_err:
-                    st.error(_pr_err)
+                    st.error(T("report_desc_required"))
                 else:
                     _pr_rows, _pr_ok = _load_problem_reports()
                     if not _pr_ok:
-                        st.error("未能連接 Drive 讀取現有報告，今次未提交到，請稍後再試。")
+                        st.error(T("report_load_error"))
                     elif _save_problem_reports(_pr_append(_pr_rows, _pr_row)):
                         _log_action("報告問題", f"{_pr_page} | {_pr_desc.strip()[:80]}")
-                        st.success("已提交，管理員會喺 Admin 設定跟進。")
+                        st.success(T("report_success"))
                     else:
-                        st.error("提交失敗，未能存入 Drive，請稍後再試；你填嘅內容仲喺上面，未遺失。")
+                        st.error(T("report_save_error"))
 if _is_admin:
     _visible = [1, 2, 3, 7, 6, 4, 5]  # 統一次序: 查詢/增加知識/查詢訂單/訂單或報表/Dashboard/登入/Admin
 elif st.session_state.get("session_token") and check_session(st.session_state.session_token).get("ok"):
