@@ -118,6 +118,30 @@ def attachment_names(files):
     return "; ".join(name for name, _ in files or [])
 
 
+def duplicate_row(df, idx):
+    """複製成行: 新行插喺原行下面, 新 Transaction ID/No., 附件唔跟
+    (附件綁 Transaction ID, 跟過去會指向唔存在嘅檔)。CRM Sub 自動新編號。
+    回傳 (新表, 新行 index)。其餘欄位原樣複製, 等用戶入去改。"""
+    out = ensure_workbench(df)
+    if not (0 <= int(idx) < len(out)):
+        return out, -1
+    new_row = out.iloc[[int(idx)]].copy()
+    new_row[TX_ID] = _new_id()
+    new_row[ATTACHMENT] = ""
+    if "Sub" in out.columns and "客戶名稱" in out.columns:
+        _sub = str(new_row.iloc[0].get("Sub") or "").strip()
+        _m = re.match(r"^(.*?)_(\d+)$", _sub)
+        if _m:
+            _base = _m.group(1)
+            _used = [int(mm.group(2)) for v in out["Sub"].astype(str)
+                     for mm in [re.match(r"^(.*?)_(\d+)$", v.strip())]
+                     if mm and mm.group(1) == _base]
+            new_row["Sub"] = f"{_base}_{max(_used, default=0) + 1}"
+    out = pd.concat([out.iloc[:int(idx) + 1], new_row, out.iloc[int(idx) + 1:]],
+                    ignore_index=True)
+    return ensure_workbench(out), int(idx) + 1
+
+
 def sync_editor(old, edited):
     """data_editor 只顯示部分欄嗰陣, 將隱藏欄按 index 駁返, 新增/刪除行都啱。"""
     out = edited.copy()
@@ -830,6 +854,9 @@ def _attachment_downloads(dept, row, key_prefix):
         return
     _store = _st.session_state.get(f"attachments_{dept}", {})
     _files = _store.get(str(row.get(TX_ID, "") or ""), [])
+    if not _files and _demo_mode():
+        from demo_data import demo_attachments
+        _files = demo_attachments(str(row.get(TX_ID, "") or ""))
     _cache_key = f"att_cache_{dept}_{row.get(TX_ID,'')}"
     if not _files and _cache_key in _st.session_state:
         _files = _st.session_state[_cache_key]
@@ -2095,10 +2122,13 @@ if t7 is not None:
                 if not pd.api.types.is_object_dtype(_editor_df[_c]) and not pd.api.types.is_string_dtype(_editor_df[_c]):
                     _editor_df[_c] = _editor_df[_c].map(
                         lambda v: "" if pd.isna(v) else (f"{v:,.2f}" if isinstance(v,(float,int)) else str(v)))
+            _copy_clicked = False
             if _fin_report:
-                _tc1, _tc2 = st.columns([5, 1])
+                _tc1, _tc2, _tc3 = st.columns([4, 1, 1])
                 _tc1.caption("㩒表格邊一行，下面修改內容就顯示嗰一行：")
-                _trash_clicked = _tc2.button("🗑️", key=f"trash_{_d}", help="刪除已揀嗰一行") if _can_edit_dept else False
+                _copy_clicked = _tc2.button("📋 複製成行", key=f"copyrow_{_d}",
+                                            help="複製已揀嗰一行做新行，再入去改") if _can_edit_dept and _d != "月結" else False
+                _trash_clicked = _tc3.button("🗑️", key=f"trash_{_d}", help="刪除已揀嗰一行") if _can_edit_dept else False
                 _main_event = st.dataframe(_editor_df, use_container_width=True, hide_index=True,
                                            on_select="rerun", selection_mode="single-row",
                                            key=f"maintable_{_d}")
@@ -2119,6 +2149,24 @@ if t7 is not None:
                     _log_action(f"{_d} 刪除一行", f"第 {_del_idx + 1} 行")
                     st.session_state.pop(f"clicked_row_{_d}", None)
                     st.success("已刪除嗰一行"); st.rerun()
+            if _fin_report and _copy_clicked:
+                if not st.session_state.get(f"clicked_row_{_d}"):
+                    st.warning("先㩒表格揀一行，再撳複製成行。")
+                else:
+                    _src_idx = int(st.session_state[f"clicked_row_{_d}"]) - 1
+                    _copied, _new_idx = duplicate_row(st.session_state[_key], _src_idx)
+                    if _new_idx >= 0:
+                        st.session_state[_key] = _copied
+                        _drive_worksheet("save_worksheet", _d, _copied.to_csv(index=False))
+                        _log_action(f"{_d} 複製成行", f"第 {_src_idx + 1} 行 -> 第 {_new_idx + 1} 行")
+                        # 跳去新行垂直修改, 清走舊表單暫存避免顯示舊值
+                        st.session_state[f"clicked_row_{_d}"] = _new_idx + 1
+                        st.session_state[f"vmode_{_d}"] = "修改"
+                        for _k in [k for k in list(st.session_state.keys())
+                                   if k.startswith((f"vedit_{_d}_", f"editor_{_d}", f"maintable_{_d}"))]:
+                            st.session_state.pop(_k, None)
+                        st.success(f"已複製做第 {_new_idx + 1} 行，喺下面改完撳儲存修改。")
+                        st.rerun()
             _edited_raw = _editor_df
             _cell_changes = count_cell_changes(
                 _editor_df.fillna("").astype(str).values.tolist(),
