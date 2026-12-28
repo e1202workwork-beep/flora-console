@@ -1,13 +1,19 @@
 """Finance 工作台計算: 收款追蹤、出糧、balance sheet、bank statement 對欄。
 純 pandas, 唔靠 Streamlit, 可以獨立測試。"""
+import math
+
 import pandas as pd
 
 FINANCE_COLS = ['yy', 'mm', 'dd', 'p/r', 'balance', 'company name', 'description', 'invoice no.', 'supplier invoice no.', 'cheque no.', 'Director RMB', 'Director HKD', 'Director USD', 'Staff account', 'Cash HKD', 'Cash RMB', 'Bank Saving/Current JPY', 'Bank Saving/Current USD', 'Bank Saving/Current RMB', 'Bank Saving HKD', 'Bank Saving/Current AUD', 'Bank Saving/Current GBP', 'Bank Saving/Current CAD', 'Bank Saving/Current EUR', 'Bank Current HKD', 'Bank Time USD', 'currency adjustment', 'Accomodation', 'Meal', 'Transportation', 'Entertainment (incl. gifts)', 'IT / Tel / Comm', 'Office Equipment', 'Rent', 'Medical', 'Bank charge / interest', 'salary', 'MPF', 'Mis', 'Project Name', 'Project Income', 'Expenses - participation fee', 'Expenses - temp staff', 'Expenses - Accomodation', 'Expenses - Meal', 'Expenses - Transport', 'Expenses - Telecom', 'Expenses - Gifts', 'Expenses - Others', 'Production']
 
 
+def _finite_series(s):
+    return pd.to_numeric(s, errors="coerce").replace([float("inf"), float("-inf")], 0).fillna(0)
+
+
 def receivables(orders, today=None):
     df = orders.copy()
-    df["金額"] = pd.to_numeric(df["金額"], errors="coerce").fillna(0)
+    df["金額"] = _finite_series(df["金額"])
     df["日期"] = pd.to_datetime(df["日期"], errors="coerce")
     today = pd.Timestamp.today().normalize() if today is None else pd.Timestamp(today).normalize()
     df["已過日數"] = (today - df["日期"]).dt.days
@@ -21,7 +27,7 @@ def payroll(rows):
     for c in ["基本薪金", "Bonus", "Commission", "Special allowance", "扣減"]:
         if c not in p:
             p[c] = 0
-        p[c] = pd.to_numeric(p[c], errors="coerce").fillna(0)
+        p[c] = _finite_series(p[c])
     p["總收入"] = p[["基本薪金", "Bonus", "Commission", "Special allowance"]].sum(axis=1)
     p["僱員MPF"] = p["總收入"].apply(lambda x: 0 if x < 7100 else min(x * 0.05, 1500))
     p["僱主MPF"] = p["總收入"].apply(lambda x: min(x * 0.05, 1500))
@@ -36,13 +42,13 @@ def balance_summary(finance, start=None, end=None):
             df[c] = ""
     months = {m: i+1 for i, m in enumerate(["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"])}
     mm = df["mm"].apply(lambda x: months.get(str(x).strip()[:3], pd.to_numeric(pd.Series([x]), errors="coerce").iloc[0]))
-    df["_date"] = pd.to_datetime(dict(year=pd.to_numeric(df["yy"], errors="coerce").fillna(2026),
-                                      month=mm, day=pd.to_numeric(df["dd"], errors="coerce")), errors="coerce")
+    df["_date"] = pd.to_datetime(dict(year=_finite_series(df["yy"]).replace(0, 2026),
+                                      month=_finite_series(mm).replace(0, pd.NA), day=_finite_series(df["dd"]).replace(0, pd.NA)), errors="coerce")
     if start is not None:
         df = df[df["_date"] >= pd.Timestamp(start)]
     if end is not None:
         df = df[df["_date"] <= pd.Timestamp(end)]
-    amt = pd.to_numeric(df["Bank Saving HKD"], errors="coerce").fillna(0)
+    amt = _finite_series(df["Bank Saving HKD"])
     income = float(amt[amt > 0].sum()); expense = float(-amt[amt < 0].sum())
     return df.drop(columns=["_date"]), {"收入": income, "支出": expense, "結餘": income - expense, "筆數": len(df)}
 
@@ -65,10 +71,9 @@ def _row_balance(row):
     """balance 欄 = 由 Director RMB 起加到尾 (Eric 2026-12-23), 唔係銀行結餘。"""
     total = 0.0
     for c in FINANCE_COLS[10:]:
-        try:
-            total += float(str(row.get(c, "")).replace(",", "") or 0)
-        except (TypeError, ValueError):
-            pass
+        if c == "Project Name":
+            continue
+        total += to_num(row.get(c)) if "to_num" in globals() else 0.0
     return round(total, 2)
 
 
@@ -319,14 +324,15 @@ CUSTOMER_COLS = ("Customer", "客戶")
 
 def clean_cell(v):
     s = "" if v is None else str(v).strip()
-    return "" if s in ("nan", "NaT", "None") else s
+    return "" if s.lower() in ("nan", "nat", "none", "inf", "-inf", "infinity", "-infinity", "<na>") else s
 
 
 def to_num(v):
     try:
-        return float(clean_cell(v).replace(",", "").replace("$", "") or 0)
+        x = float(clean_cell(v).replace(",", "").replace("$", "") or 0)
     except (TypeError, ValueError):
         return 0.0
+    return x if math.isfinite(x) else 0.0
 
 
 def split_invoice_nos(text):
@@ -383,10 +389,10 @@ def invoice_info(dfs, invoice):
 def allocate_amount(total, infos):
     """銀行一筆總額分攤去每張 invoice: 跟訂單金額比例 (扣 charges 都對返總額),
     訂單金額未知就平均分; 四捨五入差額入最後一張, 總和必等於 total。"""
-    total = round(float(total or 0), 2)
+    total = round(to_num(total), 2)
     if not infos:
         return []
-    weights = [max(float(i.get("amount") or 0), 0) for i in infos]
+    weights = [max(to_num(i.get("amount")), 0) for i in infos]
     if sum(weights) <= 0:
         weights = [1.0] * len(infos)
     alloc = [round(total * w / sum(weights), 2) for w in weights]

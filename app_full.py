@@ -26,6 +26,7 @@ from drive_upload import upload_to_drive, drive_configured
 from mail_merge import batch_merge, filter_orders, load_orders, parse_bulk_orders, row_to_context, validate_orders
 from action_log import append_record, count_cell_changes, make_record, read_records
 import hashlib
+import math
 import uuid
 
 import pandas as pd
@@ -34,6 +35,14 @@ TX_ID = "Transaction ID"
 ATTACHMENT = "Attachment"
 NO = "No."
 MANAGED_COLS = (NO, TX_ID, ATTACHMENT)
+
+def _safe_num(v):
+    """文字/空值/NaN/inf 一律當 0, 避免 balance/金額計算爆 ValueError。"""
+    try:
+        x = float(str(v if v is not None else "").replace(",", "").replace("HK$", "").strip() or 0)
+    except (TypeError, ValueError):
+        return 0.0
+    return x if math.isfinite(x) else 0.0
 
 
 def _new_id():
@@ -350,7 +359,14 @@ def fetch_knowledge_from_drive():
         return False
 
 
+def _demo_mode():
+    """示範模式: 未登入先有效; 一登入真帳戶即刻唔再係 demo。"""
+    return bool(st.session_state.get("demo_mode")) and not st.session_state.get("session_token")
+
 def _drive_worksheet(action, name, csv_text=None):
+    if _demo_mode():
+        from demo_data import demo_worksheet
+        return demo_worksheet(action, name)
     try:
         import requests as _rq
         from drive_upload import _secret
@@ -364,6 +380,8 @@ def _drive_worksheet(action, name, csv_text=None):
         return None
 
 def _drive_template(action, dept, content_b64=None):
+    if _demo_mode():
+        return {"ok": False, "demo": True}
     try:
         import requests as _rq
         from drive_upload import _secret
@@ -377,6 +395,8 @@ def _drive_template(action, dept, content_b64=None):
         return None
 
 def _drive_attachment(action, dept, tx_id, **kw):
+    if _demo_mode():
+        return {"ok": False, "demo": True, "files": []}
     try:
         import requests as _rq
         from drive_upload import _secret
@@ -597,6 +617,8 @@ def granted_folders():
 
 
 def allowed_levels():
+    if _demo_mode():
+        return ["示範數據"]
     # 逐 folder 過濾: 冇 whatsapp 權嘅人, 就算解鎖咗 orders 都搜尋唔到 whatsapp
     return ["Shared"] + granted_folders()
 
@@ -629,6 +651,8 @@ def fetch_confidential_knowledge(folder):
 
 
 def confidential_contexts():
+    if _demo_mode():
+        return []
     """授權 folder 嘅全文 (分段俾 AI, 唔好俾 16000 字截斷), 同時入索引。
     WhatsApp 對話要成段睇先俾到意見, 唔可以淨靠關鍵字段落。"""
     contexts = []
@@ -835,7 +859,10 @@ def _attachment_downloads(dept, row, key_prefix):
 _ORDER_DEPTS = ("全部部門", "全部", "Sales", "Finance")
 _is_admin = _is_admin_unlocked()
 _user_pages, _user_dept_pages = {}, {}
-if st.session_state.get("session_token"):
+if _demo_mode():
+    from demo_data import DEMO_PAGES, DEMO_DEPTS
+    _user_pages, _user_dept_pages = dict(DEMO_PAGES), dict(DEMO_DEPTS)
+elif st.session_state.get("session_token"):
     _chk0 = check_session(st.session_state.session_token)
     if _chk0.get("ok"):
         from access_settings import pages_for, dept_pages_for
@@ -863,7 +890,7 @@ _allowed_depts = [d for d in ["Sales","Marketing","Finance","Procurement","HR","
                   if (_dept_perm(d) != "無" or (d == "Finance" and _perm("做賬") != "無"))
                   and _pkg_dept_allowed(_company_package, d, _is_admin)]
 _dept_view = _allowed_depts[0] if _allowed_depts else "Finance"
-if _allowed_depts and (_is_admin or st.session_state.get("session_token")):
+if _allowed_depts and (_is_admin or _demo_mode() or st.session_state.get("session_token")):
     _dept_label = {"Sales": T("dept_sales"), "Marketing": T("dept_marketing"),
                    "Finance": T("dept_finance"), "Procurement": T("dept_procurement"),
                    "HR": T("dept_hr"), "Admin": T("dept_admin")}
@@ -916,8 +943,19 @@ elif st.session_state.get("session_token") and check_session(st.session_state.se
     if _allowed_depts: _visible += [7]
     if _perm("Dashboard") != "無": _visible += [6]
     _visible = [i for i in [1, 2, 3, 7, 6, 4, 5] if i in set(_visible)]
+elif _demo_mode():
+    _visible = [1, 3, 7, 4]
 else:
     _visible = [1, 2, 4]
+if _demo_mode():
+    _bc1, _bc2 = st.columns([5, 1])
+    _bc1.warning("🎬 示範模式 · 假數據 · 只讀 — 唔使登入，睇到嘅全部係合成示範數據，唔會改到真資料。")
+    if _bc2.button("退出示範", key="exit_demo"):
+        st.session_state["demo_mode"] = False
+        for _k in [k for k in list(st.session_state.keys())
+                   if k.startswith(("dept_", "drive_loaded_", "att_cache_")) or k in ("acct_chart", "acct_manual", "company_package")]:
+            st.session_state.pop(_k, None)
+        st.rerun()
 _all_labels = {1: T("tab1"), 2: T("tab2"), 3: T("tab3"), 4: T("tab4"), 5: T("tab5"), 6: "Dashboard", 7: ("訂單" if _dept_view=="Sales" else T("workbench"))}
 _tabs = st.tabs([_all_labels[i] for i in _visible])
 _tab_map = dict(zip(_visible, _tabs))
@@ -936,6 +974,11 @@ if _show(1):
     st.subheader(T("search"))
     st.caption(T("scope").format(levels=allowed_levels()))
     q_input = st.text_input(T("question"), key="knowledge_query")
+    if _demo_mode() and q_input:
+        from demo_data import demo_answer
+        st.markdown("**AI 回答（示範）**")
+        st.write(demo_answer(q_input))
+        q_input = ""  # 示範模式唔行真搜尋/真知識庫/LLM
     if q_input and st.session_state.get("_last_logged_query") != q_input:
         st.session_state["_last_logged_query"] = q_input
         _log_action("查詢", q_input)
@@ -1388,6 +1431,15 @@ if _show(3):
 if _show(4):
   with t4:
     st.subheader(T("login"))
+    if not st.session_state.get("session_token") and not _demo_mode():
+        st.markdown("**🎬 示範模式**：唔使登入，只讀睇合成假數據（查詢訂單／Sales／Finance／做賬）。")
+        if st.button("進入示範模式", key="enter_demo"):
+            st.session_state["demo_mode"] = True
+            for _k in [k for k in list(st.session_state.keys())
+                       if k.startswith(("dept_", "drive_loaded_", "att_cache_")) or k in ("acct_chart", "acct_manual", "company_package")]:
+                st.session_state.pop(_k, None)
+            st.rerun()
+        st.divider()
     email = st.text_input("Email", value=st.session_state.email or "", key="confidential_email")
     st.caption(_tr("驗證成功後，可使用所有已授權資料夾。"))
     if st.button(T("send_code")):
@@ -1626,7 +1678,7 @@ if t7 is not None:
             return _UI[k][_LANG_IDX.get(_lang, 0)]
         _show_depts = [_dept_view]
         if _dept_view == "Finance":
-            _fin_opts = (["交易的附件上傳","待確認收款","錄入報表"] if _dept_perm("Finance") != "無" else []) + \
+            _fin_opts = ((["錄入報表"] if _demo_mode() else ["交易的附件上傳","待確認收款","錄入報表"]) if _dept_perm("Finance") != "無" else []) + \
                         (["做賬"] if _perm("做賬") != "無" else [])
             if st.session_state.get("fin_page") not in _fin_opts:
                 st.session_state["fin_page"] = _fin_opts[0] if _fin_opts else "錄入報表"
@@ -1694,13 +1746,13 @@ if t7 is not None:
             _bank_top = None
             if _fin_report:
                 _top1, _top2, _top3 = st.columns(3)
-                _up = _top1.file_uploader(_tr("上載 CSV"), type=["csv"], key=f"upload_{_d}")
+                _up = None if _demo_mode() else _top1.file_uploader(_tr("上載 CSV"), type=["csv"], key=f"upload_{_d}")
                 _top2.markdown("　")
                 _top2.download_button("⬇ " + _tr("下載 CSV") + " (" + _DL_NAME.get(_d, "worksheet") + ")", use_container_width=True, data=st.session_state[_key].to_csv(index=False).encode("utf-8-sig"),
                                       file_name=_dl_file(_d), mime="text/csv", key=f"dl_top_{_d}",
                                       on_click=_log_action, args=(f"下載 {_d} CSV", f"{_d}.csv"))
                 if _d == "Finance":
-                    _bank_top = _top3.file_uploader(_tr("上載銀行月結單 (PDF)"), type=["pdf"], key=f"bank_top_{_d}")
+                    _bank_top = None if _demo_mode() else _top3.file_uploader(_tr("上載銀行月結單 (PDF)"), type=["pdf"], key=f"bank_top_{_d}")
             if _up is None:
                 st.session_state.pop(f"upload_seen_{_d}", None)
             if _bank_top is not None and st.session_state.get("bank_seen") != (_bank_top.name, _bank_top.size):
@@ -2087,7 +2139,7 @@ if t7 is not None:
                 st.session_state[_key] = _edited
             if _d == "Finance" and "balance" in _edited:
                 for _i,_r in _edited.iterrows():
-                    _edited.at[_i,"balance"]=str(sum(float(str(_r.get(_c,"")).replace(",","") or 0) for _c in _edited.columns[12:] if str(_r.get(_c,"")).strip() not in ("","nan","None")))
+                    _edited.at[_i,"balance"]=str(round(sum(_safe_num(_r.get(_c)) for _c in _edited.columns[12:] if _c != "Project Name"), 2))
                 st.session_state[_key]=_edited
                 if _cell_changes: _drive_worksheet("save_worksheet",_d,_edited.to_csv(index=False))
             if _d == "CRM":
@@ -2133,7 +2185,9 @@ if t7 is not None:
                     st.session_state[_key] = _edited.sort_values(_sort_col, ascending=(_sort_dir == _ui("asc")), na_position="last").reset_index(drop=True)
                     _log_action(f"{_d} 排序", _sort_col)
                     st.rerun()
-            if _d != "月結" and _fin_report:
+            if _demo_mode() and _fin_report:
+                st.caption("🎬 示範模式只讀：撳表入面一行可以睇詳情，修改／新增／刪除已停用。")
+            if _d != "月結" and _fin_report and not _demo_mode():
                 with st.expander(_tr("修改 / 新增一列（垂直填寫）"), expanded=True):
                     _vmode = st.radio(_tr("模式"), ["修改", "新增"], horizontal=True, key=f"vmode_{_d}", format_func=_tr)
                     _row_no = st.number_input(_tr("第幾列"), min_value=1, max_value=max(len(_edited),1), value=min(st.session_state.get(f"clicked_row_{_d}",1), max(len(_edited),1)), key=f"editrow_{_d}_{st.session_state.get(f'clicked_row_{_d}',1)}") if _vmode == "修改" else 1
@@ -2306,7 +2360,7 @@ if t7 is not None:
                 # 冇 template 就唔出原始行列 Excel 扮 invoice。
                 import base64 as _b64_tpl
                 _tpl_key = "invoice_template_Sales"  # Sales 同棺材共用同一份 template, 邊個 staff 入都記住
-                _tpl = st.file_uploader(_tr("上載 Invoice Template Excel（上載一次會存起，之後自動用）"),
+                _tpl = None if _demo_mode() else st.file_uploader(_tr("上載 Invoice Template Excel（上載一次會存起，之後自動用）"),
                                         type=["xlsx"], key=f"tpl_{_d}")
                 if _tpl is not None:
                     _tpl_bytes = _tpl.getvalue()
@@ -2358,7 +2412,7 @@ if t7 is not None:
                         st.error(f"Template 生成失敗: {_tpl_err}")
                 else:
                     st.warning(_tr("未有 template：上載一次你份 Invoice Template Excel，之後 Excel 同 PDF 都跟嗰個版式出。"))
-                _ptpl = st.file_uploader("上載生產訂單 Template Excel（上載一次 keep 起）", type=["xlsx"], key=f"ptpl_{_d}")
+                _ptpl = None if _demo_mode() else st.file_uploader("上載生產訂單 Template Excel（上載一次 keep 起）", type=["xlsx"], key=f"ptpl_{_d}")
                 if _ptpl:
                     _drive_template("save_template", _d+"_production", _b64_tpl.b64encode(_ptpl.getvalue()).decode())
                     st.session_state[f"ptpl_bytes_{_d}"] = _ptpl.getvalue()
@@ -2431,8 +2485,7 @@ if t7 is not None:
                             s=str(v or "").strip()
                             return "" if s in ("nan","NaT","None") else s
                         def _num(v):
-                            try: return float(str(v).replace(",","").strip())
-                            except Exception: return 0.0
+                            return _safe_num(v)
                         # 已配對過的銀行紀錄不再出現，避免同一筆入賬配兩次。
                         # 新格式存「Transaction ID | 顯示文字」；舊格式只有顯示文字，一併排除。
                         _used_bank={_clean(v) for v in _pend.get("配對銀行紀錄",[]) if _clean(v)}
@@ -2597,7 +2650,7 @@ if t7 is not None:
                                            data=_p.to_csv(index=False).encode("utf-8-sig"),
                                            file_name="payroll.csv", mime="text/csv", key="dl_pay_csv",
                                            on_click=_log_action, args=("下載出糧 CSV", "payroll.csv"))
-                        if st.button("儲存出糧表", key="save_payroll"):
+                        if not _demo_mode() and st.button("儲存出糧表", key="save_payroll"):
                             st.session_state["saved_payroll"] = _pay.copy()
                             _log_action("儲存出糧表", f"共 {len(_pay)} 行")
                             st.success(f"已儲存出糧表，共 {len(_pay)} 行")
@@ -2722,7 +2775,7 @@ if t6 is not None:
     with t6:
         st.subheader("Dashboard")
         c1, c2, c3, c4 = st.columns(4)
-        c1.metric("訂單總額", f"HK${st.session_state.orders_df['金額'].sum():,.0f}" if (_can_orders and "orders_df" in st.session_state) else "HK$—")
+        c1.metric("訂單總額", f"HK${sum(_safe_num(_v) for _v in st.session_state.orders_df['金額']):,.0f}" if (_can_orders and "orders_df" in st.session_state) else "HK$—")
         c2.metric("未收款", "HK$—")
         c3.metric("逾期 invoice", "— 張")
         c4.metric("現金流 (3個月)", "—")

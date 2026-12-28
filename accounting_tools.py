@@ -1,5 +1,6 @@
 """做賬: 科目表、自動分錄、總賬、試算表、損益表、資產負債表。
 純函數, 唔改 Sales / Finance 原有資料; 金額一律 float, 借貸必須平衡。"""
+import math
 import re
 
 # (編號, 名稱, 類別) 類別: 資產 / 負債 / 權益 / 收入 / 開支
@@ -45,9 +46,10 @@ JOURNAL_COLS = ["日期", "分錄編號", "科目", "借方", "貸方", "摘要"
 
 def num(v):
     try:
-        return float(str(v or "").replace(",", "").replace("HK$", "").strip() or 0)
+        x = float(str(v if v is not None else "").replace(",", "").replace("HK$", "").strip() or 0)
     except Exception:
         return 0.0
+    return x if math.isfinite(x) else 0.0
 
 
 def clean(v):
