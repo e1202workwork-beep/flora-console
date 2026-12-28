@@ -366,7 +366,8 @@ def _demo_mode():
 def _drive_worksheet(action, name, csv_text=None):
     if _demo_mode():
         from demo_data import demo_worksheet
-        return demo_worksheet(action, name)
+        _store = st.session_state.setdefault("demo_store", {})
+        return demo_worksheet(action, name, store=_store, csv_text=csv_text)
     try:
         import requests as _rq
         from drive_upload import _secret
@@ -949,11 +950,12 @@ else:
     _visible = [1, 2, 4]
 if _demo_mode():
     _bc1, _bc2 = st.columns([5, 1])
-    _bc1.warning("🎬 示範模式 · 假數據 · 只讀 — 唔使登入，睇到嘅全部係合成示範數據，唔會改到真資料。")
+    _bc1.warning("🎬 示範沙盒 · 假數據 · 任改唔影響真資料 — 可以新增訂單、改金額、對賬；退出再入即還原。")
     if _bc2.button("退出示範", key="exit_demo"):
         st.session_state["demo_mode"] = False
+        st.session_state.pop("demo_store", None)
         for _k in [k for k in list(st.session_state.keys())
-                   if k.startswith(("dept_", "drive_loaded_", "att_cache_")) or k in ("acct_chart", "acct_manual", "company_package")]:
+                   if k.startswith(("dept_", "drive_loaded_", "att_cache_", "editor_", "vedit_", "clicked_row_")) or k in ("acct_chart", "acct_manual", "company_package", "fin_page")]:
             st.session_state.pop(_k, None)
         st.rerun()
 _all_labels = {1: T("tab1"), 2: T("tab2"), 3: T("tab3"), 4: T("tab4"), 5: T("tab5"), 6: "Dashboard", 7: ("訂單" if _dept_view=="Sales" else T("workbench"))}
@@ -1432,11 +1434,12 @@ if _show(4):
   with t4:
     st.subheader(T("login"))
     if not st.session_state.get("session_token") and not _demo_mode():
-        st.markdown("**🎬 示範模式**：唔使登入，只讀睇合成假數據（查詢訂單／Sales／Finance／做賬）。")
-        if st.button("進入示範模式", key="enter_demo"):
+        st.markdown("**🎬 示範沙盒**：唔使登入，合成假數據任改（新增訂單／改金額／對賬／做賬），退出即還原，唔影響真資料。")
+        if st.button("進入示範沙盒", key="enter_demo"):
             st.session_state["demo_mode"] = True
+            st.session_state["demo_store"] = {}
             for _k in [k for k in list(st.session_state.keys())
-                       if k.startswith(("dept_", "drive_loaded_", "att_cache_")) or k in ("acct_chart", "acct_manual", "company_package")]:
+                       if k.startswith(("dept_", "drive_loaded_", "att_cache_", "editor_", "vedit_", "clicked_row_")) or k in ("acct_chart", "acct_manual", "company_package", "fin_page")]:
                 st.session_state.pop(_k, None)
             st.rerun()
         st.divider()
@@ -1678,7 +1681,7 @@ if t7 is not None:
             return _UI[k][_LANG_IDX.get(_lang, 0)]
         _show_depts = [_dept_view]
         if _dept_view == "Finance":
-            _fin_opts = ((["錄入報表"] if _demo_mode() else ["交易的附件上傳","待確認收款","錄入報表"]) if _dept_perm("Finance") != "無" else []) + \
+            _fin_opts = ((["待確認收款","錄入報表"] if _demo_mode() else ["交易的附件上傳","待確認收款","錄入報表"]) if _dept_perm("Finance") != "無" else []) + \
                         (["做賬"] if _perm("做賬") != "無" else [])
             if st.session_state.get("fin_page") not in _fin_opts:
                 st.session_state["fin_page"] = _fin_opts[0] if _fin_opts else "錄入報表"
@@ -2186,13 +2189,13 @@ if t7 is not None:
                     _log_action(f"{_d} 排序", _sort_col)
                     st.rerun()
             if _demo_mode() and _fin_report:
-                st.caption("🎬 示範模式只讀：撳表入面一行可以睇詳情，修改／新增／刪除已停用。")
-            if _d != "月結" and _fin_report and not _demo_mode():
+                st.caption("🎬 示範沙盒：下面可以修改／新增一列，改完撳儲存；只存今次示範，退出即還原。")
+            if _d != "月結" and _fin_report:
                 with st.expander(_tr("修改 / 新增一列（垂直填寫）"), expanded=True):
                     _vmode = st.radio(_tr("模式"), ["修改", "新增"], horizontal=True, key=f"vmode_{_d}", format_func=_tr)
                     _row_no = st.number_input(_tr("第幾列"), min_value=1, max_value=max(len(_edited),1), value=min(st.session_state.get(f"clicked_row_{_d}",1), max(len(_edited),1)), key=f"editrow_{_d}_{st.session_state.get(f'clicked_row_{_d}',1)}") if _vmode == "修改" else 1
                     _row_idx = int(_row_no) - 1
-                    if _d in ("Sales", "Sales棺材") and _vmode == "修改" and len(_edited) and _can_edit_dept:
+                    if _d in ("Sales", "Sales棺材") and _vmode == "修改" and len(_edited) and _can_edit_dept and not _demo_mode():
                         _att_tx = str(_edited.iloc[_row_idx].get(TX_ID, "") or "")
                         st.caption(f"📎 呢行現有附件：{str(_edited.iloc[_row_idx].get(ATTACHMENT,'') or '無')}")
                         _sales_files = st.file_uploader("上載附件去呢行訂單（可多份，任何檔案類型）",
@@ -2650,7 +2653,7 @@ if t7 is not None:
                                            data=_p.to_csv(index=False).encode("utf-8-sig"),
                                            file_name="payroll.csv", mime="text/csv", key="dl_pay_csv",
                                            on_click=_log_action, args=("下載出糧 CSV", "payroll.csv"))
-                        if not _demo_mode() and st.button("儲存出糧表", key="save_payroll"):
+                        if st.button("儲存出糧表", key="save_payroll"):
                             st.session_state["saved_payroll"] = _pay.copy()
                             _log_action("儲存出糧表", f"共 {len(_pay)} 行")
                             st.success(f"已儲存出糧表，共 {len(_pay)} 行")
