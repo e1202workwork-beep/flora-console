@@ -388,6 +388,30 @@ def _drive_attachment(action, dept, tx_id, **kw):
     except Exception:
         return None
 
+def _load_problem_reports():
+    """由 Drive 拎問題報告。回傳 (rows, ok): ok=False 代表拎唔到, 唔好覆寫。"""
+    from problem_reports import normalize_rows as _pr_norm
+    _dr = _drive_worksheet("get_worksheet", "問題報告")
+    if _dr is None:
+        return [], False
+    if _dr.get("csv"):
+        import io as _io_pr
+        try:
+            return _pr_norm(pd.read_csv(_io_pr.StringIO(_dr["csv"]),
+                                        dtype=str).fillna("").to_dict("records")), True
+        except Exception:
+            return [], False
+    # Drive 回應咗但未有檔案 = 未有報告, 可以由空開始
+    return [], bool(_dr.get("ok", True))
+
+
+def _save_problem_reports(rows):
+    from problem_reports import COLUMNS as _pr_cols, normalize_rows as _pr_norm
+    _sv = _drive_worksheet("save_worksheet", "問題報告",
+                           pd.DataFrame(_pr_norm(rows), columns=_pr_cols).to_csv(index=False))
+    return bool(_sv and _sv.get("ok"))
+
+
 def load_dept_df(dept):
     """拎某部門工作頁 DataFrame: session 有用 session, 冇就由 Drive 載入。"""
     key = f"dept_{dept}"
@@ -841,6 +865,32 @@ if _allowed_depts and (_is_admin or st.session_state.get("session_token")):
         st.sidebar.caption(f"{_dept_view}: 只讀")
 _can_orders = _dept_view in _ORDER_DEPTS
 _can_edit_dept = _dept_perm(_dept_view) == "可編輯"
+# 報告問題: 登入用戶喺 sidebar 直接報, 存 Drive「問題報告」, admin 喺 Admin 設定跟進
+_logged_in = _is_admin or bool(st.session_state.get("session_token")
+                               and check_session(st.session_state.session_token).get("ok"))
+if _logged_in:
+    with st.sidebar.expander("🛠 報告問題", expanded=False):
+        from problem_reports import PAGES as _pr_pages, make_report as _pr_make, append_report as _pr_append
+        with st.form(key="problem_report_form", clear_on_submit=False):
+            _pr_default = _dept_view if _dept_view in _pr_pages else "其他"
+            _pr_page = st.selectbox("邊一頁／部門出問題", _pr_pages,
+                                    index=_pr_pages.index(_pr_default), key="pr_page")
+            _pr_desc = st.text_area("問題描述（必填）", key="pr_desc",
+                                    placeholder="例如：撳儲存之後冇反應，畫面顯示……")
+            _pr_contact = st.text_input("聯絡方法（可選）", key="pr_contact")
+            if st.form_submit_button("提交報告"):
+                _pr_row, _pr_err = _pr_make(_current_email(), _pr_page, _pr_desc, _pr_contact)
+                if _pr_err:
+                    st.error(_pr_err)
+                else:
+                    _pr_rows, _pr_ok = _load_problem_reports()
+                    if not _pr_ok:
+                        st.error("未能連接 Drive 讀取現有報告，今次未提交到，請稍後再試。")
+                    elif _save_problem_reports(_pr_append(_pr_rows, _pr_row)):
+                        _log_action("報告問題", f"{_pr_page} | {_pr_desc.strip()[:80]}")
+                        st.success("已提交，管理員會喺 Admin 設定跟進。")
+                    else:
+                        st.error("提交失敗，未能存入 Drive，請稍後再試；你填嘅內容仲喺上面，未遺失。")
 if _is_admin:
     _visible = [1, 2, 3, 7, 6, 4, 5]  # 統一次序: 查詢/增加知識/查詢訂單/訂單或報表/Dashboard/登入/Admin
 elif st.session_state.get("session_token") and check_session(st.session_state.session_token).get("ok"):
@@ -2654,6 +2704,35 @@ if t5 is not None:
                                on_click=_log_action, args=("下載操作紀錄 CSV", _log_who))
         else:
             st.caption("未有紀錄")
+        st.divider()
+        # 問題報告 (admin only, 呢頁本身已限 admin)
+        from problem_reports import STATUSES as _pr_statuses, update_status as _pr_update, pending_count as _pr_pending
+        st.markdown("### 🛠 問題報告")
+        _pr_rows_admin, _pr_load_ok = _load_problem_reports()
+        if not _pr_load_ok:
+            st.error("未能由 Drive 讀取問題報告，請稍後 refresh 再試。")
+        elif not _pr_rows_admin:
+            st.caption("未有問題報告。用戶喺左邊欄「報告問題」提交之後會喺度出現。")
+        else:
+            st.caption(f"共 {len(_pr_rows_admin)} 個報告，待處理 {_pr_pending(_pr_rows_admin)} 個。最新喺最底。")
+            st.dataframe(pd.DataFrame(_pr_rows_admin), use_container_width=True, hide_index=True)
+            _pr_labels = [f"{i + 1}. {_r['時間']}｜{_r['用戶']}｜{_r['頁面／部門']}｜{_r['狀態']}｜{_r['問題描述'][:40]}"
+                          for i, _r in enumerate(_pr_rows_admin)]
+            _pr_pick = st.selectbox("揀報告改狀態", _pr_labels, key="pr_admin_pick")
+            _pr_idx = _pr_labels.index(_pr_pick)
+            _pr_new_status = st.selectbox("新狀態", _pr_statuses,
+                                          index=_pr_statuses.index(_pr_rows_admin[_pr_idx]["狀態"]),
+                                          key="pr_admin_status")
+            if st.button("儲存報告狀態", key="pr_admin_save"):
+                _pr_updated, _pr_uerr = _pr_update(_pr_rows_admin, _pr_idx, _pr_new_status)
+                if _pr_uerr:
+                    st.error(_pr_uerr)
+                elif _save_problem_reports(_pr_updated):
+                    _log_action("更新問題報告狀態", f"第 {_pr_idx + 1} 個 -> {_pr_new_status}")
+                    st.success("已儲存到 Drive。")
+                    st.rerun()
+                else:
+                    st.error("儲存失敗，未能存入 Drive，請稍後再試。")
         st.divider()
         # 公司 Package 設定 (admin only, 呢頁本身已限 admin)
         from package_settings import PACKAGES as _PKGS, CAPS as _CAPS, ADDONS as _ADDONS, trial_status as _trial_status, to_rows as _pkg_rows
