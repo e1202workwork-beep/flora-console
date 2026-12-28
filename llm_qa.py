@@ -226,24 +226,37 @@ OPENROUTER_FREE_MODELS = [
 ]
 
 
+# 私隱路由: 只行唔收集/唔訓練 + 零保留 (ZDR) 端點。
+# data_collection=deny 排除會儲存或用嚟訓練嘅供應商; zdr=true 只行零保留端點。
+# 冇合規免費端點嗰陣寧願答唔到, 都唔靜靜 fallback 去會訓練嘅模型。
+OPENROUTER_PROVIDER_PREFS = {"data_collection": "deny", "zdr": True}
+
+
 def _ask_openrouter(prompt, key):
     last_err = None
     for model in OPENROUTER_FREE_MODELS:
         answer, err = _ask_openai_compatible(
-            prompt, key, "https://openrouter.ai/api/v1", model, "OpenRouter")
+            prompt, key, "https://openrouter.ai/api/v1", model, "OpenRouter",
+            extra_body={"provider": dict(OPENROUTER_PROVIDER_PREFS)})
         if answer:
             return answer, None
         last_err = err
-    return None, f"OpenRouter 免費模型全部都用唔到, 最後一個錯誤: {last_err}"
+    return None, ("而家冇符合私隱要求（唔訓練／零保留）嘅免費 AI 模型可用，"
+                  "為保障公司資料，系統唔會改用會保留或訓練資料嘅模型。"
+                  "請稍後再試，或者用關鍵字搜尋睇返原文。"
+                  f"（技術錯誤: {last_err}）")
 
 
-def _ask_openai_compatible(prompt, key, base_url, model, label):
+def _ask_openai_compatible(prompt, key, base_url, model, label, extra_body=None):
     try:
         from openai import OpenAI
     except ImportError:
         return None, "未安裝 openai, 請檢查 requirements.txt。"
     try:
         client = OpenAI(api_key=key, base_url=base_url) if base_url else OpenAI(api_key=key)
+        kwargs = {}
+        if extra_body:
+            kwargs["extra_body"] = extra_body
         resp = client.chat.completions.create(
             model=model,
             messages=[
@@ -251,6 +264,7 @@ def _ask_openai_compatible(prompt, key, base_url, model, label):
                 {"role": "user", "content": prompt},
             ],
             temperature=0,
+            **kwargs,
         )
         return (resp.choices[0].message.content or "").strip(), None
     except Exception as e:
