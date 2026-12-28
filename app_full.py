@@ -1719,7 +1719,7 @@ if t7 is not None:
                                    horizontal=True, key="sales_kind", format_func=_tr)
             _show_depts = [{"其他產品 / 服務": "Sales", "棺材": "Sales棺材",
                             "客戶資料": "CRM", "月結表": "月結", "價格表": "價格表", "中轉站": "中轉站"}[_sales_kind]]
-        for _d in _show_depts:
+        for _dept_idx, _d in enumerate(_show_depts):
             _title, _cols = _dept_pages[_d]
             if _d == "Sales": _title = _ui("sales_service")
             if _d == "Sales棺材": _title = _ui("sales_casket")
@@ -2126,12 +2126,12 @@ if t7 is not None:
             if _fin_report:
                 _tc1, _tc2, _tc3 = st.columns([4, 1, 1])
                 _tc1.caption("㩒表格邊一行，下面修改內容就顯示嗰一行：")
-                _copy_clicked = _tc2.button("📋 複製成行", key=f"copyrow_{_d}",
+                _copy_clicked = _tc2.button("📋 複製成行", key=f"copyrowbtn_{_d}_{_dept_idx}",
                                             help="複製已揀嗰一行做新行，再入去改") if _can_edit_dept and _d != "月結" else False
-                _trash_clicked = _tc3.button("🗑️", key=f"trash_{_d}", help="刪除已揀嗰一行") if _can_edit_dept else False
+                _trash_clicked = _tc3.button("🗑️", key=f"trash_{_d}_{_dept_idx}", help="刪除已揀嗰一行") if _can_edit_dept else False
                 _main_event = st.dataframe(_editor_df, use_container_width=True, hide_index=True,
                                            on_select="rerun", selection_mode="single-row",
-                                           key=f"maintable_{_d}")
+                                           key=f"maintable_{_d}_{_dept_idx}")
                 try:
                     _sel_rows = _main_event.selection.rows
                 except Exception:
