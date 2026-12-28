@@ -112,7 +112,7 @@ def dept_for(email):
     return "全部" if r.get("admin") else r.get("dept", "全部")
 
 
-PAGES = ["查詢", "增加知識", "查詢訂單", "Dashboard"]
+PAGES = ["查詢", "增加知識", "查詢訂單", "Dashboard", "做賬"]
 WORKBENCH_DEPTS = ["Sales", "Marketing", "Finance", "Procurement", "HR", "Admin"]
 PERM_NONE, PERM_READ, PERM_EDIT = "無", "只讀", "可編輯"
 
@@ -122,13 +122,17 @@ def _migrate(rights):
         rights["pages"] = {pg: PERM_EDIT for pg in PAGES}
         rights["dept_pages"] = {d: PERM_EDIT for d in WORKBENCH_DEPTS}
         return rights
+    if "pages" in rights and "dept_pages" in rights and "做賬" not in rights["pages"]:
+        # 做賬新頁: 現有用戶跟返 Finance 部門權限, 唔會突然冇咗; 之後 Admin 可獨立改
+        rights["pages"]["做賬"] = rights["dept_pages"].get("Finance", PERM_NONE)
     if "pages" not in rights or "dept_pages" not in rights:
         steps = rights.get("steps", [1]); dept = rights.get("dept", "全部")
         rights["pages"] = {
             "查詢": PERM_EDIT if 1 in steps else PERM_NONE,
             "增加知識": PERM_EDIT if 1 in steps else PERM_NONE,
             "查詢訂單": PERM_EDIT if 2 in steps else PERM_NONE,
-            "Dashboard": PERM_READ if 3 in steps else PERM_NONE}
+            "Dashboard": PERM_READ if 3 in steps else PERM_NONE,
+            "做賬": PERM_EDIT if (2 in steps and "Finance" in (WORKBENCH_DEPTS if dept == "全部" else [dept])) else PERM_NONE}
         depts = WORKBENCH_DEPTS if dept == "全部" else [dept]
         rights["dept_pages"] = {d: (PERM_EDIT if (2 in steps and d in depts) else PERM_NONE)
                                 for d in WORKBENCH_DEPTS}

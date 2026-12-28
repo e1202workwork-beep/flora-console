@@ -818,7 +818,7 @@ def _perm(page):
 def _dept_perm(dept):
     return "可編輯" if _is_admin else _user_dept_pages.get(dept, "無")
 _allowed_depts = [d for d in ["Sales","Marketing","Finance","Procurement","HR","Admin"]
-                  if _dept_perm(d) != "無"]
+                  if _dept_perm(d) != "無" or (d == "Finance" and _perm("做賬") != "無")]
 _dept_view = _allowed_depts[0] if _allowed_depts else "Finance"
 if _allowed_depts and (_is_admin or st.session_state.get("session_token")):
     _dept_view = st.sidebar.radio(T("dept"), _allowed_depts, key="dept_view")
@@ -1510,7 +1510,11 @@ if t7 is not None:
             return _UI[k][_LANG_IDX.get(_lang, 0)]
         _show_depts = [_dept_view]
         if _dept_view == "Finance":
-            st.radio("財務工作台", ["交易的附件上傳","待確認收款","錄入報表"], horizontal=True, key="fin_page")
+            _fin_opts = (["交易的附件上傳","待確認收款","錄入報表"] if _dept_perm("Finance") != "無" else []) + \
+                        (["做賬"] if _perm("做賬") != "無" else [])
+            if st.session_state.get("fin_page") not in _fin_opts:
+                st.session_state["fin_page"] = _fin_opts[0] if _fin_opts else "錄入報表"
+            st.radio("財務工作台", _fin_opts, horizontal=True, key="fin_page")
         if _dept_view == "Sales":
             # 棺材係 Sales 入面第二個工作台, 唔係獨立部門 (部門權限照舊)
             _sales_kind = st.radio(_tr("銷售工作台"), ["其他產品 / 服務", "棺材", "客戶資料", "月結表", "價格表", "中轉站"],
@@ -2488,6 +2492,114 @@ if t7 is not None:
                                                key="dl_saved_payroll",
                                                on_click=_log_action,
                                                args=("下載已儲存出糧表 CSV", "payroll_saved.csv"))
+
+                if _fin_page=="做賬" and _perm("做賬") != "無":
+                    from accounting_tools import (DEFAULT_CHART as _chart_def,
+                        journals_from_orders as _j_orders, journals_from_finance as _j_fin,
+                        manual_journal as _j_manual, validate_journals as _j_valid,
+                        trial_balance as _tb, profit_and_loss as _pl,
+                        balance_sheet as _bs_acct, JOURNAL_COLS as _jcols)
+                    _acct_edit = _perm("做賬") == "可編輯"
+                    st.subheader("做賬")
+                    st.caption("分錄自動由 Sales 訂單（出 invoice 借應收／貸銷售、已付借銀行／貸應收）"
+                               "同 Finance 報表（開支、銀行入出賬）生成；手動分錄同科目表存入 Drive。"
+                               "呢度係會計師可用嘅賬目記錄，唔代替核數／報稅。")
+                    # 科目表 (Drive worksheet 做賬科目, 冇就用預設)
+                    if "acct_chart" not in st.session_state:
+                        _drc = _drive_worksheet("get_worksheet", "做賬科目")
+                        if _drc and _drc.get("csv"):
+                            import io as _ioc
+                            st.session_state["acct_chart"] = pd.read_csv(
+                                _ioc.StringIO(_drc["csv"]), dtype=str).fillna("").to_dict("records")
+                        else:
+                            st.session_state["acct_chart"] = [
+                                {"科目編號": c, "科目名稱": n, "類別": ty} for c, n, ty in _chart_def]
+                    _chart = st.session_state["acct_chart"]
+                    _acct_names = [str(c.get("科目名稱") or "").strip() for c in _chart if str(c.get("科目名稱") or "").strip()]
+                    with st.expander("科目表", expanded=False):
+                        st.dataframe(pd.DataFrame(_chart), use_container_width=True, hide_index=True)
+                        if _acct_edit:
+                            with st.form(key="acct_add_chart", clear_on_submit=True):
+                                _ac1, _ac2, _ac3 = st.columns(3)
+                                _new_code = _ac1.text_input("科目編號")
+                                _new_name = _ac2.text_input("科目名稱")
+                                _new_type = _ac3.selectbox("類別", ["資產","負債","權益","收入","開支"])
+                                if st.form_submit_button("新增科目"):
+                                    if _new_name.strip() and _new_name.strip() not in _acct_names:
+                                        _chart.append({"科目編號": _new_code.strip(),
+                                                       "科目名稱": _new_name.strip(), "類別": _new_type})
+                                        _sv = _drive_worksheet("save_worksheet", "做賬科目",
+                                                               pd.DataFrame(_chart).to_csv(index=False))
+                                        _log_action("做賬新增科目", _new_name.strip())
+                                        st.success("已新增科目" + ("" if (_sv or {}).get("ok") else "（未確認存入 Drive）"))
+                                        st.rerun()
+                                    else:
+                                        st.warning("科目名稱唔可以空白或重複")
+                    # 手動分錄 (Drive worksheet 做賬分錄)
+                    if "acct_manual" not in st.session_state:
+                        _drm = _drive_worksheet("get_worksheet", "做賬分錄")
+                        if _drm and _drm.get("csv"):
+                            import io as _iom
+                            st.session_state["acct_manual"] = pd.read_csv(
+                                _iom.StringIO(_drm["csv"]), dtype=str).fillna("").to_dict("records")
+                        else:
+                            st.session_state["acct_manual"] = []
+                    if _acct_edit:
+                        with st.expander("新增手動分錄", expanded=False):
+                            with st.form(key="acct_add_journal", clear_on_submit=True):
+                                _jc1, _jc2, _jc3 = st.columns(3)
+                                _j_date = _jc1.date_input("日期", value=None)
+                                _j_debit = _jc2.selectbox("借方科目", _acct_names)
+                                _j_credit = _jc3.selectbox("貸方科目", _acct_names)
+                                _j_amt = _jc1.text_input("金額")
+                                _j_memo = _jc2.text_input("摘要")
+                                if st.form_submit_button("儲存分錄"):
+                                    _rows_new, _err = _j_manual(str(_j_date or ""), _j_debit, _j_credit, _j_amt, _j_memo)
+                                    if _err:
+                                        st.error(_err)
+                                    else:
+                                        st.session_state["acct_manual"] = st.session_state["acct_manual"] + _rows_new
+                                        _sv = _drive_worksheet("save_worksheet", "做賬分錄",
+                                                               pd.DataFrame(st.session_state["acct_manual"]).to_csv(index=False))
+                                        _log_action("做賬手動分錄", f"{_j_debit} / {_j_credit} {_j_amt}")
+                                        st.success("已儲存分錄" + ("" if (_sv or {}).get("ok") else "（未確認存入 Drive）"))
+                                        st.rerun()
+                    _manual_rows = []
+                    for _r in st.session_state["acct_manual"]:
+                        _manual_rows.append({c: _r.get(c, "") for c in _jcols})
+                    _all_rows = _j_orders(order_dfs()) + _j_fin(_edited) + _manual_rows
+                    _ok_bal, _td, _tc = _j_valid(_all_rows)
+                    st.caption(f"分錄共 {len(_all_rows)} 行｜借方總額 {_td:,.2f}｜貸方總額 {_tc:,.2f}｜"
+                               + ("借貸平衡 ✓" if _ok_bal else "借貸唔平衡，請檢查手動分錄"))
+                    _jdf = pd.DataFrame(_all_rows, columns=_jcols)
+                    st.markdown("**分錄日記賬**")
+                    st.dataframe(_jdf, use_container_width=True, hide_index=True)
+                    st.download_button("⬇ 下載分錄 CSV", data=_jdf.to_csv(index=False).encode("utf-8-sig"),
+                                       file_name="journal.csv", mime="text/csv", key="dl_journal_csv",
+                                       on_click=_log_action, args=("下載做賬分錄 CSV", "journal.csv"))
+                    _led, _tb_d, _tb_c = _tb(_all_rows, _chart)
+                    st.markdown("**總賬／試算表**")
+                    st.dataframe(pd.DataFrame(_led), use_container_width=True, hide_index=True)
+                    st.caption(f"試算表借方 {_tb_d:,.2f}｜貸方 {_tb_c:,.2f}")
+                    _inc, _exp, _tinc, _texp, _profit = _pl(_all_rows, _chart)
+                    st.markdown("**損益表**")
+                    st.dataframe(pd.DataFrame(_inc + _exp), use_container_width=True, hide_index=True)
+                    _pm1, _pm2, _pm3 = st.columns(3)
+                    _pm1.metric("收入總額", f"HK${_tinc:,.2f}")
+                    _pm2.metric("開支總額", f"HK${_texp:,.2f}")
+                    _pm3.metric("盈餘／（虧損）", f"HK${_profit:,.2f}")
+                    _assets, _liab, _equity, _bs_profit, _ta, _tl, _te = _bs_acct(_all_rows, _chart)
+                    st.markdown("**資產負債表**")
+                    st.dataframe(pd.DataFrame(_assets + _liab + _equity), use_container_width=True, hide_index=True)
+                    _bm1, _bm2, _bm3 = st.columns(3)
+                    _bm1.metric("資產總額", f"HK${_ta:,.2f}")
+                    _bm2.metric("負債總額", f"HK${_tl:,.2f}")
+                    _bm3.metric("權益（含本期盈餘）", f"HK${_te:,.2f}")
+                    st.caption("資產 = 負債 + 權益" + (" ✓" if abs(_ta - _tl - _te) < 0.005 else "（未平衡：可能未入期初結餘／股本，可用手動分錄補）"))
+                    _rep_df = pd.DataFrame(_led)
+                    st.download_button("⬇ 下載試算表／總賬 CSV", data=_rep_df.to_csv(index=False).encode("utf-8-sig"),
+                                       file_name="trial_balance.csv", mime="text/csv", key="dl_tb_csv",
+                                       on_click=_log_action, args=("下載試算表 CSV", "trial_balance.csv"))
                 st.divider()
 
 if t6 is not None:
@@ -2563,7 +2675,7 @@ if t5 is not None:
                 page_choices[em] = {}
                 for _i, _pg in enumerate(PAGES):
                     _cur = _r.get("pages", {}).get(_pg, "無")
-                    page_choices[em][_pg] = _pc[_i].selectbox(
+                    page_choices[em][_pg] = _pc[_i % 4].selectbox(
                         _pg, ["無", "只讀", "可編輯"],
                         index=["無", "只讀", "可編輯"].index(_cur) if _cur in ["無","只讀","可編輯"] else 0,
                         key=f"acc_page_{em}_{_pg}")
@@ -2604,7 +2716,7 @@ if t5 is not None:
                 new_settings[new_email.strip().lower()] = {
                     "folders": ["confidential/orders", "confidential/contracts"],
                     "admin": False,
-                    "pages": {"查詢": "只讀", "增加知識": "只讀", "查詢訂單": "無", "Dashboard": "無"},
+                    "pages": {"查詢": "只讀", "增加知識": "只讀", "查詢訂單": "無", "Dashboard": "無", "做賬": "無"},
                     "dept_pages": {}}
             ok, err = save_settings(new_settings)
             _log_action("儲存 access right 設定" if ok else "儲存 access right 失敗",
