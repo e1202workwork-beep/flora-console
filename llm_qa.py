@@ -19,7 +19,7 @@ SYSTEM_PROMPT = (
     "人名、公司名、電郵、日期、金額保留原文。"
     "只根據下面提供嘅資料段落回答, 唔好憑空作答; 如果資料入面冇答案, "
     "就用用戶嘅語言直接講搵唔到相關內容, 一句就夠, 唔好估, 唔好列出資料入面有啲咩、唔好講資料集中喺邊、唔好加來源引用。"
-    "答得簡短直接。引用出處嗰陣要寫埋文件名同頁數, 例如【來源: 文件名 第17頁】, 唔好淨係寫頁數。"
+    "答得簡短直接, 只答用戶問嗰一方面, 資料入面其他方面 (例如場地、交通、時間、垃圾、收費) 用戶冇問就唔好寫; 最多六點, 每點一句。引用出處嗰陣要寫埋文件名同頁數, 例如【來源: 文件名 第17頁】, 唔好淨係寫頁數; 冇頁數就只寫文件名, 唔好寫無頁碼。"
     "資料可能係 PDF 抽出嚟, 表格排版會亂, 日期可能同標題分開咗幾行, 請仔細睇晒所有段落先答。"
     "如果問題問緊某個人/某段時間發生過啲咩, 要睇晒全部索引條目, 將所有相關項目逐項列出嚟 (日期 + 內容), 唔好淨係答一項就停。"
     "如果同一件事/同一份資料有多個版本或者內容有更新, 以日期最新嗰份為準答出新資料, 同時提示原本嘅資料係咩 (舊內容 + 舊日期), 講明邊樣改咗; 唔好將舊資料當現行資料答。"
@@ -169,8 +169,14 @@ def ask_llm(question, contexts, api_key=None, lang_override=None):
     """question: 用戶問題; contexts: [{'doc': 名, 'text': 段落}, ...] (最多 10 段)。
     回傳 (answer, error): 成功就 answer, 失敗就 error 字串。"""
     parts = []
-    for c in contexts[:80]:
-        parts.append(f"【來源: {c.get('doc', '')}】\n{c.get('text', '')[:16000]}")
+    _budget = 24000
+    for c in contexts[:12]:
+        _text = str(c.get('text', ''))[:4000]
+        if _budget <= 0:
+            break
+        _text = _text[:_budget]
+        _budget -= len(_text)
+        parts.append(f"【來源: {c.get('doc', '')}】\n{_text}")
     import datetime
     today = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=8))).strftime("%Y-%m-%d")
     # 明確偵測問題語言, 用英文指令寫死回答語言 (免費模型跟中文 system prompt 會照答中文)

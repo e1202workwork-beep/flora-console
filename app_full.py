@@ -634,7 +634,11 @@ def confidential_contexts():
     contexts = []
     for folder in granted_folders():
         for name, text in sorted(fetch_confidential_knowledge(folder).items()):
-            index_text(name, text, level=folder, source="drive:" + folder)
+            _h = hash((folder, name, len(text), text[:200]))
+            _seen = st.session_state.setdefault("_conf_indexed", set())
+            if _h not in _seen:
+                index_text(name, text, level=folder, source="drive:" + folder)
+                _seen.add(_h)
             label = folder.replace("confidential/", "Confidential / ") + " / " + name
             for i in range(0, min(len(text), 120000), 12000):
                 contexts.append({"doc": label, "text": text[i:i + 12000]})
@@ -1003,7 +1007,41 @@ if _show(1):
         else:
             # 後台摘要 memory 排最前: AI 先睇每份大文件嘅重點摘要,
             # 之後先係關鍵字段落、全部索引條目同對中條目全文 (完整性唔減)。
-            contexts = list(conf_contexts)
+            # 相關性優先, 唔再塞晒全部入 AI: 之前 conf 全文+全部摘要+20段+
+            # 全部索引+全部細檔一齊送, 又慢又答埋唔相關嘢 (ifa shell scheme
+            # design 答埋場地交通垃圾)。而家只送對中查詢嘅段落, 有上限。
+            _enum = any(k in search_q for k in ("全部", "所有", "逐項", "列出", "list all", "every"))
+            _terms = [t for t in re.findall(r"[a-z0-9]{2,}|[\u4e00-\u9fff]{2,}", search_q.lower())]
+            def _rel(c):
+                _t = (str(c.get("doc", "")) + " " + str(c.get("text", ""))).lower()
+                return sum(_t.count(t) for t in _terms)
+            contexts = []
+            # 關鍵字段落: 分數門檻隔走弱命中, 原文優先過摘要
+            _top = results[0]["score"] if results else 0
+            _orig_docs = {r["doc"].replace("_Summary.txt", "") for r in results
+                          if not r["doc"].endswith("_Summary.txt")}
+            _picked = []
+            for r in results:
+                if r["score"] < _top * 0.35:
+                    continue
+                if r["doc"].endswith("_Summary.txt") and \
+                        r["doc"].replace("_Summary.txt", "") in _orig_docs:
+                    continue
+                _picked.append(r)
+            contexts += [{"doc": doc_display_name(r["doc"]), "text": r["text"]}
+                         for r in _picked[:8]]
+            # 索引: 只送對中條目 (逐項列出先送全部)
+            if _enum:
+                contexts += [{"doc": "2nd_Brain_Master (Google Doc 索引)", "text": e}
+                             for e in all_index_entries()[:40]]
+            contexts += [{"doc": "2nd_Brain_Master (Google Doc 全文)",
+                          "text": get_detail_for_entry(hit["entry"])}
+                         for hit in index_hits[:3]]
+            # Confidential: 只送對中段落 (WhatsApp 逐項問題送多啲)
+            _conf = sorted((c for c in conf_contexts if _rel(c) > 0),
+                           key=_rel, reverse=True)
+            contexts += _conf[:20 if _enum else 6]
+            # 細檔案/摘要: 只送對中嘅, 摘要有原文就唔重複
             small_files = []
             try:
                 for fn in sorted(os.listdir("knowledge_docs")):
@@ -1017,16 +1055,18 @@ if _show(1):
                             small_files.append({"doc": fn, "text": f.read()})
             except Exception:
                 pass
-            contexts += [c for c in small_files if c["doc"].endswith("_Summary.txt")]
-            contexts += [{"doc": doc_display_name(r["doc"]), "text": r["text"]} for r in results[:20]]
-            contexts += [{"doc": "2nd_Brain_Master (Google Doc 索引)", "text": e}
-                        for e in all_index_entries()]
-            contexts += [{"doc": "2nd_Brain_Master (Google Doc 全文)",
-                          "text": get_detail_for_entry(hit["entry"])}
-                         for hit in index_hits[:5]]
-            # 上載嘅細檔案 (note 等) 成份俾 AI 睇, 唔好靠關鍵字排名漏咗;
-            # 摘要已經排咗喺最前, 唔好重複俾多次。
-            contexts += [c for c in small_files if not c["doc"].endswith("_Summary.txt")]
+            _ctx_docs = {c["doc"] for c in contexts}
+            for c in sorted((c for c in small_files if _rel(c) > 0),
+                            key=_rel, reverse=True):
+                if c["doc"] in _ctx_docs:
+                    continue
+                if c["doc"].endswith("_Summary.txt") and \
+                        c["doc"].replace("_Summary.txt", "") in _orig_docs:
+                    continue
+                contexts.append(c)
+                if len(contexts) >= 12:
+                    break
+            contexts = contexts[:12]
             _resolved_ctx = st.session_state.get("qa_resolved") or {}
             if q != q_input and _resolved_ctx.get("choice"):
                 # 揀咗邊個, 提到嗰個名嘅段落排先 (全部照送, 唔減完整性),
