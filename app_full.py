@@ -817,8 +817,23 @@ def _perm(page):
     return "可編輯" if _is_admin else _user_pages.get(page, "無")
 def _dept_perm(dept):
     return "可編輯" if _is_admin else _user_dept_pages.get(dept, "無")
+# 公司 Package: 未買 add-on 部門非 admin 隱藏; 未設定過全部開, 唔影響現有用戶
+from package_settings import normalize as _pkg_norm, dept_allowed as _pkg_dept_allowed
+if "company_package" not in st.session_state:
+    _pkg = None
+    try:
+        _dr_pkg = _drive_worksheet("get_worksheet", "公司Package")
+        if _dr_pkg and _dr_pkg.get("csv"):
+            import io as _io_pkg
+            from package_settings import from_rows as _pkg_from_rows
+            _pkg = _pkg_from_rows(pd.read_csv(_io_pkg.StringIO(_dr_pkg["csv"]), dtype=str).fillna("").to_dict("records"))
+    except Exception:
+        _pkg = None
+    st.session_state["company_package"] = _pkg_norm(_pkg)
+_company_package = st.session_state["company_package"]
 _allowed_depts = [d for d in ["Sales","Marketing","Finance","Procurement","HR","Admin"]
-                  if _dept_perm(d) != "無" or (d == "Finance" and _perm("做賬") != "無")]
+                  if (_dept_perm(d) != "無" or (d == "Finance" and _perm("做賬") != "無"))
+                  and _pkg_dept_allowed(_company_package, d, _is_admin)]
 _dept_view = _allowed_depts[0] if _allowed_depts else "Finance"
 if _allowed_depts and (_is_admin or st.session_state.get("session_token")):
     _dept_view = st.sidebar.radio(T("dept"), _allowed_depts, key="dept_view")
@@ -2639,6 +2654,63 @@ if t5 is not None:
                                on_click=_log_action, args=("下載操作紀錄 CSV", _log_who))
         else:
             st.caption("未有紀錄")
+        st.divider()
+        # 公司 Package 設定 (admin only, 呢頁本身已限 admin)
+        from package_settings import PACKAGES as _PKGS, CAPS as _CAPS, ADDONS as _ADDONS, trial_status as _trial_status, to_rows as _pkg_rows
+        _cp = st.session_state.get("company_package") or {}
+        st.markdown("### 📦 公司 Package")
+        st.caption(f"現時: {_cp.get('package','Free')}（年 invoice 上限 HK${_CAPS.get(_cp.get('package','Free'),50000):,}）"
+                   f"｜{_trial_status(_cp)}"
+                   f"｜Add-on: {', '.join(a for a in _ADDONS if (_cp.get('addons') or {}).get(a)) or '無'}"
+                   + ("" if _cp.get("configured") else "｜未設定過，現時全部部門開放，儲存後先按購買執行"))
+        _pkg_choice = st.selectbox("Package", _PKGS,
+            index=_PKGS.index(_cp.get("package")) if _cp.get("package") in _PKGS else 0, key="pkg_choice")
+        import datetime as _dt_pkg
+        _trial_default = None
+        try:
+            _trial_default = _dt_pkg.date.fromisoformat(_cp.get("trial_start") or "")
+        except Exception:
+            _trial_default = None
+        _trial_date = st.date_input("試用開始日期（3 個月免費試用）", value=_trial_default, key="pkg_trial_start")
+        _addon_choices = {}
+        _acols = st.columns(4)
+        for _i, _a in enumerate(_ADDONS):
+            _addon_choices[_a] = _acols[_i].checkbox(
+                f"{_a} add-on", value=bool((_cp.get("addons") or {}).get(_a, True)), key=f"pkg_addon_{_a}")
+        # 年 invoice 總額 (admin 資訊, 唔阻核心工作)
+        try:
+            _inv_total = 0.0
+            for _odf in order_dfs().values():
+                for _c in ("Amt", "總額(自動)", "總額（自動）", "金額", "Total"):
+                    if _c in _odf.columns:
+                        _inv_total += pd.to_numeric(_odf[_c].astype(str).str.replace(",", ""), errors="coerce").fillna(0).sum()
+                        break
+            from package_settings import usage as _pkg_usage
+            _u = _pkg_usage(_cp, _inv_total)
+            st.markdown("**用量（客人 admin 可睇）**")
+            _uc = st.columns(4)
+            _uc[0].metric("Package", _u["package"])
+            _uc[1].metric("已用年 invoice", f"HK${_u['used']:,.0f}")
+            _uc[2].metric("剩餘用量", f"HK${_u['remaining']:,.0f}")
+            _uc[3].metric("上限", f"HK${_u['cap']:,}")
+            st.progress(_u["pct"] / 100)
+            st.caption(f"已用 {_u['pct']:.1f}%｜{_u['trial']}｜Add-on: {', '.join(_u['addons']) or '無'}"
+                       + ("｜已過上限，建議升級；唔會阻核心工作" if _u["over"] else ""))
+        except Exception:
+            pass
+        if st.button("儲存公司 Package 設定", key="pkg_save"):
+            _new_pkg = {"package": _pkg_choice,
+                        "trial_start": _trial_date.isoformat() if _trial_date else "",
+                        "configured": True, "addons": _addon_choices}
+            _sv_pkg = _drive_worksheet("save_worksheet", "公司Package",
+                                       pd.DataFrame(_pkg_rows(_new_pkg)).to_csv(index=False))
+            st.session_state["company_package"] = _new_pkg
+            _log_action("儲存公司 Package 設定", f"{_pkg_choice} addons={[a for a,v in _addon_choices.items() if v]}")
+            if _sv_pkg and _sv_pkg.get("ok"):
+                st.success("已儲存到 Drive。未買嘅 add-on 部門，非管理員用戶會睇唔到。")
+            else:
+                st.warning("已喺今次 session 生效，但未確認存入 Drive，請再試儲存。")
+            st.rerun()
         st.divider()
         from access_settings import load_settings, save_settings
         settings = load_settings(force=True)
