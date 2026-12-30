@@ -103,6 +103,40 @@ def order_lines(order, lines_map=None):
     return [legacy_line(order)]
 
 
+def collect_order_lines(order, line_rows=None, sibling_orders=None):
+    """表單載入一張單全部明細, 唔好只出第一項。
+
+    次序: (1) 明細表跟呢行 Transaction ID; (2) 明細表跟同一 Invoice No.
+    (舊數據明細可能掛住同單另一行嘅 ID); (3) 同一 Invoice No. 喺訂單表
+    有幾行 (舊做法一行一項), 每行合成一項; (4) 舊單合成一行。
+    回傳 (lines, merged_siblings): merged_siblings=True 代表明細嚟自
+    同單其他行, 儲存嗰陣要合併成一行表頭, 唔好重複計總額。
+    """
+    tx = clean(order.get("Transaction ID"))
+    inv = clean(order.get("Invoice No."))
+    rows = list(line_rows or [])
+    by_tx = [r for r in rows
+             if clean(r.get("訂單Transaction ID")) == tx and tx]
+    siblings = [o for o in (sibling_orders or [])
+                if inv and clean(o.get("Invoice No.")) == inv]
+    if len(by_tx) > 1 or (by_tx and len(siblings) <= 1):
+        by_tx.sort(key=lambda r: num(r.get("行號")) or 999)
+        return [normalize_line(r, i + 1) for i, r in enumerate(by_tx)], False
+    if inv:
+        by_inv = [r for r in rows if clean(r.get("Invoice No.")) == inv]
+        if len(by_inv) > len(by_tx):
+            by_inv.sort(key=lambda r: (num(r.get("行號")) or 999,
+                                       clean(r.get("訂單Transaction ID"))))
+            return ([normalize_line(r, i + 1) for i, r in enumerate(by_inv)],
+                    len(siblings) > 1)
+    if len(siblings) > 1:
+        return ([normalize_line(legacy_line(o), i + 1)
+                 for i, o in enumerate(siblings)], True)
+    if by_tx:
+        return [normalize_line(by_tx[0], 1)], False
+    return [legacy_line(order)], False
+
+
 def lines_total(lines):
     return round(sum(line_amount(l) for l in lines or []), 2)
 

@@ -2635,23 +2635,31 @@ if _show(7):
                             _u,_t,_w = casket_total(_vals)
                             if _u: st.caption(f"單價（自動）: {_u:,.0f}　總額（自動）: {_t:,.0f}")
                         _line_records = None
+                        _merged_siblings = False
                         if _d == "Sales":
-                            from order_lines import (lines_by_tx as _lmap2, order_lines as _ol2,
+                            from order_lines import (collect_order_lines as _collect2,
                                                      lines_total as _lt2, normalize_line as _nl2)
                             st.markdown("**訂單明細（每行一個 description，自己價錢）**")
                             st.caption("自由打 description，填數量同單價，金額自動計；加行／刪行喺表入面做。訂單總額 = 明細合計，唔使再打 total。")
                             _cur_order = {} if _vmode == "新增" or not len(_edited) else _edited.iloc[int(_row_idx)].to_dict()
-                            _init_lines = ([{"Item": "", "Description": "", "Qty": 1,
-                                             "Unit Price": 0, "Amt": 0}]
-                                           if _vmode == "新增" else
-                                           _ol2(_cur_order, _lmap2(lines_df().to_dict("records"))))
+                            if _vmode == "新增":
+                                _init_lines = [{"Item": "", "Description": "", "Qty": 1,
+                                                "Unit Price": 0, "Amt": 0}]
+                            else:
+                                # 一張單全部明細: 明細表 + 同單號其他行, 唔好只出第一項
+                                _init_lines, _merged_siblings = _collect2(
+                                    _cur_order, lines_df().to_dict("records"),
+                                    _edited.to_dict("records"))
+                            st.caption(f"呢張單共 {len(_init_lines)} 項明細")
                             _line_df = pd.DataFrame([{"Item": l.get("Item", ""),
                                                       "Description": l["Description"],
                                                       "Qty": _safe_num(l["Qty"]) or 1,
                                                       "Unit Price": _safe_num(l["Unit Price"]),
                                                       "Amt": _safe_num(l["Amt"])}
                                                      for l in _init_lines])
-                            _line_key = f"lines_{_vmode}_{_cur_order.get(TX_ID, 'new')}_{_row_idx}"
+                            import hashlib as _hl_lines
+                            _init_sig = _hl_lines.md5(repr(_init_lines).encode()).hexdigest()[:10]
+                            _line_key = f"lines_{_vmode}_{_cur_order.get(TX_ID, 'new')}_{_row_idx}_{_init_sig}"
                             _edited_lines = st.data_editor(
                                 _line_df, num_rows="dynamic", use_container_width=True,
                                 hide_index=True, key=_line_key,
@@ -2690,6 +2698,18 @@ if _show(7):
                             if _d == "Sales" and _line_records is not None:
                                 replace_order_lines(st.session_state[_key].iloc[_saved_idx].to_dict(),
                                                     _line_records)
+                                if _merged_siblings and _vmode == "修改":
+                                    # 明細嚟自同單號幾行: 合併成一行表頭, 其他行刪走唔重複計
+                                    _inv_saved = str(st.session_state[_key].iloc[_saved_idx].get("Invoice No.", "") or "").strip()
+                                    if _inv_saved:
+                                        _df_now = st.session_state[_key]
+                                        _keep_mask = [i == _saved_idx or str(r.get("Invoice No.", "") or "").strip() != _inv_saved
+                                                      for i, r in enumerate(_df_now.to_dict("records"))]
+                                        if not all(_keep_mask):
+                                            st.session_state[_key] = ensure_workbench(
+                                                _df_now[_keep_mask].reset_index(drop=True))
+                                            _drive_worksheet("save_worksheet", _d,
+                                                             st.session_state[_key].to_csv(index=False))
                             _log_action(f"{_d} 垂直{_vmode}一列", "")
                             st.session_state.pop(f"editor_{_d}", None)
                             for _lk in [k for k in list(st.session_state.keys())
