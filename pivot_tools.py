@@ -18,25 +18,25 @@ TABLE_DEPT = {
     "Procurement入貨": "Procurement", "Procurement出貨": "Procurement",
     "Procurement": "Procurement", "HR入職": "HR", "HR": "HR",
     "Admin合約": "Admin", "Admin": "Admin", "Marketing": "Marketing",
+    "收款紀錄": "Finance",
 }
 TABLE_LABELS = {
     "Sales": "銷售訂單", "Sales棺材": "棺材訂單", "CRM": "客戶 CRM",
     "Finance": "財務報表", "待確認收款": "待確認收款",
     "Procurement入貨": "採購入貨", "Procurement出貨": "採購出貨",
     "Procurement": "採購紀錄", "HR入職": "HR 入職", "HR": "員工／考勤",
-    "Admin合約": "行政合約", "Admin": "行政事項", "Marketing": "市場推廣",
+    "Admin合約": "行政合約", "Admin": "行政事項", "Marketing": "市場推廣", "收款紀錄": "收款紀錄（每筆）",
 }
 
 DEFAULT_VIEWS = [
     {"name": "每月開單金額", "table": "Sales", "row": "Invoice Date·年月",
      "col": NONE, "value": "Amt", "agg": "sum", "filters": []},
     {"name": "客戶未收款", "table": "Sales", "row": "Customer",
-     "col": NONE, "value": "Amt", "agg": "sum",
-     "filters": [{"col": "Status", "values": ["未付"]}]},
+     "col": NONE, "value": "剩餘金額", "agg": "sum", "filters": []},
     {"name": "訂單狀態分佈", "table": "Sales", "row": "Status",
      "col": "Currency", "value": "Amt", "agg": "sum", "filters": []},
-    {"name": "每月已收款", "table": "Sales", "row": "Paid date·年月",
-     "col": NONE, "value": "Paid Amount", "agg": "sum", "filters": []},
+    {"name": "每月已收款", "table": "收款紀錄", "row": "收款日期·年月",
+     "col": NONE, "value": "收款金額", "agg": "sum", "filters": []},
 ]
 
 _DATE_RE = re.compile(r"^(\d{4})[-/](\d{1,2})[-/](\d{1,2})")
@@ -193,3 +193,17 @@ def order_metrics(sales_df, casket_df, today):
                         received_3m += num(r.get(paid_amt_col))
     return {"total": total, "unpaid": unpaid, "overdue": overdue,
             "received_3m": received_3m}
+
+
+def enrich_payment(df, receipts_rows=None):
+    """訂單表加虛擬欄: 累計已收/剩餘金額/付款狀態 (partial 自動計)。"""
+    if df is None or not len(df):
+        return df
+    from payment_tools import payment_state, receipts_by_invoice
+    rmap = receipts_by_invoice(receipts_rows or [])
+    out = df.copy()
+    states = [payment_state(r, rmap) for r in out.to_dict("records")]
+    out["累計已收"] = [s["paid"] for s in states]
+    out["剩餘金額"] = [s["remaining"] for s in states]
+    out["付款狀態"] = [s["status"] for s in states]
+    return out

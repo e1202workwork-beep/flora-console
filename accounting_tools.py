@@ -76,7 +76,7 @@ def _entry(rows, date, ref, debit_acct, credit_acct, amount, memo, source):
                  "借方": 0.0, "貸方": amount, "摘要": memo, "來源": source, "參考": ref})
 
 
-def journals_from_orders(order_dfs):
+def journals_from_orders(order_dfs, receipts_rows=None):
     """訂單出 invoice: 借應收 / 貸銷售; 已付: 借銀行 / 貸應收。"""
     rows = []
     for dept, df in (order_dfs or {}).items():
@@ -94,14 +94,11 @@ def journals_from_orders(order_dfs):
             ref = inv or cust
             _entry(rows, date, ref, "應收賬款", "銷售收入", amt,
                    f"銷售 {cust} {inv}".strip(), "Sales訂單")
-            paid_amt = num(r.get("Paid Amount")) or num(r.get("付款金額"))
-            is_paid = bool(clean(r.get("Paid date")) or clean(r.get("付款日期"))) or \
-                clean(r.get("Paid")) in ("已付", "Paid", "Y") or \
-                clean(r.get("Status")) in ("已付", "Paid")
-            if is_paid:
-                pdate = _date(r.get("Paid date"), r.get("付款日期")) or date
-                _entry(rows, pdate, ref, "銀行存款", "應收賬款",
-                       paid_amt or amt, f"收款 {cust} {inv}".strip(), "Sales已付")
+            from payment_tools import payment_state, receipts_by_invoice
+            _st = payment_state(r, receipts_by_invoice(receipts_rows or []))
+            for _rec in _st["receipts"]:
+                _entry(rows, _rec["date"] or date, ref, "銀行存款", "應收賬款",
+                       _rec["amount"], f"收款 {cust} {inv}".strip(), "收款紀錄")
     return rows
 
 

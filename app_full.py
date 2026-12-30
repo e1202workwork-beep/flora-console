@@ -505,44 +505,104 @@ def order_dfs():
     return {d: load_dept_df(d) for d in ("Sales", "Sales棺材")}
 
 
-def mark_invoices_paid(invoice_text, total, currency, paid_date):
-    """一筆金額分攤去多張 invoice 逐張改已付; 回傳明細 list。
-    每張 Paid Amount 係分攤後金額, 總和等於 total (銀行總額)。"""
+def receipts_df():
+    from payment_tools import RECEIPT_COLS
+    df = load_dept_df("收款紀錄")
+    for c in RECEIPT_COLS:
+        if c not in df.columns:
+            df[c] = ""
+    return df
+
+
+def save_receipts(df):
+    st.session_state["dept_收款紀錄"] = ensure_workbench(df)
+    return _drive_worksheet("save_worksheet", "收款紀錄",
+                            st.session_state["dept_收款紀錄"].to_csv(index=False))
+
+
+def append_receipts(new_rows):
+    """每筆收款獨立一行入收款紀錄表; 舊 Paid Amount 未有明細先遷移一筆。"""
+    df = receipts_df().copy()
+    for r in new_rows:
+        df.loc[len(df)] = {c: r.get(c, "") for c in df.columns}
+    save_receipts(df)
+    return df
+
+
+def sync_order_payment(dept, idx_list, invoice):
+    """按收款明細累計更新訂單快取: Paid Amount=累計, Paid date=最新, Status 推導。"""
+    from payment_tools import payment_state, receipts_by_invoice
+    df = load_dept_df(dept)
+    rmap = receipts_by_invoice(receipts_df().to_dict("records"))
+    total_amt = 0.0
+    for idx in idx_list:
+        from payment_tools import order_amount
+        total_amt += order_amount(df.loc[idx].to_dict())
+    first = df.loc[idx_list[0]].to_dict() if idx_list else {}
+    stt = payment_state({**first, "Amt": total_amt, "Invoice No.": invoice}, rmap)
+    for pos, idx in enumerate(idx_list):
+        for col, val in (("Status", stt["status"]), ("Paid", stt["status"]),
+                         ("Paid date", stt["latest_date"]),
+                         ("付款日期", stt["latest_date"])):
+            if col in df.columns:
+                df.at[idx, col] = val
+        for col in ("Paid Amount", "付款金額"):
+            if col in df.columns:
+                df.at[idx, col] = f"{stt['paid']:,.2f}" if pos == 0 and stt["paid"] else ""
+    st.session_state[f"dept_{dept}"] = ensure_workbench(df)
+    _drive_worksheet("save_worksheet", dept,
+                     st.session_state[f"dept_{dept}"].to_csv(index=False))
+    return stt
+
+
+def mark_invoices_paid(invoice_text, total, currency, paid_date, method=""):
+    """一筆銀行金額分攤去多張 invoice: 每張加一筆收款紀錄 (獨立金額+日期),
+    累計對 invoice; 未收清 = 部分付款, 剩餘自動計。分攤按剩餘金額比例。"""
     from finance_tools import allocate_amount, invoice_info, split_invoice_nos
+    from payment_tools import payment_state, receipts_by_invoice
     dfs = order_dfs()
+    existing = receipts_df().to_dict("records")
     infos, missing = [], []
     for inv in split_invoice_nos(invoice_text):
-        info = invoice_info(dfs, inv)
+        info = invoice_info(dfs, inv, existing)
         (infos.append(info) if info else missing.append(inv))
     alloc = allocate_amount(total, infos)
+    # 舊數據遷移: 已有累計但未有明細, 先補一筆舊收款, 之後累計唔重複
+    migrate = []
+    rmap = receipts_by_invoice(existing)
+    for info in infos:
+        if info["invoice"] not in rmap and info["paid"]:
+            _row = info["rows"][0] if info["rows"] else {}
+            migrate.append({"Invoice No.": info["invoice"], "Customer": info["customer"],
+                            "收款日期": str(_row.get("Paid date") or _row.get("付款日期") or "")[:10],
+                            "收款金額": f"{info['paid']:,.2f}", "貨幣": currency,
+                            "付款方法": "", "來源": "舊紀錄遷移", "備註": ""})
+    if migrate:
+        append_receipts(migrate)
+    new_rows = [{"Invoice No.": info["invoice"], "Customer": info["customer"],
+                 "收款日期": str(paid_date or "")[:10],
+                 "收款金額": f"{amt:,.2f}", "貨幣": currency,
+                 "付款方法": method, "來源": "Finance配對", "備註": ""}
+                for info, amt in zip(infos, alloc) if amt]
+    if new_rows:
+        append_receipts(new_rows)
     detail = []
-    touched = set()
     for info, amt in zip(infos, alloc):
-        dept, df = info["dept"], dfs[info["dept"]]
-        for pos, idx in enumerate(info["index"]):
-            for col, val in (("Status", "已付"), ("Paid", "已付"),
-                             ("Paid date", paid_date), ("付款日期", paid_date),
-                             ("Currency", currency), ("貨幣", currency)):
-                if col in df.columns:
-                    df.at[idx, col] = val
-            for col in ("Paid Amount", "付款金額"):
-                if col in df.columns:
-                    df.at[idx, col] = f"{amt:,.2f}" if pos == 0 else ""
-        touched.add(dept)
+        stt = sync_order_payment(info["dept"], info["index"], info["invoice"])
+        df = load_dept_df(info["dept"])
         _proj = ""
         for _idx in info["index"]:
             _proj = str(df.at[_idx, "項目名稱"] or "").strip() if "項目名稱" in df.columns else ""
             if _proj: break
         detail.append({"Invoice No.": info["invoice"], "客戶": info["customer"],
-                       "項目名稱": _proj,
-                       "訂單金額": info["amount"], "分攤已付": amt, "貨幣": currency})
-    for dept in touched:
-        st.session_state[f"dept_{dept}"] = ensure_workbench(dfs[dept])
-        _drive_worksheet("save_worksheet", dept,
-                         st.session_state[f"dept_{dept}"].to_csv(index=False))
+                       "項目名稱": _proj, "訂單金額": info["amount"],
+                       "今筆收款": amt, "累計已收": stt["paid"],
+                       "剩餘": stt["remaining"], "狀態": stt["status"],
+                       "貨幣": currency})
     for inv in missing:
         detail.append({"Invoice No.": inv, "客戶": "（搵唔到訂單）",
-                       "訂單金額": "", "分攤已付": "", "貨幣": currency})
+                       "訂單金額": "", "今筆收款": "", "累計已收": "",
+                       "剩餘": "", "狀態": "", "貨幣": currency})
     return detail
 
 
@@ -1443,16 +1503,18 @@ if _show(3):
             if _status in ("未付", "未付款", "unpaid", "n", "no", "false"):
                 return False
             return _paid_date not in ("", "None", "nan")
-        _paid_mask = _sdf.apply(_is_paid, axis=1)
+        from pivot_tools import enrich_payment as _enrich_pay
+        _sdf = _enrich_pay(_sdf, receipts_df().to_dict("records"))
+        _paid_mask = _sdf["付款狀態"] == "已付"
         _f1, _f2, _f3, _f4 = st.columns(4)
-        _pf = _f1.selectbox("篩選已付 / 未付", ["全部", "已付", "未付"], key=f"payfilter_{_sd}")
+        _pf = _f1.selectbox("篩選付款狀態", ["全部", "已付", "部分付款", "未付"], key=f"payfilter_{_sd}")
         _cust_col = "Customer" if "Customer" in _sdf.columns else "客戶"
         _companies = ["全部公司"] + sorted({str(v).strip() for v in _sdf.get(_cust_col, []) if str(v).strip()})
         _company = _f2.selectbox("公司名", _companies, key=f"qcompany_{_sd}")
         _keyword = _f3.text_input("關鍵字（單號／客戶／任何欄位）", key=f"qkw_{_sd}").strip().lower()
         _date_col = next((c for c in ["Invoice Date","訂購日期","Date of INV"] if c in _sdf.columns), None)
         _range = clearable_date_input(st, _f4, "日期範圍", value=(), key=f"qrange_{_sd}")
-        _show_df = _sdf if _pf == "全部" else _sdf[_paid_mask if _pf == "已付" else ~_paid_mask]
+        _show_df = _sdf if _pf == "全部" else _sdf[_sdf["付款狀態"] == _pf]
         if _company != "全部公司":
             _show_df = _show_df[_show_df[_cust_col].astype(str).str.strip() == _company]
         if _keyword:
@@ -1462,7 +1524,7 @@ if _show(3):
             _dates = pd.to_datetime(_show_df[_date_col], errors="coerce").dt.date
             _show_df = _show_df[(_dates >= _range[0]) & (_dates <= _range[1])]
         st.caption(f"共 {len(_show_df)} 條；㩒表格其中一行，下面即顯示全部詳情。")
-        _cols = [c for c in ["Customer","客戶","Sub","Invoice No.","INV NO.","Invoice Date","訂購日期","Date of INV","Amt","Currency","總額(自動)","總額（自動）","Status","Paid","Paid date","Paid Amount","Payment Method","付款日期","付款金額","付款方法"] if c in _show_df.columns]
+        _cols = [c for c in ["Customer","客戶","Sub","Invoice No.","INV NO.","Invoice Date","訂購日期","Date of INV","Amt","Currency","總額(自動)","總額（自動）","Status","Paid","付款狀態","累計已收","剩餘金額","Paid date","Paid Amount","Payment Method","付款日期","付款金額","付款方法"] if c in _show_df.columns]
         _event = st.dataframe(strip_date_times(_show_df[_cols] if _cols else _show_df), use_container_width=True,
                               hide_index=True, on_select="rerun", selection_mode="single-row",
                               key=f"qtable_{_sd}")
@@ -1488,53 +1550,72 @@ if _show(3):
                              use_container_width=True, hide_index=True)
                 _attachment_downloads(_sd, _detail, f"qatt_{_sd}_{_edit_idx}")
             if _perm("查詢訂單") == "可編輯":
-                st.markdown("**修改付款資料**")
-                _new_status = st.selectbox("已付 / 未付", ["未付", "已付"],
-                                           index=1 if _is_paid(_sdf.loc[_edit_idx]) else 0,
-                                           key=f"pay_status_{_sd}_{_edit_idx}")
-                _cur_date = pd.to_datetime(str(_sdf.at[_edit_idx, _pay_schema["date"]] or ""), errors="coerce")
-                _new_date = clearable_date_input(
-                    st, st, "付款日期",
-                    value=None if pd.isna(_cur_date) else _cur_date.date(),
-                    key=f"pay_date_{_sd}_{_edit_idx}")
-                _cur_amount = str(_sdf.at[_edit_idx, _pay_schema["amount"]] or "").strip()
+                st.markdown("**修改付款資料（收款紀錄明細）**")
+                _inv_no = str(_sdf.at[_edit_idx, "Invoice No."] if "Invoice No." in _sdf.columns else _sdf.at[_edit_idx, "INV NO."] if "INV NO." in _sdf.columns else "").strip()
+                _cust = str(_sdf.at[_edit_idx, "Customer"] if "Customer" in _sdf.columns else _sdf.at[_edit_idx, "客戶"] if "客戶" in _sdf.columns else "").strip()
+                from payment_tools import payment_state as _pstate, receipts_by_invoice as _rmap_fn
+                _rdf = receipts_df()
+                _stt = _pstate(_sdf.loc[_edit_idx].to_dict(), _rmap_fn(_rdf.to_dict("records")))
+                _m1, _m2, _m3, _m4 = st.columns(4)
+                _m1.metric("訂單金額", f"{_stt['amount']:,.2f}")
+                _m2.metric("累計已收", f"{_stt['paid']:,.2f}")
+                _m3.metric("剩餘", f"{_stt['remaining']:,.2f}")
+                _m4.metric("狀態", _stt["status"])
+                _mine = _rdf[_rdf["Invoice No."].astype(str).str.strip() == _inv_no] if _inv_no else _rdf.iloc[0:0]
+                if len(_mine):
+                    st.dataframe(strip_date_times(_mine[["收款日期","收款金額","貨幣","付款方法","來源","備註"]]),
+                                 use_container_width=True, hide_index=True)
+                    _del_opts = {f"{r['收款日期']} · {r['收款金額']} · {r['付款方法']}": i
+                                 for i, r in _mine.iterrows()}
+                    _dc1, _dc2 = st.columns([3, 1])
+                    _del_pick = _dc1.selectbox("刪除一筆收款（入錯先用）", list(_del_opts),
+                                               key=f"pay_del_{_sd}_{_edit_idx}")
+                    if _dc2.button("刪除呢筆", key=f"pay_del_btn_{_sd}"):
+                        save_receipts(_rdf.drop(index=_del_opts[_del_pick]))
+                        sync_order_payment(_sd, [_edit_idx], _inv_no)
+                        _log_action("刪除收款紀錄", f"{_inv_no} · {_del_pick}")
+                        st.success("已刪除，剩餘重新計算"); st.rerun()
+                elif _stt["receipts"]:
+                    st.caption("舊紀錄（未有明細）：" + "；".join(
+                        f"{r['date']} {r['amount']:,.2f}" for r in _stt["receipts"])
+                        + "。新增一筆收款嗰陣會自動遷移成明細。")
+                else:
+                    st.caption("未有收款紀錄。")
+                st.markdown("**新增一筆收款**")
+                _nc1, _nc2, _nc3, _nc4 = st.columns(4)
+                _new_date = clearable_date_input(st, _nc1, "收款日期", value=None,
+                                                 key=f"pay_date_{_sd}_{_edit_idx}")
+                _new_amount = _nc2.text_input("收款金額", value="",
+                                              key=f"pay_amount_{_sd}_{_edit_idx}").strip()
                 _currencies = ["HKD", "USD", "RMB", "CNY", "JPY", "EUR"]
-                _cur_currency = next((c for c in _currencies if _cur_amount.upper().startswith(c)), "HKD")
-                _amount_only = _cur_amount[len(_cur_currency):].strip() if _cur_amount.upper().startswith(_cur_currency) else _cur_amount
-                _c1, _c2 = st.columns([1, 3])
-                _new_currency = _c1.selectbox("貨幣", _currencies, index=_currencies.index(_cur_currency),
-                                              key=f"pay_currency_{_sd}_{_edit_idx}")
-                _new_amount = _c2.text_input("付款金額", value=_amount_only,
-                                             key=f"pay_amount_{_sd}_{_edit_idx}").strip()
-                _methods = ["", "現金", "FPS", "銀行轉賬", "支票", "信用卡", "其他"]
-                _cur_method = str(_sdf.at[_edit_idx, _pay_schema["method"]] or "").strip()
-                if _cur_method and _cur_method not in _methods:
-                    _methods.append(_cur_method)
-                _new_method = st.selectbox("付款方法", _methods, index=_methods.index(_cur_method),
-                                           key=f"pay_method_{_sd}_{_edit_idx}")
-                if st.button("儲存付款資料", key=f"paysave_{_sd}"):
-                    _sdf.at[_edit_idx, _pay_schema["status"]] = _new_status
-                    _sdf.at[_edit_idx, _pay_schema["date"]] = str(_new_date or "")
-                    _sdf.at[_edit_idx, _pay_schema["amount"]] = f"{_new_currency} {_new_amount}".strip() if _new_amount else ""
-                    _sdf.at[_edit_idx, _pay_schema["method"]] = _new_method
-                    st.session_state[f"dept_{_sd}"] = _sdf
-                    _ = _drive_worksheet("save_worksheet", _sd, _sdf.to_csv(index=False))
-                    if _new_status == "未付":
-                        _inv_no = str(_sdf.at[_edit_idx, "Invoice No."] if "Invoice No." in _sdf.columns else _sdf.at[_edit_idx, "INV NO."] if "INV NO." in _sdf.columns else "").strip()
-                        _fin = load_dept_df("Finance")
-                        if _inv_no and _fin is not None and len(_fin):
-                            from finance_tools import split_invoice_nos as _split2
-                            for _fi, _fr in _fin.iterrows():
-                                if _inv_no in _split2(str(_fr.get("invoice no.", "") or "")):
-                                    _rest = [x for x in _split2(str(_fr.get("invoice no.", "") or "")) if x != _inv_no]
-                                    _fin.at[_fi, "invoice no."] = ", ".join(_rest)
-                                    if not _rest:
-                                        if "Project Name" in _fin.columns: _fin.at[_fi, "Project Name"] = ""
-                                        if "Project Income" in _fin.columns: _fin.at[_fi, "Project Income"] = ""
-                            st.session_state["dept_Finance"] = ensure_workbench(_fin)
-                            _ = _drive_worksheet("save_worksheet", "Finance", st.session_state["dept_Finance"].to_csv(index=False))
-                    _log_action("更新付款資料", f"{_label} · {_row_label(_edit_idx)} · {_new_status}")
-                    st.success("已儲存"); st.rerun()
+                _new_currency = _nc3.selectbox("貨幣", _currencies,
+                                               key=f"pay_currency_{_sd}_{_edit_idx}")
+                _new_method = _nc4.selectbox("付款方法",
+                                             ["銀行轉賬", "FPS", "支票", "現金", "信用卡", "其他"],
+                                             key=f"pay_method_{_sd}_{_edit_idx}")
+                if st.button("新增收款並儲存", key=f"paysave_{_sd}"):
+                    _amt = _safe_num(_new_amount)
+                    if not _inv_no:
+                        st.warning("呢行冇 Invoice No.，入唔到收款紀錄。")
+                    elif _amt <= 0:
+                        st.warning("入收款金額先。")
+                    else:
+                        if not len(_mine) and _stt["paid"]:
+                            append_receipts([{"Invoice No.": _inv_no, "Customer": _cust,
+                                              "收款日期": _stt["latest_date"],
+                                              "收款金額": f"{_stt['paid']:,.2f}",
+                                              "貨幣": _new_currency, "付款方法": "",
+                                              "來源": "舊紀錄遷移", "備註": ""}])
+                        append_receipts([{"Invoice No.": _inv_no, "Customer": _cust,
+                                          "收款日期": str(_new_date or ""),
+                                          "收款金額": f"{_amt:,.2f}",
+                                          "貨幣": _new_currency,
+                                          "付款方法": _new_method,
+                                          "來源": "人手新增", "備註": ""}])
+                        _new_stt = sync_order_payment(_sd, [_edit_idx], _inv_no)
+                        _log_action("新增收款", f"{_inv_no} · {_amt:,.2f} · {_new_stt['status']} 剩餘 {_new_stt['remaining']:,.2f}")
+                        st.success(f"已儲存：累計 {_new_stt['paid']:,.2f}，剩餘 {_new_stt['remaining']:,.2f}（{_new_stt['status']}）")
+                        st.rerun()
   _orders_page()
 if _show(4):
   with t4:
@@ -2141,10 +2222,10 @@ if _show(7):
                 _rows=[]
                 for _r in (st.session_state.get("dept_Sales", pd.DataFrame()).to_dict("records") if "dept_Sales" in st.session_state else []):
                     if str(_r.get("Customer") or "").strip() in ("","None"): continue
-                    _rows.append({"客戶":_r.get("Customer"),"發票單號":_r.get("Invoice No."),"訂單日期":_r.get("Invoice Date"),"發票日期":_r.get("Invoice Date"),"貨幣":_r.get("Currency"),"金額":_r.get("Amt"),"發貨日期":"","已付/未付":"已付" if str(_r.get("Paid date") or "").strip() not in ("","None") else "未付","聯絡人":_r.get("Attn"),"備註":_r.get("Status")})
+                    _rows.append({"客戶":_r.get("Customer"),"發票單號":_r.get("Invoice No."),"訂單日期":_r.get("Invoice Date"),"發票日期":_r.get("Invoice Date"),"貨幣":_r.get("Currency"),"金額":_r.get("Amt"),"發貨日期":"","已付/未付":__import__("payment_tools").payment_state(_r, __import__("payment_tools").receipts_by_invoice(receipts_df().to_dict("records")))["status"],"聯絡人":_r.get("Attn"),"備註":_r.get("Status")})
                 for _r in (st.session_state.get("dept_Sales棺材", pd.DataFrame()).to_dict("records") if "dept_Sales棺材" in st.session_state else []):
                     if str(_r.get("客戶") or "").strip() in ("","None"): continue
-                    _rows.append({"客戶":_r.get("客戶"),"發票單號":_r.get("INV NO."),"訂單日期":_r.get("訂購日期"),"發票日期":_r.get("Date of INV"),"貨幣":"HKD","金額":_r.get("總額(自動)"),"發貨日期":_r.get("送貨日期"),"已付/未付":"已付" if str(_r.get("Paid") or "").strip() in ("已付","Paid","Y") else "未付","聯絡人":_r.get("聯絡人"),"備註":_r.get("Remarks")})
+                    _rows.append({"客戶":_r.get("客戶"),"發票單號":_r.get("INV NO."),"訂單日期":_r.get("訂購日期"),"發票日期":_r.get("Date of INV"),"貨幣":"HKD","金額":_r.get("總額(自動)"),"發貨日期":_r.get("送貨日期"),"已付/未付":__import__("payment_tools").payment_state(_r, __import__("payment_tools").receipts_by_invoice(receipts_df().to_dict("records")))["status"],"聯絡人":_r.get("聯絡人"),"備註":_r.get("Remarks")})
                 if _rows: st.session_state[_key]=ensure_workbench(pd.DataFrame(_rows))
                 _m1,_m2,_m3,_m4 = st.columns(4)
                 _m_companies = sorted({str(v).strip() for v in (st.session_state["dept_CRM"].get("客戶名稱", []) if "dept_CRM" in st.session_state else []) if str(v).strip() not in ("","None","nan")} | {str(v).strip() for v in st.session_state[_key].get("客戶", []) if str(v).strip() not in ("","None","nan")})
@@ -2152,7 +2233,7 @@ if _show(7):
                 _m_dates = clearable_date_input(st, _m2, "開單日期範圍", value=(), key="monthly_dates")
                 _m_contacts = sorted({str(v).strip() for v in st.session_state[_key].get("聯絡人", []) if str(v).strip() not in ("","None","nan")})
                 _m_contact = _m4.multiselect(_tr("選聯絡人（可多選）"), _m_contacts, key="monthly_contacts")
-                _m_paid = _m3.selectbox(_tr("付款狀態"), ["全部","已付款","未付款"], key="monthly_paid", format_func=_tr)
+                _m_paid = _m3.selectbox(_tr("付款狀態"), ["全部","已付","部分付款","未付"], key="monthly_paid", format_func=_tr)
                 st.session_state["monthly_filter"] = (_m_sel, _m_dates, _m_paid, _m_contact)
                 _mdf = st.session_state[_key].copy()
                 if _m_sel: _mdf = _mdf[_mdf["客戶"].fillna("").astype(str).isin(_m_sel)]
@@ -2160,7 +2241,7 @@ if _show(7):
                     _od = pd.to_datetime(_mdf.get("訂單日期"), errors="coerce")
                     _mdf = _mdf[(_od >= pd.Timestamp(_m_dates[0])) & (_od <= pd.Timestamp(_m_dates[1]))]
                 if _m_paid != "全部":
-                    _mdf = _mdf[_mdf.get("已付/未付", pd.Series("",index=_mdf.index)).fillna("").astype(str).str.contains("已付" if _m_paid=="已付款" else "未付")]
+                    _mdf = _mdf[_mdf.get("已付/未付", pd.Series("",index=_mdf.index)).fillna("").astype(str).str.strip() == _m_paid]
             _fcol, _fvals, _filt = _tr("全部欄位"), [], ""
             if _fin_report:
                 _fc1,_fc2,_fc3,_fc4 = st.columns([2,2,2,1])
@@ -2898,7 +2979,7 @@ if _show(7):
                     _manual_rows = []
                     for _r in st.session_state["acct_manual"]:
                         _manual_rows.append({c: _r.get(c, "") for c in _jcols})
-                    _all_rows = _j_orders(order_dfs()) + _j_fin(_edited) + _manual_rows
+                    _all_rows = _j_orders(order_dfs(), receipts_df().to_dict("records")) + _j_fin(_edited) + _manual_rows
                     _ok_bal, _td, _tc = _j_valid(_all_rows)
                     st.caption(f"分錄共 {len(_all_rows)} 行｜借方總額 {_td:,.2f}｜貸方總額 {_tc:,.2f}｜"
                                + ("借貸平衡 ✓" if _ok_bal else "借貸唔平衡，請檢查手動分錄"))
@@ -3036,6 +3117,9 @@ if _show(6):
                 index=_pv_tables.index(_cfg["table"]) if _cfg.get("table") in _pv_tables else 0,
                 format_func=lambda t: _PV_TLAB.get(t, t), key=f"pv_table_{_vk}")
             _df = _pv_enrich(load_dept_df(_table))
+            if _table in ("Sales", "Sales棺材"):
+                from pivot_tools import enrich_payment as _pv_pay
+                _df = _pv_pay(_df, receipts_df().to_dict("records"))
             _cols = [c for c in _df.columns if c not in ("Transaction ID", "Attachment")]
             _numcols = _pv_numcols(_df)
             def _idx(opts, val, default=0):

@@ -365,7 +365,7 @@ def find_invoice_orders(dfs, invoice):
     return hits
 
 
-def invoice_info(dfs, invoice):
+def invoice_info(dfs, invoice, receipts_rows=None):
     """一張 invoice 嘅客戶/金額/貨幣: Sales 多行 Amt 加總, 棺材總額。"""
     hits = find_invoice_orders(dfs, invoice)
     if not hits:
@@ -381,9 +381,14 @@ def invoice_info(dfs, invoice):
                 break
     currency = next((clean_cell(r.get(c)) for r in rows
                      for c in ("Currency", "貨幣") if clean_cell(r.get(c))), "")
+    from payment_tools import payment_state, receipts_by_invoice
+    rmap = receipts_by_invoice(receipts_rows or [])
+    # 多行同 invoice: 累計收款只計一次 (明細按 invoice), 唔逐行重複
+    _st = payment_state({**rows[0], "Amt": amount, "Invoice No.": invoice}, rmap) if rows else {"paid":0,"remaining":amount,"status":"未付"}
     return {"invoice": clean_cell(invoice), "dept": dept, "index": idx,
             "rows": rows, "customer": customer, "amount": round(amount, 2),
-            "currency": currency or "HKD"}
+            "paid": _st["paid"], "remaining": _st["remaining"],
+            "status": _st["status"], "currency": currency or "HKD"}
 
 
 def allocate_amount(total, infos):
@@ -392,7 +397,7 @@ def allocate_amount(total, infos):
     total = round(to_num(total), 2)
     if not infos:
         return []
-    weights = [max(to_num(i.get("amount")), 0) for i in infos]
+    weights = [max(to_num(i.get("remaining", i.get("amount"))), 0) for i in infos]
     if sum(weights) <= 0:
         weights = [1.0] * len(infos)
     alloc = [round(total * w / sum(weights), 2) for w in weights]

@@ -44,10 +44,13 @@ def _rows(df):
     return df.to_dict("records")
 
 
-def normalize_orders(sales_df, casket_df):
+def normalize_orders(sales_df, casket_df, receipts_df=None):
     """統一訂單清單: 客戶/單號/開單日/金額/狀態/付款日/已收/到期日。"""
+    from payment_tools import payment_state, receipts_by_invoice
+    rmap = receipts_by_invoice(_rows(receipts_df))
     out = []
     for r in _rows(sales_df):
+        _st = payment_state(r, rmap)
         inv = _date(r.get("Invoice Date"))
         due = None
         terms = _s(r.get("Payment due"))
@@ -56,17 +59,20 @@ def normalize_orders(sales_df, casket_df):
             due = inv + datetime.timedelta(days=int(m.group(1)) if m else 30)
         out.append({"客戶": _s(r.get("Customer")), "單號": _s(r.get("Invoice No.")),
                     "開單日": inv, "金額": num(r.get("Amt")),
-                    "狀態": _s(r.get("Status")), "付款日": _date(r.get("Paid date")),
-                    "已收": num(r.get("Paid Amount")), "到期日": due,
+                    "狀態": _st["status"], "付款日": _date(_st["latest_date"]),
+                    "已收": _st["paid"], "剩餘": _st["remaining"],
+                    "收款明細": _st["receipts"], "到期日": due,
                     "貨幣": _s(r.get("Currency")) or "HKD"})
     for r in _rows(casket_df):
         inv = _date(r.get("Date of INV")) or _date(r.get("訂購日期"))
-        status = _s(r.get("Paid"))
+        _st = payment_state(r, rmap)
+        status = _st["status"]
         amt = num(r.get("總額(自動)"))
         out.append({"客戶": _s(r.get("客戶")), "單號": _s(r.get("INV NO.")),
                     "開單日": inv, "金額": amt, "狀態": status,
-                    "付款日": inv if "已付" in status else None,
-                    "已收": amt if "已付" in status else 0.0,
+                    "付款日": _date(_st["latest_date"]) or (inv if status == "已付" else None),
+                    "已收": _st["paid"], "剩餘": _st["remaining"],
+                    "收款明細": _st["receipts"],
                     "到期日": inv + datetime.timedelta(days=30) if inv else None,
                     "貨幣": "HKD"})
     return [o for o in out if o["單號"] or o["金額"]]
@@ -107,16 +113,24 @@ def finance_expenses(finance_df):
 def build_dashboard(tables, today=None):
     """tables: {表名: DataFrame}，只傳有權限嘅表。回傳 dict 俾 UI 顯示。"""
     today = today or datetime.date.today()
-    orders = normalize_orders(tables.get("Sales"), tables.get("Sales棺材"))
+    orders = normalize_orders(tables.get("Sales"), tables.get("Sales棺材"), tables.get("收款紀錄"))
     expenses = finance_expenses(tables.get("Finance"))
     cur, prev = _month_key(today), _last_months(today, 2)[0]
     invoiced_cur = sum(o["金額"] for o in orders if o["開單日"] and _month_key(o["開單日"]) == cur)
     invoiced_prev = sum(o["金額"] for o in orders if o["開單日"] and _month_key(o["開單日"]) == prev)
-    received_cur = sum(o["已收"] for o in orders if o["付款日"] and _month_key(o["付款日"]) == cur)
-    received_prev = sum(o["已收"] for o in orders if o["付款日"] and _month_key(o["付款日"]) == prev)
+    def _rec_in(mk):
+        total = 0.0
+        for o in orders:
+            for rec in o.get("收款明細") or []:
+                d = _date(rec["date"]) or o["開單日"]
+                if d and _month_key(d) == mk:
+                    total += rec["amount"]
+        return total
+    received_cur = _rec_in(cur)
+    received_prev = _rec_in(prev)
     expense_cur = sum(v for d, _, v in expenses if d and _month_key(d) == cur)
     expense_prev = sum(v for d, _, v in expenses if d and _month_key(d) == prev)
-    unpaid = [o for o in orders if "未付" in o["狀態"]]
+    unpaid = [o for o in orders if o.get("剩餘", 0) > 0]
     overdue = [o for o in unpaid if o["到期日"] and o["到期日"] < today]
     total_invoiced = sum(o["金額"] for o in orders)
     total_received = sum(o["已收"] for o in orders)
@@ -139,8 +153,8 @@ def build_dashboard(tables, today=None):
         ("本月已收款", received_cur, pct(received_cur, received_prev), "HK$"),
         ("本月支出", expense_cur, pct(expense_cur, expense_prev), "HK$"),
         ("本月淨現金流", received_cur - expense_cur, None, "HK$"),
-        ("未收款", sum(o["金額"] for o in unpaid), None, "HK$"),
-        ("逾期金額", sum(o["金額"] for o in overdue), None, "HK$"),
+        ("未收款", sum(o["剩餘"] for o in unpaid), None, "HK$"),
+        ("逾期金額", sum(o["剩餘"] for o in overdue), None, "HK$"),
         ("待付款", payable_total, None, "HK$"),
         ("收款率", (total_received / total_invoiced * 100 if total_invoiced else 0), None, "%"),
     ]
@@ -150,7 +164,7 @@ def build_dashboard(tables, today=None):
     trend = []
     for mk in months:
         inv = sum(o["金額"] for o in orders if o["開單日"] and _month_key(o["開單日"]) == mk)
-        rec = sum(o["已收"] for o in orders if o["付款日"] and _month_key(o["付款日"]) == mk)
+        rec = _rec_in(mk)
         exp = sum(v for d, _, v in expenses if d and _month_key(d) == mk)
         trend.append({"月份": mk, "開單": round(inv, 2), "已收款": round(rec, 2),
                       "支出": round(exp, 2), "淨現金流": round(rec - exp, 2)})
@@ -163,7 +177,7 @@ def build_dashboard(tables, today=None):
         days = (today - o["到期日"]).days if o["到期日"] else 0
         i = 0 if days <= 0 else 1 if days <= 30 else 2 if days <= 60 else 3 if days <= 90 else 4
         aging[i][1] += 1
-        aging[i][2] += o["金額"]
+        aging[i][2] += o["剩餘"]
     aging_rows = [{"賬齡": a[0], "張數": a[1], "金額": round(a[2], 2)} for a in aging]
 
     # Top 客戶 (開單 + 未收)
@@ -172,8 +186,7 @@ def build_dashboard(tables, today=None):
         c = cust[o["客戶"] or "（未填客戶）"]
         c[0] += o["金額"]
         c[2] += 1
-        if "未付" in o["狀態"]:
-            c[1] += o["金額"]
+        c[1] += o.get("剩餘", 0)
     top_customers = [{"客戶": k, "開單總額": round(v[0], 2), "未收款": round(v[1], 2),
                       "訂單數": v[2]}
                      for k, v in sorted(cust.items(), key=lambda x: -x[1][0])[:10]]
@@ -182,8 +195,8 @@ def build_dashboard(tables, today=None):
                      "開單日": o["開單日"].isoformat() if o["開單日"] else "",
                      "到期日": o["到期日"].isoformat() if o["到期日"] else "",
                      "逾期日數": (today - o["到期日"]).days if o["到期日"] else 0,
-                     "金額": round(o["金額"], 2)}
-                    for o in sorted(overdue, key=lambda x: -x["金額"])[:15]]
+                     "金額": round(o["剩餘"], 2), "已收": round(o["已收"],2), "總額": round(o["金額"],2), "狀態": o["狀態"]}
+                    for o in sorted(overdue, key=lambda x: -x["剩餘"])[:15]]
 
     # 支出分類 (近12個月)
     cutoff = today - datetime.timedelta(days=365)
@@ -210,7 +223,7 @@ def build_dashboard(tables, today=None):
     if pending:
         alerts.append(f"待確認收款 {len(pending)} 筆，合共 HK${sum(num(r.get('金額')) for r in pending):,.0f}")
     if overdue:
-        alerts.append(f"逾期發票 {len(overdue)} 張，合共 HK${sum(o['金額'] for o in overdue):,.0f}，要跟進追數")
+        alerts.append(f"逾期發票 {len(overdue)} 張，剩餘合共 HK${sum(o['剩餘'] for o in overdue):,.0f}，要跟進追數")
     if payables:
         alerts.append(f"待付款 {len(payables)} 筆，合共 HK${payable_total:,.0f}")
     try:

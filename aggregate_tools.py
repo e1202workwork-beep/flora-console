@@ -62,7 +62,7 @@ W = {
                  "開單金額", "生意額", "做咗幾多生意", "invoiced", "billing",
                  "sales amount", "invoice total"),
     "turnover": ("營業額", "turnover"),
-    "outstanding": ("未付", "未收", "應收", "欠款", "欠幾", "拖數", "未找清",
+    "outstanding": ("部分付款","部分收款","未付清","未收清","剩餘","仲欠","未付", "未收", "應收", "欠款", "欠幾", "拖數", "未找清",
                     "未清", "欠", "outstanding", "unpaid", "receivable",
                     "未找", "未俾", "未比", "未畀", "未交錢", "未交", "未付款",
                     "未俾錢", "未比錢", "未畀錢", "未收錢", "未收到錢",
@@ -302,10 +302,10 @@ _TABLES = {
     "staff": ["HR", "HR入職"],
     "marketing": ["Marketing"],
     "payable": ["Procurement入貨", "Admin合約"],
-    "profit": ["Sales", "Sales棺材", "Finance"],
+    "profit": ["Sales", "Sales棺材", "Finance", "收款紀錄"],
     "expense": ["Finance"],
     "expense_item": ["Finance"],
-    "orders": ["Sales", "Sales棺材"],
+    "orders": ["Sales", "Sales棺材", "收款紀錄"],
 }
 
 # 表 -> 需要邊個部門權限 (app 用)
@@ -315,6 +315,7 @@ TABLE_DEPT = {
     "Procurement入貨": "Procurement", "Procurement出貨": "Procurement",
     "Procurement": "Procurement", "HR入職": "HR", "HR": "HR",
     "Admin合約": "Admin", "Admin": "Admin", "Marketing": "Marketing",
+    "收款紀錄": "Finance",
 }
 
 
@@ -406,9 +407,8 @@ def _inv_amt(row, kind):
 
 
 def _is_paid(row):
-    if _s(_first(row, ("Paid date", "付款日期"))):
-        return True
-    return _s(_first(row, ("Status", "Paid", "狀態"))) in ("已付", "Paid", "Y", "paid")
+    from payment_tools import payment_state
+    return payment_state(row)["status"] == "已付"
 
 
 def _due_date(row, kind):
@@ -437,32 +437,34 @@ def _order_mode(s):
 
 
 def _order_items(q, tables, mode, period, today):
-    """回傳 [(date, amt, currency, row, kind_label, note_flag)]"""
+    """收入按每筆收款日期入月; 未付/逾期計剩餘金額 (partial 只計未收部分)。"""
+    from payment_tools import payment_state, receipts_by_invoice
     s = _norm(q)
     items, casket_fallback = [], False
+    rmap = receipts_by_invoice(tables.get("收款紀錄") or [])
     for kind, label, rows in _order_kinds(s, tables):
         for row in rows:
+            st = payment_state(row, rmap)
             if mode == "received":
-                if not _is_paid(row):
-                    continue
-                d = _parse_date(_first(row, ("Paid date", "付款日期")))
-                amt = _num(_first(row, ("Paid Amount", "付款金額", "已收金額")))
-                if d is None:
-                    d, amt = _inv_date(row, kind), _inv_amt(row, kind)
-                    if _in_period(d, period) and amt:
-                        casket_fallback = True
-                elif amt == 0:
-                    amt = _inv_amt(row, kind)
+                for rec in st["receipts"]:
+                    d = _parse_date(rec["date"])
+                    if d is None:
+                        d = _inv_date(row, kind)
+                        if _in_period(d, period):
+                            casket_fallback = True
+                    if _in_period(d, period) and rec["amount"]:
+                        items.append((d, rec["amount"], rec["currency"] or _currency(row), row, label))
+                continue
             elif mode in ("outstanding", "overdue"):
-                if _is_paid(row):
+                if st["remaining"] <= 0:
                     continue
-                d, amt = _inv_date(row, kind), _inv_amt(row, kind)
+                d, amt = _inv_date(row, kind), st["remaining"]
                 if mode == "overdue":
                     due = _due_date(row, kind)
                     if not due or due >= today:
                         continue
             else:
-                d, amt = _inv_date(row, kind), _inv_amt(row, kind)
+                d, amt = _inv_date(row, kind), st["amount"]
             if not _in_period(d, period) or amt == 0:
                 continue
             items.append((d, amt, _currency(row), row, label))
@@ -559,7 +561,7 @@ def _orders_answer_mode(q, tables, mode, period, today, metric, group):
     items, who = _name_filter(s, items, ("Customer", "客戶", "客戶名稱"))
     head = f"{_period_label(period)}{who + ' ' if who else ''}{label}"
     basis = {"invoiced": "按發票日期", "received": "按付款日期、已收金額",
-             "outstanding": "已開單未收款",
+             "outstanding": "已開單未收清（部分付款只計剩餘）",
              "overdue": "未付而且過咗付款到期日（冇到期日紀錄按開單後 30 日計）"}[mode]
     note = "棺材單冇付款日期紀錄嗰陣按發票日期計。" if fallback else ""
     if not items:
@@ -583,7 +585,13 @@ def _orders_answer_mode(q, tables, mode, period, today, metric, group):
                 if shown >= 30:
                     break
                 inv = _s(_first(row, ("Invoice No.", "INV NO.", "單號")))
-                lines.append(f"  - {inv} {_fmt(cur, amt)}"
+                _extra = ""
+                if mode in ("outstanding", "overdue"):
+                    from payment_tools import payment_state as _ps, receipts_by_invoice as _rm
+                    _st = _ps(row, _rm(tables.get("收款紀錄") or []))
+                    if _st["paid"]:
+                        _extra = f"（已收 {_fmt(cur, _st['paid'])}／總額 {_fmt(cur, _st['amount'])}，部分付款）"
+                lines.append(f"  - {inv} 剩餘 {_fmt(cur, amt)}{_extra}" if mode in ("outstanding","overdue") else f"  - {inv} {_fmt(cur, amt)}"
                              f"{'（' + d.isoformat() + '）' if d else ''}")
                 shown += 1
         if len(items) > shown:
@@ -595,7 +603,7 @@ def _orders_answer_mode(q, tables, mode, period, today, metric, group):
         return f"{head}分組：\n{body}\n（{basis}由訂單表直接計算，唔經 AI。{note}）"
     verb = {"total": "共", "count": "共", "avg": "平均每張",
             "max": "最高一張", "min": "最低一張"}[metric]
-    lines = [f"{head}{verb} {_summarize(items, metric)}。"]
+    lines = [f"{head}{verb} {_summarize(items, metric, chr(31558) if mode=='received' else chr(24352))}。"]
     labels = {lab for *_, lab in items}
     if len(labels) > 1 and metric == "total":
         for lab in sorted(labels):
