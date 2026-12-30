@@ -40,3 +40,47 @@ def clearable_date_input(st, container, label, value=None, key=None,
                    args=(st, key, empty), disabled=disabled,
                    help="一撳清空日期")
     return picked
+
+
+import re as _re
+from datetime import date as _date, datetime as _datetime
+
+_DT_TEXT = _re.compile(
+    r"^(\d{4})[-/](\d{1,2})[-/](\d{1,2})"
+    r"(?:[ T]\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?)?$")
+
+
+def date_only(value):
+    """日期值一律 YYYY-MM-DD，唔加時間；非日期原樣回傳。"""
+    if value is None:
+        return ""
+    if isinstance(value, _datetime):
+        return value.strftime("%Y-%m-%d")
+    if isinstance(value, _date):
+        return value.isoformat()
+    text = str(value).strip()
+    if text in ("", "None", "nan", "NaT"):
+        return ""
+    m = _DT_TEXT.match(text)
+    if m:
+        return f"{m.group(1)}-{int(m.group(2)):02d}-{int(m.group(3)):02d}"
+    return value
+
+
+def strip_date_times(df):
+    """成表掃：datetime 欄同 'YYYY-MM-DD HH:MM:SS' 文字值全部去時間。"""
+    out = df.copy()
+    for col in out.columns:
+        series = out[col]
+        try:
+            is_dt = str(series.dtype).startswith("datetime64")
+        except Exception:
+            is_dt = False
+        if is_dt:
+            out[col] = ["" if v is None or str(v) == "NaT"
+                        else date_only(v) for v in series]
+        else:
+            out[col] = [date_only(v) if isinstance(v, (_datetime, _date))
+                        or (isinstance(v, str) and _DT_TEXT.match(v.strip()))
+                        else v for v in series]
+    return out

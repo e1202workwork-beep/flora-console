@@ -7,7 +7,7 @@
 """
 import datetime
 
-from date_widgets import clearable_date_input
+from date_widgets import clearable_date_input, strip_date_times
 
 from workflow_tools import (CONTRACT_COLS, DEPARTMENTS, INBOUND_COLS,
                             ONBOARD_COLS, OUTBOUND_COLS, PAYMENT_TERMS,
@@ -185,7 +185,7 @@ def _csv_tools(ctx, name, df, can_edit):
                 st.rerun()
             except Exception as e:
                 st.error(str(e))
-    c2.download_button("⬇ 下載 CSV", data=df.to_csv(index=False).encode("utf-8-sig"),
+    c2.download_button("⬇ 下載 CSV", data=strip_date_times(df).to_csv(index=False).encode("utf-8-sig"),
                        file_name=f"{name}_{today()}.csv", mime="text/csv",
                        key=f"wf_dl_{name}")
 
@@ -706,7 +706,7 @@ def render_payables(ctx):
                          for p in payables])
     st.dataframe(view, use_container_width=True, hide_index=True)
     st.download_button("⬇ 下載待付款 CSV",
-                       data=view.to_csv(index=False).encode("utf-8-sig"),
+                       data=strip_date_times(view).to_csv(index=False).encode("utf-8-sig"),
                        file_name=f"payables_{today()}.csv", mime="text/csv",
                        key="wf_dl_payables")
     if fin_edit:

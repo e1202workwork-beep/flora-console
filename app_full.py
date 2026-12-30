@@ -23,7 +23,7 @@ from llm_qa import (ask_llm, build_effective_question, build_retry_question,
                     parse_clarification, resolve_choice_input,
                     strip_clarification_marker)
 from drive_upload import upload_to_drive, drive_configured
-from date_widgets import clearable_date_input
+from date_widgets import clearable_date_input, strip_date_times
 from mail_merge import batch_merge, filter_orders, load_orders, parse_bulk_orders, row_to_context, validate_orders
 from action_log import append_record, count_cell_changes, make_record, read_records
 import hashlib
@@ -71,7 +71,7 @@ def ensure_workbench(df):
     out = out.replace({"None": "", "nan": "", "NaT": ""})
     out = out[cols]
     out[NO] = range(1, len(out) + 1)
-    return out
+    return strip_date_times(out)
 
 
 DEFAULT_TRANSFER_STATION = {"名稱": "紅磡中轉站",
@@ -1463,7 +1463,7 @@ if _show(3):
             _show_df = _show_df[(_dates >= _range[0]) & (_dates <= _range[1])]
         st.caption(f"共 {len(_show_df)} 條；㩒表格其中一行，下面即顯示全部詳情。")
         _cols = [c for c in ["Customer","客戶","Sub","Invoice No.","INV NO.","Invoice Date","訂購日期","Date of INV","Amt","Currency","總額(自動)","總額（自動）","Status","Paid","Paid date","Paid Amount","Payment Method","付款日期","付款金額","付款方法"] if c in _show_df.columns]
-        _event = st.dataframe(_show_df[_cols] if _cols else _show_df, use_container_width=True,
+        _event = st.dataframe(strip_date_times(_show_df[_cols] if _cols else _show_df), use_container_width=True,
                               hide_index=True, on_select="rerun", selection_mode="single-row",
                               key=f"qtable_{_sd}")
         _clicked = None
@@ -1887,7 +1887,7 @@ if _show(7):
                 _top1, _top2, _top3 = st.columns(3)
                 _up = None if _demo_mode() else _top1.file_uploader(_tr("上載 CSV"), type=["csv"], key=f"upload_{_d}")
                 _top2.markdown("　")
-                _top2.download_button("⬇ " + _tr("下載 CSV") + " (" + _DL_NAME.get(_d, "worksheet") + ")", use_container_width=True, data=st.session_state[_key].to_csv(index=False).encode("utf-8-sig"),
+                _top2.download_button("⬇ " + _tr("下載 CSV") + " (" + _DL_NAME.get(_d, "worksheet") + ")", use_container_width=True, data=strip_date_times(st.session_state[_key]).to_csv(index=False).encode("utf-8-sig"),
                                       file_name=_dl_file(_d), mime="text/csv", key=f"dl_top_{_d}",
                                       on_click=_log_action, args=(f"下載 {_d} CSV", f"{_d}.csv"))
                 if _d == "Finance":
@@ -2195,9 +2195,7 @@ if _show(7):
             if len(_visible_idx) < len(_full_df):
                 st.caption(f"篩選中：顯示 {len(_visible_idx)} / {len(_full_df)} 行")
             _editor_df = (_full_df.loc[_visible_idx, _show_cols] if _show_cols else _full_df.loc[_visible_idx]).copy()
-            for _c in _editor_df.columns:
-                if any(k in str(_c).lower() for k in ("date","日期","due")):
-                    _editor_df[_c] = pd.to_datetime(_editor_df[_c], errors="coerce")
+            _editor_df = strip_date_times(_editor_df)
             _sub_names = []
             if "dept_CRM" in st.session_state and "Sub" in st.session_state["dept_CRM"].columns:
                 _sub_names = [str(v).strip() for v in st.session_state["dept_CRM"]["Sub"] if str(v).strip() not in ("","None","nan")]
@@ -2322,7 +2320,7 @@ if _show(7):
                         key=f"attdlrow_{_d}")
                     _attachment_downloads(_d, _edited.loc[_att_idx], f"attdl_{_d}_{_att_idx}")
             if _d not in ("CRM","Sales","Sales棺材","月結") and _fin_report:
-                st.download_button(f"{_d} {T('download_csv')}", data=_edited.to_csv(index=False).encode("utf-8-sig"),
+                st.download_button(f"{_d} {T('download_csv')}", data=strip_date_times(_edited).to_csv(index=False).encode("utf-8-sig"),
                                    file_name=_dl_file(_d), mime="text/csv", key=f"dl_{_d}_csv",
                                    on_click=_log_action, args=(f"下載 {_d} CSV", f"{_d}.csv"))
             # 每個工作頁做完都有儲存：儲存此工作頁 = 以而家張表為準（修改/刪除都反映）；
@@ -2598,7 +2596,7 @@ if _show(7):
                         import io as _iop
                         _pend = ensure_workbench(pd.read_csv(_iop.StringIO(_drp["csv"]), dtype=str).fillna("")) if _drp and _drp.get("csv") else ensure_workbench(pd.DataFrame(columns=["客戶","單號","金額","貨幣","日期","方法","狀態","配對銀行紀錄","備註"]))
                         st.session_state["dept_待確認收款"] = _pend
-                    st.dataframe(_pend[_pend["狀態"]!="已確認"] if "狀態" in _pend else _pend, use_container_width=True, hide_index=True)
+                    st.dataframe(strip_date_times(_pend[_pend["狀態"]!="已確認"] if "狀態" in _pend else _pend), use_container_width=True, hide_index=True)
                     with st.expander("入 Invoice No. 搜尋訂單，再入待確認", expanded=True):
                         from finance_tools import invoice_info as _inv_info2, split_invoice_nos as _split_inv
                         _gen = st.session_state.get("pend_search_gen", 0)
@@ -2731,6 +2729,7 @@ if _show(7):
                                "兩邊都用逗號分隔（例：A1, A2, A3）。客人嗰邊系統會用銀行嗰行實際入賬金額同貨幣，"
                                "按每張訂單金額分攤，明細總和等於銀行總額；供應商嗰邊會將幾張 supplier invoice "
                                "一齊寫返入 supplier invoice no.，明細列明銀行總額同每張單號。")
+                    _bs=strip_date_times(_bs)
                     _bs_edit=st.data_editor(_bs, use_container_width=True, key="bs_editor", disabled=True if not _can_edit_dept else (["balance"] if "balance" in _bs else []))
                     if _can_edit_dept and st.button("配對並儲存（客人改已付／供應商記錄）",key="bs_match"):
                         from finance_tools import report_amount_currency as _rac
@@ -2785,7 +2784,7 @@ if _show(7):
                         else:
                             st.warning("未有入 Invoice No.，冇配對到任何單")
                     st.download_button(f"報表 {T('download_csv')}",
-                                       data=_bs.to_csv(index=False).encode("utf-8-sig"),
+                                       data=strip_date_times(_bs).to_csv(index=False).encode("utf-8-sig"),
                                        file_name="balance_sheet.csv", mime="text/csv", key="dl_bs_csv",
                                        on_click=_log_action, args=("下載報表 CSV", "balance_sheet.csv"))
                     st.subheader(T("receivables"))
@@ -2798,7 +2797,7 @@ if _show(7):
                     st.metric(T("unpaid_total"),
                               f"HK${_rec.loc[_rec['收款狀態'] == '未收', '金額'].sum():,.0f}")
                     st.download_button(f"{T('receivables')} {T('download_csv')}",
-                                       data=_rec.to_csv(index=False).encode("utf-8-sig"),
+                                       data=strip_date_times(_rec).to_csv(index=False).encode("utf-8-sig"),
                                        file_name="receivables.csv", mime="text/csv", key="dl_rec_csv",
                                        on_click=_log_action, args=("下載應收 CSV", "receivables.csv"))
                     st.subheader(T("payroll"))
@@ -2905,8 +2904,8 @@ if _show(7):
                                + ("借貸平衡 ✓" if _ok_bal else "借貸唔平衡，請檢查手動分錄"))
                     _jdf = pd.DataFrame(_all_rows, columns=_jcols)
                     st.markdown("**分錄日記賬**")
-                    st.dataframe(_jdf, use_container_width=True, hide_index=True)
-                    st.download_button("⬇ 下載分錄 CSV", data=_jdf.to_csv(index=False).encode("utf-8-sig"),
+                    st.dataframe(strip_date_times(_jdf), use_container_width=True, hide_index=True)
+                    st.download_button("⬇ 下載分錄 CSV", data=strip_date_times(_jdf).to_csv(index=False).encode("utf-8-sig"),
                                        file_name="journal.csv", mime="text/csv", key="dl_journal_csv",
                                        on_click=_log_action, args=("下載做賬分錄 CSV", "journal.csv"))
                     _led, _tb_d, _tb_c = _tb(_all_rows, _chart)
@@ -2948,8 +2947,8 @@ if _show(6):
         import pandas as _pd
         _dash = _pd.DataFrame([{"部門": {"Sales": T("dept_sales"), "Marketing": T("dept_marketing"), "Finance": T("dept_finance"), "Procurement": T("dept_procurement"), "HR": T("dept_hr"), "Admin": T("dept_admin")}.get(d, d), "收入": "", "未收款": "", "逾期": "", "進度": ""}
                                for d in (["Sales", "Marketing", "Finance", "Procurement", "HR", "Admin"] if _dept_view == "全部部門" else [_dept_view])])
-        st.dataframe(_dash, use_container_width=True)
-        st.download_button("下載總覽 CSV", data=_dash.to_csv(index=False).encode("utf-8-sig"),
+        st.dataframe(strip_date_times(_dash), use_container_width=True)
+        st.download_button("下載總覽 CSV", data=strip_date_times(_dash).to_csv(index=False).encode("utf-8-sig"),
                            file_name="dashboard.csv", mime="text/csv", key="dl_dash_csv",
                            on_click=_log_action, args=("下載總覽 CSV", "dashboard.csv"))
 
