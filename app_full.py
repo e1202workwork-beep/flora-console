@@ -2946,17 +2946,69 @@ if _show(6):
         from datetime import date as _date_cls
         _pv_tables = [t for t in _PV_TDEPT
                       if _is_admin or _demo_mode() or _dept_perm(_PV_TDEPT[t]) != "無"]
-        # 頂部指標: 真數據 (銷售+棺材訂單), 唔再空白
-        if any(t in _pv_tables for t in ("Sales", "Sales棺材")):
-            _m = _pv_metrics(load_dept_df("Sales") if "Sales" in _pv_tables else None,
-                             load_dept_df("Sales棺材") if "Sales棺材" in _pv_tables else None,
-                             _date_cls.today())
-            c1, c2, c3, c4 = st.columns(4)
-            c1.metric("訂單總額", f"HK${_m['total']:,.0f}")
-            c2.metric("未收款", f"HK${_m['unpaid']:,.0f}")
-            c3.metric("逾期發票", f"{_m['overdue']} 張")
-            c4.metric("現金流 (近3個月已收款)", f"HK${_m['received_3m']:,.0f}")
-            st.caption("逾期 = 未付而且開單超過 30 日。")
+        # 預設儀表板: 市面 SME ERP/會計常用 widget, 真數據直接計
+        from dashboard_tools import build_dashboard as _build_dash
+        _dash_tables = {t: load_dept_df(t) for t in _pv_tables}
+        _dash = _build_dash(_dash_tables, _date_cls.today())
+        st.caption(f"訂單 {_dash['order_count']} 張｜客戶 {_dash['customer_count']} 個｜"
+                   f"平均訂單 HK${_dash['avg_order']:,.0f}｜逾期 = 未付且過付款到期日（冇到期日按開單＋30日）")
+        for _row_start in (0, 4):
+            _kcols = st.columns(4)
+            for _kcol, (_klabel, _kval, _kdelta, _kunit) in zip(
+                    _kcols, _dash["kpis"][_row_start:_row_start + 4]):
+                _kcol.metric(_klabel,
+                             f"{_kval:,.1f}%" if _kunit == "%" else f"HK${_kval:,.0f}",
+                             delta=(f"{_kdelta:+.1f}% 較上月" if _kdelta is not None else None))
+        if _dash["alerts"]:
+            st.markdown("**待辦提醒**")
+            for _alert in _dash["alerts"]:
+                st.warning(_alert)
+        st.markdown("**近 12 個月：開單／已收款／支出／淨現金流**")
+        _trend_df = pd.DataFrame(_dash["trend"]).set_index("月份")
+        st.bar_chart(_trend_df[["開單", "已收款", "支出"]])
+        st.line_chart(_trend_df[["淨現金流"]])
+        _d1, _d2 = st.columns(2)
+        with _d1:
+            st.markdown("**應收賬齡（未收款）**")
+            _aging_df = pd.DataFrame(_dash["aging"])
+            st.dataframe(_aging_df, use_container_width=True, hide_index=True)
+            st.bar_chart(_aging_df.set_index("賬齡")[["金額"]])
+            st.markdown("**訂單狀態分佈**")
+            st.dataframe(pd.DataFrame(_dash["status"]), use_container_width=True,
+                         hide_index=True)
+        with _d2:
+            st.markdown("**Top 10 客戶（開單總額）**")
+            st.dataframe(pd.DataFrame(_dash["top_customers"]),
+                         use_container_width=True, hide_index=True)
+            st.markdown("**支出分類（近 12 個月）**")
+            if _dash["expenses"]:
+                _exp_df = pd.DataFrame(_dash["expenses"])
+                st.dataframe(_exp_df, use_container_width=True, hide_index=True)
+                st.bar_chart(_exp_df.set_index("分類")[["金額"]])
+            else:
+                st.caption("未有支出紀錄（Finance 報表入咗開支先會顯示）。")
+        st.markdown("**逾期發票（金額最大先跟進）**")
+        if _dash["overdue"]:
+            st.dataframe(pd.DataFrame(_dash["overdue"]), use_container_width=True,
+                         hide_index=True)
+        else:
+            st.success("冇逾期發票。")
+        _d3, _d4 = st.columns(2)
+        with _d3:
+            st.markdown("**待付款清單**")
+            if _dash["payables"]:
+                st.dataframe(pd.DataFrame(
+                    [{k: v for k, v in _p.items() if not k.startswith("_")}
+                     for _p in _dash["payables"]]),
+                    use_container_width=True, hide_index=True)
+            else:
+                st.caption("暫時未有待付款。")
+        with _d4:
+            st.markdown("**最近訂單**")
+            st.dataframe(pd.DataFrame(_dash["recent"]), use_container_width=True,
+                         hide_index=True)
+        st.divider()
+        st.markdown("### 自訂樞紐分析（自己揀欄）")
         # 已儲存總覽 (Drive「總覽設定」; 未儲存過用預設總覽)
         if "pivot_views" not in st.session_state:
             _dr_pv = _drive_worksheet("get_worksheet", "總覽設定")
