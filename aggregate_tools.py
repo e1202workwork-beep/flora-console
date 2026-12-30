@@ -1,24 +1,110 @@
-"""查詢頁確定性計算: 開單/發票金額按月合計, 直接由 Sales CSV 計, 唔經 AI。
-AI 模型唔可用 (例如零保留 endpoint 冇貨) 都答到呢類數字問題。"""
+"""查詢頁確定性計算引擎: AllDesk 所有 CSV 表嘅數字問題直接計, 唔經 AI。
+
+全面覆蓋, 唔逐個字眼補:
+- 講法: 同義詞/口語/中英/簡繁 (normalize 將簡體關鍵字轉繁體再配對)
+- 表: 訂單(其他產品/棺材)、Finance、待確認收款、採購入貨/出貨、
+  HR入職、Admin合約、CRM、部門通用表 (HR/Admin/Marketing/Procurement)
+- 問法: 總額、筆數、未付、已付、逾期、待付款、到期、庫存/員工數、
+  按月/客/部門/狀態/供應商/項目分組、最高/最低/平均、指定客/供應商
+定義: 開單=發票總額(發票日期); 收入/收款=已收款(付款日期); 營業額兩者都列。
+答唔到/唔係數字問題回 None 交返 AI 文件查詢。唔出相關段落。
+"""
 import math
 import re
-from datetime import date, datetime
+from collections import defaultdict
+from datetime import date, datetime, timedelta
 
-_AGG_WORDS = ("開單", "開咗單", "發票", "invoice", "銷售額", "營業額", "訂單總額", "開單金額")
-_TOTAL_WORDS = ("幾錢", "幾多錢", "總額", "合計", "共", "多少", "幾多", "total", "幾多張", "幾張")
+# 簡體 -> 繁體 (只列查詢關鍵字會用到嘅字)
+_S2T = str.maketrans({
+    "开": "開", "发": "發", "营": "營", "额": "額", "总": "總", "客": "客",
+    "户": "戶", "员": "員", "应": "應", "购": "購", "约": "約", "门": "門",
+    "状": "狀", "态": "態", "库": "庫", "数": "數", "笔": "筆", "订": "訂",
+    "单": "單", "货": "貨", "职": "職", "钱": "錢", "张": "張", "个": "個",
+    "这": "這", "个": "個", "进": "進", "账": "賬", "务": "務", "销": "銷",
+    "费": "費", "项": "項", "还": "還", "没": "沒", "过": "過", "迟": "遲",
+    "项": "項", "录": "錄", "现": "現", "时": "時", "间": "間", "达": "達",
+    "备": "備", "仓": "倉", "广": "廣", "线": "線", "索": "索", "场": "場",
+    "摊": "攤", "览": "覽", "会": "會", "议": "議", "个": "個", "两": "兩",
+    "几": "幾", "谁": "誰", "边": "邊", "为": "為", "与": "與", "对": "對",
+    "帐": "賬", "付": "付", "清": "清", "结": "結", "余": "餘", "亏": "虧",
+    "赚": "賺", "挣": "掙", "卖": "賣", "买": "買", "价": "價", "值": "值",
+    "积": "積", "业": "業", "采": "採", "产": "產", "品": "品", "强": "強", "险": "險", "医": "醫", "疗": "療", "租": "租",
+    "运": "運", "输": "輸", "电": "電", "讯": "訊", "办": "辦", "杂": "雜",
+    "礼": "禮", "参": "參", "临": "臨", "产": "產", "制": "製", "项": "項",
+})
+
+
+def _norm(q):
+    return str(q or "").lower().translate(_S2T)
+
+
+def _has(s, words):
+    return any(k in s for k in words)
+
+
+# ---- 同義詞組 (繁體, normalize 後配對) ----
+W = {
+    "numeric": ("幾錢", "幾多錢", "多少錢", "總額", "合計", "共", "多少",
+                "幾多", "total", "sum", "幾張", "幾多張", "幾多單", "幾單",
+                "幾多個", "幾多位", "幾多人", "幾多份", "幾多筆", "數量",
+                "筆數", "count", "how many", "how much", "平均", "最高",
+                "最低", "最大", "最小", "最多", "最少", "邊個", "邊張",
+                "邊個月", "邊個部門", "average", "avg", "max", "min",
+                "highest", "lowest", "largest", "smallest", "邊啲", "邊個",
+                "分組", "每月", "金額", "列出", "list", "邊張", "邊單"),
+    "received": ("收入", "收款", "收錢", "收咗", "收左", "已收", "回款",
+                 "入賬", "進賬", "收到錢", "收返", "返錢", "revenue",
+                 "income", "received", "receipts", "collection", "collected"),
+    "invoiced": ("開單", "開咗單", "開左單", "發票", "銷售額", "訂單總額",
+                 "開單金額", "生意額", "做咗幾多生意", "invoiced", "billing",
+                 "sales amount", "invoice total"),
+    "turnover": ("營業額", "turnover"),
+    "outstanding": ("未付", "未收", "應收", "欠款", "欠幾", "拖數", "未找清",
+                    "未清", "欠", "outstanding", "unpaid", "receivable"),
+    "paid": ("已付", "已找", "已付款", "找咗數", "paid", "settled"),
+    "overdue": ("逾期", "過期未付", "遲咗俾", "overdue", "past due"),
+    "expense": ("支出", "開支", "使費", "費用", "成本", "expense", "spending",
+                "costs", "outgoing"),
+    "payable": ("待付款", "未找數", "要找數", "應付", "payable"),
+    "pending_receipt": ("待確認收款", "待確認嘅收款"),
+    "casket": ("棺材", "casket", "coffin"),
+    "order": ("訂單", "order", "invoice", "發票", "開單"),
+    "customer": ("客戶", "客人", "customer", "client"),
+    "supplier": ("供應商", "supplier", "vendor"),
+    "procurement": ("採購", "入貨", "進貨", "procurement", "purchase",
+                    "purchasing", "inbound"),
+    "outbound": ("出貨", "送貨", "shipment", "delivery", "outbound",
+                 "dispatch"),
+    "contract": ("合約", "合同", "contract", "agreement"),
+    "staff": ("員工", "同事", "人手", "staff", "employee", "headcount"),
+    "onboarding": ("新員工", "入職", "onboarding", "new joiner"),
+    "inventory": ("庫存", "存貨", "倉存", "inventory", "stock"),
+    "marketing": ("市場推廣", "推廣活動", "campaign", "leads", "線索"),
+    "expiry": ("到期", "expir", "續約"),
+    "profit": ("利潤", "盈利", "賺幾", "賺咗", "profit", "margin"),
+    "salary": ("薪金", "人工", "工資", "salary", "payroll", "糧"),
+    "mpf": ("強積金", "mpf"),
+    "rent": ("租金", "租幾", "rent"),
+}
 
 
 def _num(v):
     try:
-        x = float(str(v if v is not None else "").replace(",", "").replace("HK$", "").strip() or 0)
+        x = float(str(v if v is not None else "").replace(",", "")
+                  .replace("HK$", "").strip() or 0)
     except (TypeError, ValueError):
         return 0.0
     return x if math.isfinite(x) else 0.0
 
 
+def _s(v):
+    t = str(v if v is not None else "").strip()
+    return "" if t in ("nan", "NaT", "None") else t
+
+
 def _parse_date(v):
-    s = str(v or "").strip()
-    if not s or s.lower() in ("none", "nan", "nat"):
+    s = _s(v)
+    if not s:
         return None
     for fmt in ("%Y-%m-%d", "%Y/%m/%d", "%d/%m/%Y", "%Y-%m-%d %H:%M:%S"):
         try:
@@ -34,16 +120,24 @@ def _parse_date(v):
     return None
 
 
-def parse_month_query(q, today=None):
-    """回傳 (year, month) 或 None。冇寫年份: 未來月份當上年 (1月問12月)。"""
+def parse_period(q, today=None):
+    """(year, month|None) / ('range', from, to) / None=全部期間。"""
     today = today or date.today()
-    s = str(q or "")
-    if any(k in s for k in ("上個月", "上月")):
-        y, m = (today.year - 1, 12) if today.month == 1 else (today.year, today.month - 1)
-        return y, m
-    if any(k in s for k in ("今個月", "本月", "今月", "呢個月")):
+    s = _norm(q)
+    m = re.search(r"最近\s*(\d+)\s*(日|天|個月|月)", s)
+    if m:
+        n = int(m.group(1))
+        days = n if m.group(2) in ("日", "天") else n * 30
+        return ("range", today - timedelta(days=days), today)
+    if _has(s, ("今個星期", "今星期", "本週", "this week")):
+        return ("range", today - timedelta(days=today.weekday()), today)
+    if _has(s, ("今日", "今天", "today")):
+        return ("range", today, today)
+    if _has(s, ("上個月", "上月", "last month")):
+        return (today.year - 1, 12) if today.month == 1 else (today.year, today.month - 1)
+    if _has(s, ("今個月", "本月", "今月", "呢個月", "this month")):
         return today.year, today.month
-    m = re.search(r"(20\d{2})\s*年?\s*(\d{1,2})\s*月", s)
+    m = re.search(r"(20\d{2})\s*年\s*(\d{1,2})\s*月", s)
     if m and 1 <= int(m.group(2)) <= 12:
         return int(m.group(1)), int(m.group(2))
     m = re.search(r"(?<!\d)(\d{1,2})\s*月", s)
@@ -53,86 +147,659 @@ def parse_month_query(q, today=None):
     m = re.search(r"(20\d{2})[-/](\d{1,2})(?![-/]\d)", s)
     if m and 1 <= int(m.group(2)) <= 12:
         return int(m.group(1)), int(m.group(2))
+    _en_months = {m: i + 1 for i, m in enumerate(
+        ("january", "february", "march", "april", "may", "june", "july",
+         "august", "september", "october", "november", "december"))}
+    _en_months.update({m[:3]: i for m, i in list(_en_months.items())})
+    for _name, _mn in _en_months.items():
+        if re.search(r"\b" + _name + r"\b", s):
+            return (today.year - 1 if _mn > today.month else today.year), _mn
+    qm = re.search(r"第\s*([1-4一二三四])\s*季|q([1-4])", s)
+    if qm:
+        qn = qm.group(1) or qm.group(2)
+        qn = {"一": 1, "二": 2, "三": 3, "四": 4}.get(qn, qn)
+        y = today.year - 1 if "上年" in s or "去年" in s else today.year
+        start = date(y, (int(qn) - 1) * 3 + 1, 1)
+        end_m = int(qn) * 3
+        end = date(y, end_m, 28) + timedelta(days=4)
+        return ("range", start, end.replace(day=1) - timedelta(days=1))
+    if _has(s, ("上年", "去年", "last year")):
+        return today.year - 1, None
+    if _has(s, ("今年", "本年", "this year")):
+        return today.year, None
+    m = re.search(r"(20\d{2})\s*年", s)
+    if m:
+        return int(m.group(1)), None
     return None
 
 
-def is_aggregate_query(q):
-    s = str(q or "").lower()
-    return (any(k in s for k in _AGG_WORDS)
-            and any(k in s for k in _TOTAL_WORDS)
-            and parse_month_query(q) is not None)
+def _in_period(d, period):
+    if period is None:
+        return True
+    if d is None:
+        return False
+    if period[0] == "range":
+        return period[1] <= d <= period[2]
+    y, m = period
+    return d.year == y and (m is None or d.month == m)
+
+
+def _period_label(period):
+    if period is None:
+        return "全部期間"
+    if period[0] == "range":
+        return f"{period[1].isoformat()} 至 {period[2].isoformat()} "
+    y, m = period
+    return f"{y} 年 {m} 月" if m else f"{y} 年"
 
 
 def _first(row, cols):
     for c in cols:
         v = row.get(c)
-        if v is not None and str(v).strip() not in ("", "None", "nan"):
+        if _s(v):
             return v
     return ""
 
 
-def _paid(row, kind):
-    if kind == "casket":
-        return str(row.get("Paid") or "").strip() in ("已付", "Paid", "Y", "paid")
-    if str(row.get("Paid date") or "").strip() not in ("", "None", "nan"):
+def _currency(row):
+    return (_s(_first(row, ("Currency", "貨幣"))) or "HKD").upper()
+
+
+def _fmt(cur, v):
+    return f"{'HK$' if cur == 'HKD' else cur + ' '}{v:,.2f}"
+
+
+# ---- 分類 ----
+def _entity(s):
+    if _has(s, W["pending_receipt"]):
+        return "pending_receipt"
+    if _has(s, W["inventory"]):
+        return "inventory"
+    if _has(s, W["onboarding"]):
+        return "onboarding"
+    if _has(s, W["contract"]):
+        return "contract"
+    if _has(s, W["outbound"]) and not _has(s, W["procurement"]):
+        return "outbound"
+    if _has(s, W["procurement"]):
+        return "supplier" if _has(s, W["supplier"]) and \
+            _has(s, ("幾多", "多少", "數量", "count")) else "procurement"
+    if _has(s, W["supplier"]) and _has(s, ("幾多", "多少", "數量", "count")):
+        return "supplier"
+    if _has(s, W["customer"]) and _has(s, ("幾多", "多少", "數量", "count")) \
+            and not _has(s, W["received"] + W["invoiced"] + W["outstanding"]):
+        return "customer"
+    if _has(s, W["staff"]) and _has(s, ("幾多", "多少", "數量", "count")):
+        return "staff"
+    if _has(s, W["marketing"]):
+        return "marketing"
+    if _has(s, W["payable"]):
+        return "payable"
+    if _has(s, W["profit"]):
+        return "profit"
+    if _has(s, W["salary"]) or _has(s, W["mpf"]) or _has(s, W["rent"]):
+        return "expense_item"
+    if _has(s, W["expense"]) and not _has(s, W["order"]):
+        return "expense"
+    if _has(s, W["turnover"] + W["received"] + W["invoiced"] +
+            W["outstanding"] + W["overdue"] + W["order"] + W["casket"]):
+        return "orders"
+    if "單" in s and _has(s, W["numeric"]):
+        return "orders"
+    if _has(s, W["expense"]):
+        return "expense"
+    return None
+
+
+_TABLES = {
+    "pending_receipt": ["待確認收款"],
+    "inventory": ["Procurement", "Procurement入貨"],
+    "onboarding": ["HR入職"],
+    "contract": ["Admin合約"],
+    "outbound": ["Procurement出貨"],
+    "procurement": ["Procurement入貨"],
+    "supplier": ["Procurement入貨", "Procurement"],
+    "customer": ["CRM"],
+    "staff": ["HR", "HR入職"],
+    "marketing": ["Marketing"],
+    "payable": ["Procurement入貨", "Admin合約"],
+    "profit": ["Sales", "Sales棺材", "Finance"],
+    "expense": ["Finance"],
+    "expense_item": ["Finance"],
+    "orders": ["Sales", "Sales棺材"],
+}
+
+# 表 -> 需要邊個部門權限 (app 用)
+TABLE_DEPT = {
+    "Sales": "Sales", "Sales棺材": "Sales", "CRM": "Sales",
+    "Finance": "Finance", "待確認收款": "Finance",
+    "Procurement入貨": "Procurement", "Procurement出貨": "Procurement",
+    "Procurement": "Procurement", "HR入職": "HR", "HR": "HR",
+    "Admin合約": "Admin", "Admin": "Admin", "Marketing": "Marketing",
+}
+
+
+def _intent(s, q):
+    if _has(s, W["numeric"]) or parse_period(q) is not None:
         return True
-    return str(row.get("Status") or "").strip() in ("已付", "Paid")
+    if _has(s, ("點", "點樣", "如何", "點解", "why", "how to", "流程", "指引")):
+        return False
+    return _has(s, W["received"] + W["invoiced"] + W["turnover"] +
+                W["outstanding"] + W["expense"] + W["procurement"] +
+                W["contract"] + W["inventory"] + W["onboarding"] +
+                W["outbound"] + W["marketing"])
+
+
+def needed_tables(q):
+    s = _norm(q)
+    if not _intent(s, q):
+        return []
+    e = _entity(s)
+    return list(_TABLES.get(e, [])) if e else []
+
+
+def is_aggregate_query(q):
+    return bool(needed_tables(q))
+
+
+def _metric(s):
+    if _has(s, ("平均", "average", "avg", "mean")):
+        return "avg"
+    if _has(s, ("最高", "最大", "最多", "max", "highest", "largest")):
+        return "max"
+    if _has(s, ("最低", "最小", "最少", "min", "lowest", "smallest")):
+        return "min"
+    if _has(s, ("幾多張", "幾張", "幾多單", "幾單", "幾多個", "幾多位",
+                "幾多人", "幾多份", "幾多筆", "筆數", "數量", "count",
+                "how many")) and not _has(s, ("幾錢", "幾多錢", "多少錢",
+                                             "總額", "金額")):
+        return "count"
+    return "total"
+
+
+def _group_by(s):
+    if _has(s, ("按月", "每月", "逐月", "邊個月", "by month", "monthly")):
+        return "month"
+    if _has(s, ("按客", "每個客", "邊個客", "by customer", "per customer")):
+        return "customer"
+    if _has(s, ("按部門", "每個部門", "邊個部門", "by department")):
+        return "dept"
+    if _has(s, ("按狀態", "by status")):
+        return "status"
+    if _has(s, ("按供應商", "每個供應商", "邊個供應商", "by supplier")):
+        return "supplier"
+    if _has(s, ("按項目", "每個項目", "by project")):
+        return "project"
+    if _has(s, ("按貨幣", "by currency")):
+        return "currency"
+    return None
+
+
+# ---- 訂單 ----
+def _order_kinds(s, tables):
+    want_casket = _has(s, W["casket"])
+    want_sales = _has(s, ("其他產品", "服務訂單"))
+    kinds = []
+    if not want_casket or want_sales:
+        kinds.append(("sales", "其他產品／服務", tables.get("Sales") or []))
+    if not want_sales or want_casket:
+        kinds.append(("casket", "棺材", tables.get("Sales棺材") or []))
+    return kinds
+
+
+def _inv_date(row, kind):
+    cols = ("Invoice Date", "訂購日期", "發票日期") if kind == "sales" \
+        else ("Date of INV", "訂購日期", "發票日期")
+    return _parse_date(_first(row, cols))
+
+
+def _inv_amt(row, kind):
+    cols = ("Amt", "金額", "Total", "總額(自動)", "總額（自動）") if kind == "sales" \
+        else ("總額(自動)", "總額（自動）", "金額", "Amt")
+    return _num(_first(row, cols))
+
+
+def _is_paid(row):
+    if _s(_first(row, ("Paid date", "付款日期"))):
+        return True
+    return _s(_first(row, ("Status", "Paid", "狀態"))) in ("已付", "Paid", "Y", "paid")
+
+
+def _due_date(row, kind):
+    d = _parse_date(_first(row, ("Due Date", "到期日", "付款到期")))
+    if d:
+        return d
+    inv = _inv_date(row, kind)
+    if not inv:
+        return None
+    m = re.search(r"(\d+)", _s(row.get("Payment due")))
+    return inv + timedelta(days=int(m.group(1)) if m else 30)
+
+
+def _order_mode(s):
+    if _has(s, W["overdue"]):
+        return "overdue"
+    if _has(s, W["outstanding"]):
+        return "outstanding"
+    if _has(s, W["turnover"]):
+        return "turnover"
+    if _has(s, W["received"]):
+        return "received"
+    if _has(s, W["paid"]) and _has(s, W["order"]):
+        return "received"
+    return "invoiced"
+
+
+def _order_items(q, tables, mode, period, today):
+    """回傳 [(date, amt, currency, row, kind_label, note_flag)]"""
+    s = _norm(q)
+    items, casket_fallback = [], False
+    for kind, label, rows in _order_kinds(s, tables):
+        for row in rows:
+            if mode == "received":
+                if not _is_paid(row):
+                    continue
+                d = _parse_date(_first(row, ("Paid date", "付款日期")))
+                amt = _num(_first(row, ("Paid Amount", "付款金額", "已收金額")))
+                if d is None:
+                    d, amt = _inv_date(row, kind), _inv_amt(row, kind)
+                    if _in_period(d, period) and amt:
+                        casket_fallback = True
+                elif amt == 0:
+                    amt = _inv_amt(row, kind)
+            elif mode in ("outstanding", "overdue"):
+                if _is_paid(row):
+                    continue
+                d, amt = _inv_date(row, kind), _inv_amt(row, kind)
+                if mode == "overdue":
+                    due = _due_date(row, kind)
+                    if not due or due >= today:
+                        continue
+            else:
+                d, amt = _inv_date(row, kind), _inv_amt(row, kind)
+            if not _in_period(d, period) or amt == 0:
+                continue
+            items.append((d, amt, _currency(row), row, label))
+    return items, casket_fallback
+
+
+def _name_filter(s, items, name_cols):
+    """問題入面提到某個客/供應商名就只計佢。"""
+    names = {_s(_first(r, name_cols)) for _, _, _, r, _ in items}
+    hit = [n for n in names if n and len(n) >= 2 and _norm(n) in s]
+    if not hit:
+        return items, ""
+    name = max(hit, key=len)
+    return [it for it in items if _s(_first(it[3], name_cols)) == name], name
+
+
+def _summarize(items, metric, unit="張"):
+    """items: [(date, amt, cur, row, label)] -> 答案主句片段"""
+    if not items:
+        return None
+    by_cur = defaultdict(list)
+    for _, amt, cur, _, _ in items:
+        by_cur[cur].append(amt)
+    parts = []
+    for cur in sorted(by_cur):
+        vals = by_cur[cur]
+        if metric == "count":
+            parts.append(f"{len(vals)} {unit}")
+        elif metric == "avg":
+            parts.append(f"{_fmt(cur, sum(vals) / len(vals))}（{len(vals)} {unit}）")
+        elif metric == "max":
+            parts.append(f"{_fmt(cur, max(vals))}（共 {len(vals)} {unit}）")
+        elif metric == "min":
+            parts.append(f"{_fmt(cur, min(vals))}（共 {len(vals)} {unit}）")
+        else:
+            parts.append(f"{_fmt(cur, sum(vals))}（{len(vals)} {unit}）")
+    return "、".join(parts)
+
+
+def _group_answer(items, group, metric, unit="張"):
+    groups = defaultdict(list)
+    for it in items:
+        d, amt, cur, row, label = it
+        if group == "month":
+            key = f"{d.year}-{d.month:02d}" if d else "冇日期"
+        elif group == "customer":
+            key = _s(_first(row, ("Customer", "客戶", "客戶名稱"))) or "（未填客戶）"
+        elif group == "supplier":
+            key = _s(_first(row, ("供應商", "Supplier"))) or "（未填供應商）"
+        elif group == "dept":
+            key = _s(_first(row, ("部門", "申請部門", "Department"))) or label
+        elif group == "status":
+            key = _s(_first(row, ("Status", "狀態", "流程狀態", "備貨狀態",
+                                  "Paid"))) or "（未填狀態）"
+        elif group == "project":
+            key = _s(_first(row, ("項目名稱", "項目", "Project Name"))) or "（未填項目）"
+        elif group == "currency":
+            key = cur
+        else:
+            key = label
+        groups[key].append(it)
+    rows = []
+    for key, its in groups.items():
+        total = sum(a for _, a, _, _, _ in its)
+        seg_metric = "total" if metric in ("max", "min") else metric
+        rows.append((key, total, len(its), _summarize(its, seg_metric, unit)))
+    rows.sort(key=lambda x: -x[1])
+    if metric in ("max", "min") and rows:
+        pick = rows[0] if metric == "max" else rows[-1]
+        word = "最高" if metric == "max" else "最低"
+        return f"{word}係 {pick[0]}：{pick[3]}。"
+    lines = [f"- {k}：{seg}" for k, _, _, seg in rows[:20]]
+    if len(rows) > 20:
+        lines.append(f"- （其餘 {len(rows) - 20} 組略）")
+    return "\n".join(lines)
+
+
+def _orders_answer(q, tables, period, today):
+    s = _norm(q)
+    mode = _order_mode(s)
+    metric = _metric(s)
+    group = _group_by(s)
+    if mode == "turnover":
+        return (_orders_answer_mode(q, tables, "invoiced", period, today, metric, group)
+                + "\n" + _orders_answer_mode(q, tables, "received", period, today, metric, group))
+    return _orders_answer_mode(q, tables, mode, period, today, metric, group)
+
+
+def _orders_answer_mode(q, tables, mode, period, today, metric, group):
+    s = _norm(q)
+    label = {"invoiced": "開單（發票總額）", "received": "收入（已收款）",
+             "outstanding": "未付訂單", "overdue": "逾期未付訂單"}[mode]
+    items, fallback = _order_items(q, tables, mode, period, today)
+    items, who = _name_filter(s, items, ("Customer", "客戶", "客戶名稱"))
+    head = f"{_period_label(period)}{who + ' ' if who else ''}{label}"
+    basis = {"invoiced": "按發票日期", "received": "按付款日期、已收金額",
+             "outstanding": "已開單未收款",
+             "overdue": "未付而且過咗付款到期日（冇到期日紀錄按開單後 30 日計）"}[mode]
+    note = "棺材單冇付款日期紀錄嗰陣按發票日期計。" if fallback else ""
+    if not items:
+        return f"{head}：HK$0（訂單表入面冇紀錄）。（{basis}，直接計算唔經 AI。{note}）"
+    if mode in ("outstanding", "overdue") and _has(s, ("邊啲", "列出", "list")):
+        lines = [f"{head}共 {_summarize(items, 'total')}："]
+        for d, amt, cur, row, _lab in sorted(items, key=lambda x: -x[1])[:20]:
+            inv = _s(_first(row, ("Invoice No.", "INV NO.", "單號")))
+            who2 = _s(_first(row, ("Customer", "客戶")))
+            lines.append(f"- {inv} {who2} {_fmt(cur, amt)}"
+                         f"{'（' + d.isoformat() + '）' if d else ''}")
+        lines.append(f"（{basis}由訂單表直接計算，唔經 AI。）")
+        return "\n".join(lines)
+    if group:
+        body = _group_answer(items, group, metric)
+        return f"{head}分組：\n{body}\n（{basis}由訂單表直接計算，唔經 AI。{note}）"
+    verb = {"total": "共", "count": "共", "avg": "平均每張",
+            "max": "最高一張", "min": "最低一張"}[metric]
+    lines = [f"{head}{verb} {_summarize(items, metric)}。"]
+    labels = {lab for *_, lab in items}
+    if len(labels) > 1 and metric == "total":
+        for lab in sorted(labels):
+            sub = [it for it in items if it[4] == lab]
+            lines.append(f"- {lab}：{_summarize(sub, metric)}")
+    lines.append(f"（{basis}由訂單表直接計算，唔經 AI。{note}）")
+    return "\n".join(lines)
+
+
+# ---- Finance ----
+_EXPENSE_COLS = {
+    "住宿": ("Accomodation", "住宿"), "膳食": ("Meal", "膳食"),
+    "交通": ("Transportation", "交通"),
+    "應酬": ("Entertainment (incl. gifts)", "應酬（包括禮品）"),
+    "資訊科技": ("IT / Tel / Comm", "資訊科技/電話/通訊"),
+    "辦公室設備": ("Office Equipment", "辦公室設備"),
+    "租金": ("Rent", "租金"), "醫療": ("Medical", "醫療"),
+    "銀行收費": ("Bank charge / interest", "銀行收費/利息"),
+    "薪金": ("salary", "薪金"), "強積金": ("MPF", "強積金"),
+    "雜項": ("Mis", "雜項"),
+    "參展費": ("Expenses - participation fee", "開支－參展費"),
+    "臨時員工": ("Expenses - temp staff", "開支－臨時員工"),
+    "禮品": ("Expenses - Gifts", "開支－禮品"),
+    "製作": ("Production", "製作"),
+}
+_BANK_COLS = ("Director RMB", "Director HKD", "Director USD", "Staff account",
+              "Cash HKD", "Cash RMB", "Bank Saving/Current JPY",
+              "Bank Saving/Current USD", "Bank Saving/Current RMB",
+              "Bank Saving HKD", "Bank Saving/Current AUD",
+              "Bank Saving/Current GBP", "Bank Saving/Current CAD",
+              "Bank Saving/Current EUR", "Bank Current HKD", "Bank Time USD")
+
+
+def _fin_date(row):
+    d = _parse_date(_first(row, ("日期", "Date", "交易日期")))
+    if d:
+        return d
+    y, m, dd = _num(row.get("yy")), _num(row.get("mm")), _num(row.get("dd"))
+    if y and m:
+        try:
+            return date(int(y), int(m), int(dd) or 1)
+        except ValueError:
+            return None
+    return None
+
+
+def _expense_items(tables, period, only=None):
+    items = []
+    for row in tables.get("Finance") or []:
+        d = _fin_date(row)
+        if not _in_period(d, period):
+            continue
+        if only:
+            amt = sum(max(_num(row.get(c)), 0.0) for c in _EXPENSE_COLS[only])
+        else:
+            amt = sum(max(_num(row.get(c)), 0.0)
+                      for cols in _EXPENSE_COLS.values() for c in cols)
+            if amt == 0 and _s(row.get("p/r")).upper() == "P":
+                amt = sum(abs(min(_num(row.get(c)), 0.0)) for c in _BANK_COLS)
+        if amt:
+            items.append((d, amt, "HKD", row, "Finance"))
+    return items
+
+
+def _expense_answer(q, tables, period):
+    s = _norm(q)
+    only = None
+    for key, words in (("薪金", W["salary"]), ("強積金", W["mpf"]),
+                       ("租金", W["rent"])):
+        if _has(s, words):
+            only = key
+            break
+    if only is None:
+        for key in _EXPENSE_COLS:
+            if key in s:
+                only = key
+                break
+    items = _expense_items(tables, period, only)
+    label = f"{only}支出" if only else "支出"
+    metric, group = _metric(s), _group_by(s)
+    if not items:
+        return f"{_period_label(period)}{label}：HK$0（Finance 報表冇紀錄）。（直接計算，唔經 AI。）"
+    if group == "month":
+        return (f"{_period_label(period)}{label}按月：\n"
+                f"{_group_answer(items, 'month', metric, '筆')}\n"
+                "（由 Finance 報表開支欄直接計算，唔經 AI。）")
+    verb = {"total": "共", "count": "共", "avg": "平均每筆",
+            "max": "最高一筆", "min": "最低一筆"}[metric]
+    return (f"{_period_label(period)}{label}{verb} "
+            f"{_summarize(items, metric, '筆')}。\n"
+            "（由 Finance 報表開支欄直接計算，唔經 AI。）")
+
+
+# ---- 通用表 ----
+def _generic_items(rows, date_cols, amt_cols, period, keep=None):
+    items = []
+    for row in rows or []:
+        if keep and not keep(row):
+            continue
+        d = _parse_date(_first(row, date_cols)) if date_cols else None
+        if date_cols and period and not _in_period(d, period):
+            continue
+        amt = _num(_first(row, amt_cols)) if amt_cols else 0.0
+        items.append((d, amt, _currency(row), row, ""))
+    return items
+
+
+def _detect_col(rows, keywords):
+    cols = set()
+    for r in rows or []:
+        cols.update(r.keys())
+    for c in cols:
+        if any(k in _norm(c) for k in keywords):
+            return c
+    return None
+
+
+def answer_query(q, tables, today=None):
+    """tables: {表名: list[dict]}。答唔到/唔係數字問題回 None。"""
+    today = today or date.today()
+    s = _norm(q)
+    if not _intent(s, q):
+        return None
+    entity = _entity(s)
+    if not entity:
+        return None
+    tables = tables or {}
+    period = parse_period(q, today)
+    metric, group = _metric(s), _group_by(s)
+
+    if entity == "orders":
+        return _orders_answer(q, tables, period, today)
+    if entity in ("expense", "expense_item"):
+        return _expense_answer(q, tables, period)
+    if entity == "profit":
+        inc, _ = _order_items(q, tables, "received", period, today)
+        exp = _expense_items(tables, period)
+        inc_t = sum(a for _, a, c, _, _ in inc if c == "HKD")
+        exp_t = sum(a for _, a, _, _, _ in exp)
+        return (f"{_period_label(period)}已收款 HK${inc_t:,.2f}，"
+                f"支出 HK${exp_t:,.2f}，差額 HK${inc_t - exp_t:,.2f}。\n"
+                "（收款按訂單付款日期、支出按 Finance 報表，直接計算唔經 AI；"
+                "未計未收款同存貨，唔係正式損益表。）")
+    if entity == "pending_receipt":
+        items = _generic_items(
+            tables.get("待確認收款"), ("日期",), ("金額", "Amt"), period,
+            keep=lambda r: _s(r.get("狀態")) in ("待確認", ""))
+        items = [it for it in items if it[1]]
+        if not items:
+            return "待確認收款：HK$0（冇待確認紀錄）。（直接計算，唔經 AI。）"
+        return f"待確認收款共 {_summarize(items, metric, '筆')}。（直接計算，唔經 AI。）"
+    if entity == "payable":
+        items = []
+        for name in ("Procurement入貨", "Admin合約"):
+            items += _generic_items(
+                tables.get(name), None, ("應付金額",), None,
+                keep=lambda r: not _s(r.get("付款日期")) and
+                _s(r.get("老闆付款批核") or r.get("老闆Approval")) == "已批核")
+        items = [it for it in items if it[1]]
+        if not items:
+            return "待付款：HK$0（冇已批核未付款紀錄）。（直接計算，唔經 AI。）"
+        return f"待付款共 {_summarize(items, metric, '筆')}。（已批核未付款，直接計算唔經 AI。）"
+    if entity == "procurement":
+        items = _generic_items(
+            tables.get("Procurement入貨"), ("申請日期",),
+            ("申請金額", "Invoice金額", "應付金額"), period)
+        items, who = _name_filter(s, items, ("供應商", "Supplier"))
+        items = [it for it in items if it[1]] if metric != "count" else items
+        head = f"{_period_label(period)}{who + ' ' if who else ''}採購入貨"
+        if not items:
+            return f"{head}：HK$0（冇紀錄）。（直接計算，唔經 AI。）"
+        if group:
+            return f"{head}分組：\n{_group_answer(items, group, metric, '單')}\n（直接計算，唔經 AI。）"
+        verb = {"total": "共", "count": "共", "avg": "平均每單",
+                "max": "最高一單", "min": "最低一單"}[metric]
+        return f"{head}{verb} {_summarize(items, metric, '單')}。（按申請日期、申請金額直接計算，唔經 AI。）"
+    if entity == "supplier":
+        names = set()
+        for name in ("Procurement入貨", "Procurement"):
+            for r in tables.get(name) or []:
+                v = _s(_first(r, ("供應商", "Supplier", "供應商名稱")))
+                if v:
+                    names.add(v)
+        return f"供應商共 {len(names)} 個。（由採購表直接計算，唔經 AI。）"
+    if entity == "outbound":
+        rows = [r for r in tables.get("Procurement出貨") or []
+                if _s(_first(r, ("出貨編號", "客戶", "項目")))]
+        items = _generic_items(rows, ("出貨日期", "要求出貨日期"),
+                               ("數量",), period)
+        pending = [it for it in items
+                   if _s(it[3].get("備貨狀態")) in ("待備貨", "備貨中")]
+        if _has(s, ("未出貨", "待出貨", "待備貨", "備貨中")):
+            return f"未出貨共 {len(pending)} 單。（由採購出貨表直接計算，唔經 AI。）"
+        return (f"{_period_label(period)}出貨共 {len(items)} 單，"
+                f"其中未出貨 {len(pending)} 單。（直接計算，唔經 AI。）")
+    if entity == "contract":
+        rows = [r for r in tables.get("Admin合約") or []
+                if _s(_first(r, ("合約編號", "事項/合約名稱")))]
+        soon = [r for r in rows if (d := _parse_date(r.get("到期日")))
+                and today <= d <= today + timedelta(days=30)]
+        expired = [r for r in rows if (d := _parse_date(r.get("到期日")))
+                   and d < today]
+        if _has(s, ("金額", "幾錢", "多少錢", "總額", "應付")):
+            items = _generic_items(rows, None, ("應付金額", "Quotation金額"), None)
+            items = [it for it in items if it[1]]
+            return f"合約應付金額共 {_summarize(items, metric, '份')}。（直接計算，唔經 AI。）"
+        names = "、".join(_s(_first(r, ("事項/合約名稱", "合約編號")))
+                          for r in soon[:5])
+        return (f"合約共 {len(rows)} 份，30 日內到期 {len(soon)} 份"
+                f"{'（' + names + '）' if names else ''}，"
+                f"已到期 {len(expired)} 份。（由 Admin 合約表直接計算，唔經 AI。）")
+    if entity == "customer":
+        names = {_s(_first(r, ("客戶名稱", "Customer", "簡稱")))
+                 for r in tables.get("CRM") or []}
+        names.discard("")
+        return f"客戶共 {len(names)} 個。（由客戶資料表直接計算，唔經 AI。）"
+    if entity == "onboarding":
+        rows = [r for r in tables.get("HR入職") or [] if _s(r.get("員工姓名"))]
+        if period:
+            rows = [r for r in rows
+                    if _in_period(_parse_date(r.get("到位日期")), period)]
+        if group == "dept":
+            items = [(None, 0, "HKD", r, "") for r in rows]
+            return f"新員工入職按部門：\n{_group_answer(items, 'dept', 'count', '位')}\n（直接計算，唔經 AI。）"
+        return f"{_period_label(period)}新員工入職共 {len(rows)} 位。（由 HR 入職表直接計算，唔經 AI。）"
+    if entity == "staff":
+        rows = [r for r in tables.get("HR") or []
+                if _s(_first(r, ("員工姓名", "姓名", "Name", "員工")))]
+        if rows:
+            if group == "dept":
+                items = [(None, 0, "HKD", r, "") for r in rows]
+                return f"員工按部門：\n{_group_answer(items, 'dept', 'count', '位')}\n（直接計算，唔經 AI。）"
+            return f"員工共 {len(rows)} 位。（由 HR 表直接計算，唔經 AI。）"
+        rows = [r for r in tables.get("HR入職") or [] if _s(r.get("員工姓名"))]
+        return (f"HR 表未有員工名單；入職紀錄共 {len(rows)} 位。"
+                "（由 HR 入職表直接計算，唔經 AI。）")
+    if entity == "inventory":
+        rows = tables.get("Procurement") or []
+        qty_col = _detect_col(rows, ("庫存", "存貨", "inventory", "stock",
+                                     "數量", "qty", "quantity"))
+        name_col = _detect_col(rows, ("項目", "產品", "名稱", "item",
+                                      "product", "name"))
+        stock = [(r, _num(r.get(qty_col))) for r in rows if qty_col] \
+            if qty_col else []
+        stock = [(r, v) for r, v in stock if _s(_first(r, (name_col or "",)))]
+        if not stock:
+            return ("未有庫存表紀錄：採購表入面搵唔到庫存數量欄。"
+                    "（直接查表，唔經 AI。）")
+        total = sum(v for _, v in stock)
+        low = [(r, v) for r, v in stock if v <= 0]
+        return (f"庫存共 {total:,.0f} 件（{len(stock)} 項），"
+                f"冇貨 {len(low)} 項。（由採購表直接計算，唔經 AI。）")
+    if entity == "marketing":
+        rows = [r for r in tables.get("Marketing") or []
+                if any(_s(v) for k, v in r.items()
+                       if k not in ("No.", "Transaction ID", "Attachment"))]
+        amt_col = _detect_col(rows, ("金額", "費用", "成本", "amount",
+                                     "cost", "budget", "預算"))
+        if amt_col and _has(s, ("幾錢", "多少錢", "總額", "金額", "費用")):
+            items = _generic_items(rows, None, (amt_col,), None)
+            items = [it for it in items if it[1]]
+            return f"市場推廣{amt_col}共 {_summarize(items, metric, '筆')}。（直接計算，唔經 AI。）"
+        return f"市場推廣紀錄共 {len(rows)} 筆。（由 Marketing 表直接計算，唔經 AI。）"
+    return None
 
 
 def monthly_invoice_total(q, sales_rows, casket_rows, today=None):
-    """sales_rows/casket_rows: list[dict]。回傳答案文字, 唔係呢類問題回 None。"""
-    if not is_aggregate_query(q):
-        return None
-    year, month = parse_month_query(q, today=today)
-    s = str(q)
-    want_casket = "棺材" in s
-    want_sales = any(k in s for k in ("其他產品", "服務訂單"))
-    kinds = []
-    if not want_casket or want_sales:
-        kinds.append(("sales", "其他產品／服務", sales_rows or [],
-                      ("Invoice Date", "訂購日期", "發票日期"),
-                      ("Amt", "金額", "Total", "總額(自動)", "總額（自動）")))
-    if not want_sales or want_casket:
-        kinds.append(("casket", "棺材", casket_rows or [],
-                      ("Date of INV", "訂購日期", "發票日期"),
-                      ("總額(自動)", "總額（自動）", "金額", "Amt")))
-    paid_filter = None
-    if any(k in s for k in ("未付", "未收", "未找")):
-        paid_filter = False
-    elif "已付" in s or "已收" in s:
-        paid_filter = True
-    totals, counts, breakdown = {}, {}, []
-    for kind, label, rows, date_cols, amt_cols in kinds:
-        sub, sub_n = {}, 0
-        for row in rows:
-            d = _parse_date(_first(row, date_cols))
-            if not d or (d.year, d.month) != (year, month):
-                continue
-            amt = _num(_first(row, amt_cols))
-            if amt == 0:
-                continue
-            if paid_filter is not None and _paid(row, kind) != paid_filter:
-                continue
-            cur = str(_first(row, ("Currency", "貨幣")) or "HKD").strip().upper() or "HKD"
-            sub[cur] = sub.get(cur, 0.0) + amt
-            totals[cur] = totals.get(cur, 0.0) + amt
-            counts[cur] = counts.get(cur, 0) + 1
-            sub_n += 1
-        if sub_n:
-            breakdown.append((label, sub, sub_n))
-    scope = {True: "已付", False: "未付", None: ""}[paid_filter]
-    head = f"{year} 年 {month} 月{scope}開單"
-    if not totals:
-        return f"{head}：HK$0（訂單表入面呢個月冇{scope}訂單紀錄）。"
-    parts = []
-    for cur in sorted(totals):
-        sym = "HK$" if cur == "HKD" else cur + " "
-        parts.append(f"{sym}{totals[cur]:,.2f}（{counts[cur]} 張）")
-    lines = [f"{head}共 " + "、".join(parts) + "。"]
-    if len(breakdown) > 1:
-        for label, sub, n in breakdown:
-            seg = "、".join(
-                f"{'HK$' if c == 'HKD' else c + ' '}{v:,.2f}" for c, v in sorted(sub.items()))
-            lines.append(f"- {label}：{seg}（{n} 張）")
-    lines.append("（按發票日期由訂單表直接計算，唔經 AI。）")
-    return "\n".join(lines)
+    """舊介面保留。"""
+    return answer_query(q, {"Sales": sales_rows, "Sales棺材": casket_rows},
+                        today=today)

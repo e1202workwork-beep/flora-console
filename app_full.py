@@ -1021,24 +1021,20 @@ if _show(1):
     st.subheader(T("search"))
     st.caption(T("scope").format(levels=allowed_levels()))
     q_input = st.text_input(T("question"), key="knowledge_query")
-    # 開單金額合計: 直接由訂單表計, 唔經 AI, 模型唔可用都答到。
-    # 只限有訂單權限嘅人 (admin/查詢訂單/Sales/Finance/示範沙盒)。
+    # 數字問題確定性計算: 所有 CSV 表直接計, 唔經 AI (模型唔可用都答到)。
+    # 按問題拎需要嘅表, 跟部門權限; 示範沙盒用合成數據。
     if q_input:
-        from aggregate_tools import is_aggregate_query, monthly_invoice_total
-        if is_aggregate_query(q_input) and (_is_admin or _demo_mode()
-                or _perm("查詢訂單") != "無" or _dept_perm("Sales") != "無"
-                or _dept_perm("Finance") != "無"):
-            _agg_rows = {}
-            for _nm in ("Sales", "Sales棺材"):
-                _df = st.session_state.get(f"dept_{_nm}")
-                if _df is None:
-                    _dr = _drive_worksheet("get_worksheet", _nm)
-                    if _dr and _dr.get("csv"):
-                        import io as _io_agg
-                        _df = pd.read_csv(_io_agg.StringIO(_dr["csv"]), dtype=str).fillna("")
-                        st.session_state[f"dept_{_nm}"] = _df
-                _agg_rows[_nm] = _df.to_dict("records") if _df is not None else []
-            _agg_ans = monthly_invoice_total(q_input, _agg_rows["Sales"], _agg_rows["Sales棺材"])
+        from aggregate_tools import needed_tables, answer_query, TABLE_DEPT
+        _agg_tables = needed_tables(q_input)
+        if _agg_tables and (_is_admin or _demo_mode() or all(
+                _dept_perm(TABLE_DEPT.get(_t, "")) != "無"
+                or (_t in ("Sales", "Sales棺材") and _perm("查詢訂單") != "無")
+                for _t in _agg_tables)):
+            _agg_data = {}
+            for _nm in _agg_tables:
+                _df = load_dept_df(_nm)
+                _agg_data[_nm] = _df.to_dict("records") if _df is not None else []
+            _agg_ans = answer_query(q_input, _agg_data)
             if _agg_ans:
                 st.markdown("**回答**")
                 st.markdown(_agg_ans)
@@ -1185,7 +1181,7 @@ if _show(1):
             _resolved_ctx = st.session_state.get("qa_resolved") or {}
             if q != q_input and _resolved_ctx.get("choice"):
                 # 揀咗邊個, 提到嗰個名嘅段落排先 (全部照送, 唔減完整性),
-                # 免得免費模型睇唔到後面先出現嘅相關段落就淨係答個名。
+                # 免得免費模型睇唔到後面先出現嘅後面段落就淨係答個名。
                 _choice_low = str(_resolved_ctx["choice"]).lower()
                 _choice_toks = [t for t in re.findall(r"[A-Za-z]{2,}|\d{4}", _choice_low)]
                 def _ctx_rank(c):
