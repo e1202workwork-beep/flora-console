@@ -51,7 +51,10 @@ W = {
                 "最低", "最大", "最小", "最多", "最少", "邊個", "邊張",
                 "邊個月", "邊個部門", "average", "avg", "max", "min",
                 "highest", "lowest", "largest", "smallest", "邊啲", "邊個",
-                "分組", "每月", "金額", "列出", "list", "邊張", "邊單"),
+                "分組", "每月", "金額", "列出", "list", "邊張", "邊單", "邊間",
+                "邊幾間", "邊幾張", "邊幾單", "邊幾位", "邊位", "邊啲公司",
+                "邊啲客", "哪家", "哪些", "哪個", "哪張", "哪間", "which",
+                "who", "邊間公司", "邊個客", "邊啲單", "有邊啲", "有邊間"),
     "received": ("收入", "收款", "收錢", "收咗", "收左", "已收", "回款",
                  "入賬", "進賬", "收到錢", "收返", "返錢", "revenue",
                  "income", "received", "receipts", "collection", "collected"),
@@ -60,16 +63,28 @@ W = {
                  "sales amount", "invoice total"),
     "turnover": ("營業額", "turnover"),
     "outstanding": ("未付", "未收", "應收", "欠款", "欠幾", "拖數", "未找清",
-                    "未清", "欠", "outstanding", "unpaid", "receivable"),
-    "paid": ("已付", "已找", "已付款", "找咗數", "paid", "settled"),
+                    "未清", "欠", "outstanding", "unpaid", "receivable",
+                    "未找", "未俾", "未比", "未畀", "未交錢", "未交", "未付款",
+                    "未俾錢", "未比錢", "未畀錢", "未收錢", "未收到錢",
+                    "收唔到錢", "仲未找", "仲未俾", "仲未付", "仲未交",
+                    "還未找", "還未俾", "還未付", "還沒付", "還沒找",
+                    "仲欠", "還欠", "尚欠", "欠錢", "欠我錢", "拖欠",
+                    "未結數", "未結賬", "未結帳", "未埋單", "未找尾數",
+                    "未清數", "賒賬", "掛賬", "追數", "催款", "未找數",
+                    "沒付", "沒找", "沒俾", "沒交", "沒付款", "沒收錢",
+                    "沒交錢", "還沒交"),
+    "paid": ("已付", "已找", "已付款", "找咗數", "paid", "settled",
+             "找咗", "找清", "俾咗錢", "俾咗", "比咗", "畀咗", "交咗錢",
+             "付咗", "付清", "結清", "已埋單", "已交錢", "收咗錢"),
     "overdue": ("逾期", "過期未付", "遲咗俾", "overdue", "past due"),
     "expense": ("支出", "開支", "使費", "費用", "成本", "expense", "spending",
                 "costs", "outgoing"),
-    "payable": ("待付款", "未找數", "要找數", "應付", "payable"),
+    "payable": ("待付款", "要找數", "應付", "payable", "要俾供應商",
+                "我哋要找", "我哋未找", "我哋要俾", "未找供應商"),
     "pending_receipt": ("待確認收款", "待確認嘅收款"),
     "casket": ("棺材", "casket", "coffin"),
     "order": ("訂單", "order", "invoice", "發票", "開單"),
-    "customer": ("客戶", "客人", "customer", "client"),
+    "customer": ("客戶", "客人", "customer", "client", "邊個客", "邊啲客"),
     "supplier": ("供應商", "supplier", "vendor"),
     "procurement": ("採購", "入貨", "進貨", "procurement", "purchase",
                     "purchasing", "inbound"),
@@ -135,11 +150,17 @@ def parse_period(q, today=None):
         return ("range", today, today)
     if _has(s, ("上個月", "上月", "last month")):
         return (today.year - 1, 12) if today.month == 1 else (today.year, today.month - 1)
-    if _has(s, ("今個月", "本月", "今月", "呢個月", "this month")):
+    if _has(s, ("今個月", "本月", "今月", "呢個月", "這個月", "this month")):
         return today.year, today.month
     m = re.search(r"(20\d{2})\s*年\s*(\d{1,2})\s*月", s)
     if m and 1 <= int(m.group(2)) <= 12:
         return int(m.group(1)), int(m.group(2))
+    _cn = {"一": 1, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7,
+           "八": 8, "九": 9, "十": 10, "十一": 11, "十二": 12}
+    m = re.search(r"(十一|十二|十|[一二三四五六七八九])\s*月", s)
+    if m:
+        month = _cn[m.group(1)]
+        return (today.year - 1 if month > today.month else today.year), month
     m = re.search(r"(?<!\d)(\d{1,2})\s*月", s)
     if m and 1 <= int(m.group(1)) <= 12:
         month = int(m.group(1))
@@ -227,24 +248,42 @@ def _entity(s):
     if _has(s, W["supplier"]) and _has(s, ("幾多", "多少", "數量", "count")):
         return "supplier"
     if _has(s, W["customer"]) and _has(s, ("幾多", "多少", "數量", "count")) \
-            and not _has(s, W["received"] + W["invoiced"] + W["outstanding"]):
+            and not _has(s, W["received"] + W["invoiced"] + W["outstanding"] +
+                         W["paid"] + W["order"] + ("單", "公司")):
         return "customer"
     if _has(s, W["staff"]) and _has(s, ("幾多", "多少", "數量", "count")):
         return "staff"
     if _has(s, W["marketing"]):
         return "marketing"
+    # 未找/未俾 分流: 供應商/採購/合約/我哋要找 -> 待付款;
+    # 公司/客/單/邊間 -> 客人未付訂單 (唔好跌去 AI, 亦唔好誤去待付款)
+    _supplier_ctx = _has(s, W["supplier"] + W["procurement"] + W["contract"]) \
+        or _has(s, ("我哋要找", "我哋未找", "我哋要俾", "要俾供應商"))
+    _customer_ctx = _has(s, ("公司", "客", "邊間", "邊個", "邊啲", "邊張",
+                             "邊單", "單", "invoice", "發票"))
+    if _has(s, W["outstanding"] + W["paid"]) and _supplier_ctx \
+            and not _has(s, ("邊間公司", "邊個客", "邊啲客", "邊啲公司")):
+        return "payable"
+    if _has(s, W["outstanding"] + W["paid"]) and _customer_ctx:
+        return "orders"
     if _has(s, W["payable"]):
         return "payable"
     if _has(s, W["profit"]):
         return "profit"
-    if _has(s, W["salary"]) or _has(s, W["mpf"]) or _has(s, W["rent"]):
+    if _has(s, W["salary"]) or _has(s, W["mpf"]) or _has(s, W["rent"]) \
+            or any(k in s for k in _EXPENSE_COLS) \
+            or _has(s, _EXPENSE_ALIAS):
         return "expense_item"
     if _has(s, W["expense"]) and not _has(s, W["order"]):
         return "expense"
     if _has(s, W["turnover"] + W["received"] + W["invoiced"] +
-            W["outstanding"] + W["overdue"] + W["order"] + W["casket"]):
+            W["outstanding"] + W["overdue"] + W["order"] + W["casket"] +
+            W["paid"]):
         return "orders"
-    if "單" in s and _has(s, W["numeric"]):
+    if "單" in s and _has(s, W["numeric"] + W["outstanding"] + W["paid"]):
+        return "orders"
+    if _has(s, ("公司", "客")) and _has(s, W["outstanding"] + W["paid"] +
+                                        W["received"] + W["invoiced"]):
         return "orders"
     if _has(s, W["expense"]):
         return "expense"
@@ -282,12 +321,17 @@ TABLE_DEPT = {
 def _intent(s, q):
     if _has(s, W["numeric"]) or parse_period(q) is not None:
         return True
-    if _has(s, ("點", "點樣", "如何", "點解", "why", "how to", "流程", "指引")):
+    if _has(s, ("點", "點樣", "如何", "點解", "why", "how to", "流程", "指引",
+                "條款", "寫咩", "內容係", "講咩", "點寫", "邊度寫")):
         return False
     return _has(s, W["received"] + W["invoiced"] + W["turnover"] +
-                W["outstanding"] + W["expense"] + W["procurement"] +
+                W["outstanding"] + W["paid"] + W["expense"] +
+                W["procurement"] + W["payable"] + W["pending_receipt"] +
+                W["salary"] + W["mpf"] + W["rent"] + W["profit"] +
                 W["contract"] + W["inventory"] + W["onboarding"] +
-                W["outbound"] + W["marketing"])
+                tuple(_EXPENSE_COLS) + _EXPENSE_ALIAS +
+                W["outbound"] + W["marketing"] + W["staff"] +
+                W["customer"] + W["supplier"] + W["casket"])
 
 
 def needed_tables(q):
@@ -320,7 +364,9 @@ def _metric(s):
 def _group_by(s):
     if _has(s, ("按月", "每月", "逐月", "邊個月", "by month", "monthly")):
         return "month"
-    if _has(s, ("按客", "每個客", "邊個客", "by customer", "per customer")):
+    if _has(s, ("按客", "每個客", "邊個客", "by customer", "per customer",
+                "按公司", "每間公司", "邊間公司", "邊啲公司", "邊啲客",
+                "邊間", "哪家公司", "by company", "per company")):
         return "customer"
     if _has(s, ("按部門", "每個部門", "邊個部門", "by department")):
         return "dept"
@@ -385,7 +431,7 @@ def _order_mode(s):
         return "turnover"
     if _has(s, W["received"]):
         return "received"
-    if _has(s, W["paid"]) and _has(s, W["order"]):
+    if _has(s, W["paid"]):
         return "received"
     return "invoiced"
 
@@ -518,14 +564,31 @@ def _orders_answer_mode(q, tables, mode, period, today, metric, group):
     note = "棺材單冇付款日期紀錄嗰陣按發票日期計。" if fallback else ""
     if not items:
         return f"{head}：HK$0（訂單表入面冇紀錄）。（{basis}，直接計算唔經 AI。{note}）"
-    if mode in ("outstanding", "overdue") and _has(s, ("邊啲", "列出", "list")):
-        lines = [f"{head}共 {_summarize(items, 'total')}："]
-        for d, amt, cur, row, _lab in sorted(items, key=lambda x: -x[1])[:20]:
-            inv = _s(_first(row, ("Invoice No.", "INV NO.", "單號")))
-            who2 = _s(_first(row, ("Customer", "客戶")))
-            lines.append(f"- {inv} {who2} {_fmt(cur, amt)}"
-                         f"{'（' + d.isoformat() + '）' if d else ''}")
-        lines.append(f"（{basis}由訂單表直接計算，唔經 AI。）")
+    _wants_list = _has(s, ("邊間", "邊個", "邊啲", "邊張", "邊單", "邊幾",
+                           "邊位", "列出", "list", "哪家", "哪些", "哪個",
+                           "which", "who", "有邊"))
+    if _wants_list and metric in ("total", "count"):
+        # 邊間公司/邊個客/邊啲單: 列公司小計 + 每張單 + 金額
+        by_co = defaultdict(list)
+        for it in items:
+            by_co[_s(_first(it[3], ("Customer", "客戶", "客戶名稱")))
+                  or "（未填客戶）"].append(it)
+        lines = [f"{head}共 {_summarize(items, 'total')}，"
+                 f"涉及 {len(by_co)} 間公司："]
+        shown = 0
+        for co, its in sorted(by_co.items(),
+                              key=lambda kv: -sum(x[1] for x in kv[1]))[:20]:
+            lines.append(f"- {co}：{_summarize(its, 'total')}")
+            for d, amt, cur, row, _lab in sorted(its, key=lambda x: -x[1]):
+                if shown >= 30:
+                    break
+                inv = _s(_first(row, ("Invoice No.", "INV NO.", "單號")))
+                lines.append(f"  - {inv} {_fmt(cur, amt)}"
+                             f"{'（' + d.isoformat() + '）' if d else ''}")
+                shown += 1
+        if len(items) > shown:
+            lines.append(f"- （其餘 {len(items) - shown} 張略）")
+        lines.append(f"（{basis}由訂單表直接計算，唔經 AI。{note}）")
         return "\n".join(lines)
     if group:
         body = _group_answer(items, group, metric)
@@ -597,9 +660,24 @@ def _expense_items(tables, period, only=None):
     return items
 
 
+_EXPENSE_ALIAS = ("醫療費", "睇醫生", "交通費", "車費", "膳食費", "住宿費",
+                  "酒店費", "應酬費", "電話費", "上網費", "銀行利息",
+                  "雜費", "展覽費", "參展", "臨時工", "禮物")
+_EXPENSE_ALIAS_MAP = {"醫療費": "醫療", "睇醫生": "醫療", "交通費": "交通",
+                      "車費": "交通", "膳食費": "膳食", "住宿費": "住宿",
+                      "酒店費": "住宿", "應酬費": "應酬", "電話費": "資訊科技",
+                      "上網費": "資訊科技", "銀行利息": "銀行收費",
+                      "雜費": "雜項", "展覽費": "參展費", "參展": "參展費",
+                      "臨時工": "臨時員工", "禮物": "禮品"}
+
+
 def _expense_answer(q, tables, period):
     s = _norm(q)
     only = None
+    for alias, key in _EXPENSE_ALIAS_MAP.items():
+        if alias in s:
+            only = key
+            break
     for key, words in (("薪金", W["salary"]), ("強積金", W["mpf"]),
                        ("租金", W["rent"])):
         if _has(s, words):
@@ -694,6 +772,16 @@ def answer_query(q, tables, today=None):
         items = [it for it in items if it[1]]
         if not items:
             return "待付款：HK$0（冇已批核未付款紀錄）。（直接計算，唔經 AI。）"
+        if _has(s, ("邊間", "邊啲", "邊個", "列出", "list", "which")) \
+                and metric in ("total", "count"):
+            lines = [f"待付款共 {_summarize(items, 'total', '筆')}："]
+            for _d, amt, cur, row, _lab in sorted(items, key=lambda x: -x[1])[:20]:
+                who2 = _s(_first(row, ("供應商", "Quotation供應商",
+                                       "事項/合約名稱", "項目")))
+                ref = _s(_first(row, ("申請編號", "合約編號")))
+                lines.append(f"- {who2} {ref} {_fmt(cur, amt)}")
+            lines.append("（已批核未付款，直接計算唔經 AI。）")
+            return "\n".join(lines)
         return f"待付款共 {_summarize(items, metric, '筆')}。（已批核未付款，直接計算唔經 AI。）"
     if entity == "procurement":
         items = _generic_items(
