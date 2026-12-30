@@ -7,6 +7,8 @@
 """
 import datetime
 
+from date_widgets import clearable_date_input
+
 from workflow_tools import (CONTRACT_COLS, DEPARTMENTS, INBOUND_COLS,
                             ONBOARD_COLS, OUTBOUND_COLS, PAYMENT_TERMS,
                             RECEIVING_DEPTS, contract_alerts, contract_status,
@@ -110,7 +112,7 @@ def _field(ctx, col, cur, key):
                             key=key)
     if col in DATE_COLS:
         dv = pd.to_datetime(cur, errors="coerce")
-        picked = st.date_input(col, value=None if pd.isna(dv) else dv.date(), key=key)
+        picked = clearable_date_input(st, st, col, value=None if pd.isna(dv) else dv.date(), key=key)
         return picked.isoformat() if picked else ""
     return st.text_input(col, value=cur, key=key,
                          disabled=col in READONLY_COLS)
@@ -284,10 +286,10 @@ def render_inbound(ctx):
         elif status == "待落PO" and proc_edit:
             with st.form("in_po_form"):
                 po = st.text_input("PO編號")
-                po_date = st.date_input("PO日期", value=datetime.date.today())
+                po_date = clearable_date_input(st, st, "PO日期", value=datetime.date.today(), key=f"in_po_date_{idx}", clear_mode="form_submit")
                 if st.form_submit_button("落 PO"):
                     _apply(ctx, name, df, idx,
-                           {"PO編號": po.strip(), "PO日期": po_date.isoformat()},
+                           {"PO編號": po.strip(), "PO日期": po_date.isoformat() if po_date else ""},
                            "入貨落 PO", refresh_inbound)
         elif status == "待Supplier Invoice" and proc_edit:
             with st.form("in_inv_form"):
@@ -306,8 +308,9 @@ def render_inbound(ctx):
                     c1, c2, c3 = st.columns(3)
                     recv_status = c1.selectbox("收貨狀態", ["全部收到", "部分收到"])
                     recv_qty = c2.text_input("收貨數量", value=s(row.get("數量")))
-                    recv_date = c3.date_input("收貨日期",
-                                              value=datetime.date.today())
+                    recv_date = clearable_date_input(
+                        st, c3, "收貨日期", value=datetime.date.today(),
+                        key=f"in_recv_date_{idx}", clear_mode="form_submit")
                     no_stock = st.checkbox("真係冇貨，要改單")
                     amend = st.selectbox("改單方式",
                                          ["Revised Invoice", "Credit Note"]) \
@@ -318,7 +321,7 @@ def render_inbound(ctx):
                     if st.form_submit_button("確認收貨"):
                         upd = {"收貨狀態": recv_status,
                                "收貨數量": recv_qty.strip(),
-                               "收貨日期": recv_date.isoformat()}
+                               "收貨日期": recv_date.isoformat() if recv_date else ""}
                         if no_stock:
                             upd.update({"改單方式": amend,
                                         "Revised/Credit Note No.": amend_no.strip()})
@@ -610,13 +613,14 @@ def render_contracts(ctx, quotation_view=False):
                     c1, c2, c3 = st.columns(3)
                     q_sup = c1.text_input("Quotation供應商")
                     q_amt = c2.text_input("Quotation金額")
-                    q_date = c3.date_input("Quotation日期",
-                                           value=datetime.date.today())
+                    q_date = clearable_date_input(
+                        st, c3, "Quotation日期", value=datetime.date.today(),
+                        key=f"con_quote_date_{idx}", clear_mode="form_submit")
                     if st.form_submit_button("交 Quotation 俾 Admin Review"):
                         _apply(ctx, name, df, idx,
                                {"Quotation供應商": q_sup.strip(),
                                 "Quotation金額": q_amt.strip(),
-                                "Quotation日期": q_date.isoformat()},
+                                "Quotation日期": q_date.isoformat() if q_date else ""},
                                "合約Procurement交Quotation")
             elif s(row.get("Quotation金額")):
                 st.caption(f"Quotation：{s(row.get('Quotation供應商'))} "
@@ -711,8 +715,11 @@ def render_payables(ctx):
         pick = st.selectbox("揀一筆找數", list(labels), key="wf_pick_pay")
         chosen = labels[pick]
         with st.form("pay_form"):
-            pay_date = st.date_input("付款日期", value=datetime.date.today())
-            if st.form_submit_button("確認已付款"):
+            pay_date = clearable_date_input(st, st, "付款日期", value=datetime.date.today(), key=f"wf_pay_date_{chosen['_tx']}", clear_mode="form_submit")
+            _pay_submit = st.form_submit_button("確認已付款")
+            if _pay_submit and not pay_date:
+                st.error("付款日期已清除，請揀返日期先確認付款。")
+            elif _pay_submit:
                 sheet = "Procurement入貨" if chosen["來源"] == "Procurement入貨" \
                     else "Admin合約"
                 df = load_sheet(ctx, sheet)

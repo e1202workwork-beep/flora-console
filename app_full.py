@@ -23,6 +23,7 @@ from llm_qa import (ask_llm, build_effective_question, build_retry_question,
                     parse_clarification, resolve_choice_input,
                     strip_clarification_marker)
 from drive_upload import upload_to_drive, drive_configured
+from date_widgets import clearable_date_input
 from mail_merge import batch_merge, filter_orders, load_orders, parse_bulk_orders, row_to_context, validate_orders
 from action_log import append_record, count_cell_changes, make_record, read_records
 import hashlib
@@ -1422,7 +1423,7 @@ if _show(3):
         _company = _f2.selectbox("公司名", _companies, key=f"qcompany_{_sd}")
         _keyword = _f3.text_input("關鍵字（單號／客戶／任何欄位）", key=f"qkw_{_sd}").strip().lower()
         _date_col = next((c for c in ["Invoice Date","訂購日期","Date of INV"] if c in _sdf.columns), None)
-        _range = _f4.date_input("日期範圍", value=(), key=f"qrange_{_sd}")
+        _range = clearable_date_input(st, _f4, "日期範圍", value=(), key=f"qrange_{_sd}")
         _show_df = _sdf if _pf == "全部" else _sdf[_paid_mask if _pf == "已付" else ~_paid_mask]
         if _company != "全部公司":
             _show_df = _show_df[_show_df[_cust_col].astype(str).str.strip() == _company]
@@ -1464,11 +1465,10 @@ if _show(3):
                                            index=1 if _is_paid(_sdf.loc[_edit_idx]) else 0,
                                            key=f"pay_status_{_sd}_{_edit_idx}")
                 _cur_date = pd.to_datetime(str(_sdf.at[_edit_idx, _pay_schema["date"]] or ""), errors="coerce")
-                _clear_date = st.checkbox("清除付款日期", key=f"pay_clear_date_{_sd}_{_edit_idx}")
-                _new_date = st.date_input("付款日期", value=None if pd.isna(_cur_date) else _cur_date.date(),
-                                          key=f"pay_date_{_sd}_{_edit_idx}", disabled=_clear_date)
-                if _clear_date:
-                    _new_date = None
+                _new_date = clearable_date_input(
+                    st, st, "付款日期",
+                    value=None if pd.isna(_cur_date) else _cur_date.date(),
+                    key=f"pay_date_{_sd}_{_edit_idx}")
                 _cur_amount = str(_sdf.at[_edit_idx, _pay_schema["amount"]] or "").strip()
                 _currencies = ["HKD", "USD", "RMB", "CNY", "JPY", "EUR"]
                 _cur_currency = next((c for c in _currencies if _cur_amount.upper().startswith(c)), "HKD")
@@ -2120,7 +2120,7 @@ if t7 is not None:
                 _m1,_m2,_m3,_m4 = st.columns(4)
                 _m_companies = sorted({str(v).strip() for v in (st.session_state["dept_CRM"].get("客戶名稱", []) if "dept_CRM" in st.session_state else []) if str(v).strip() not in ("","None","nan")} | {str(v).strip() for v in st.session_state[_key].get("客戶", []) if str(v).strip() not in ("","None","nan")})
                 _m_sel = _m1.multiselect("選公司（可多選）", _m_companies, key="monthly_companies")
-                _m_dates = _m2.date_input("開單日期範圍", value=(), key="monthly_dates")
+                _m_dates = clearable_date_input(st, _m2, "開單日期範圍", value=(), key="monthly_dates")
                 _m_contacts = sorted({str(v).strip() for v in st.session_state[_key].get("聯絡人", []) if str(v).strip() not in ("","None","nan")})
                 _m_contact = _m4.multiselect(_tr("選聯絡人（可多選）"), _m_contacts, key="monthly_contacts")
                 _m_paid = _m3.selectbox(_tr("付款狀態"), ["全部","已付款","未付款"], key="monthly_paid", format_func=_tr)
@@ -2426,7 +2426,7 @@ if t7 is not None:
                                 _vals[_c] = st.selectbox(_col_label(_c), _opts, index=_opts.index(_cur) if _cur in _opts else 0, key=_vk)
                             elif any(k in str(_c).lower() for k in ("date","日期","due")):
                                 _dv = pd.to_datetime(_cur, errors="coerce")
-                                _picked = st.date_input(_col_label(_c), value=None if pd.isna(_dv) else _dv.date(), key=_vk)
+                                _picked = clearable_date_input(st, st, _col_label(_c), value=None if pd.isna(_dv) else _dv.date(), key=_vk)
                                 _vals[_c] = _picked.isoformat() if _picked else ""
                             elif _d == "Sales棺材" and _c in ("單價(自動)","總額(自動)","單價（自動）","總額（自動）"):
                                 # 上載 CSV 欄名可能係全形括號, 半形/全形都要認, 唔係計價格會空白
@@ -2603,7 +2603,7 @@ if t7 is not None:
                             _p_cur=_pc3.selectbox("貨幣",_cur_opts,
                                                   index=_cur_opts.index(_found_cur) if _found_cur in _cur_opts else 0,
                                                   key=f"pend_cur_{_tag}")
-                            _p_date=_pc1.date_input("日期",value=None,key="pend_date")
+                            _p_date=clearable_date_input(st,_pc1,"日期",value=None,key="pend_date",clear_mode="checkbox")
                             _p_m=_pc2.selectbox("方法",["銀行轉賬","FPS","支票","現金","其他"],key="pend_m")
                             if st.form_submit_button("Save"):
                                 if not _invs:
@@ -2688,8 +2688,8 @@ if t7 is not None:
                     from finance_tools import balance_summary as _balance_summary
                     st.subheader(T("balance_sheet"))
                     _c1, _c2 = st.columns(2)
-                    _from = _c1.date_input(T("from_date"), value=None, key="bs_from")
-                    _to = _c2.date_input(T("to_date"), value=None, key="bs_to")
+                    _from = clearable_date_input(st, _c1, T("from_date"), value=None, key="bs_from")
+                    _to = clearable_date_input(st, _c2, T("to_date"), value=None, key="bs_to")
                     _bs, _sum = _balance_summary(_edited, _from, _to)
                     _m1, _m2, _m3 = st.columns(3)
                     _m1.metric(T("income"), f"HK${_sum['收入']:,.0f}")
@@ -2851,7 +2851,7 @@ if t7 is not None:
                         with st.expander("新增手動分錄", expanded=False):
                             with st.form(key="acct_add_journal", clear_on_submit=True):
                                 _jc1, _jc2, _jc3 = st.columns(3)
-                                _j_date = _jc1.date_input("日期", value=None)
+                                _j_date = clearable_date_input(st, _jc1, "日期", value=None, key="acct_journal_date", clear_mode="checkbox")
                                 _j_debit = _jc2.selectbox("借方科目", _acct_names)
                                 _j_credit = _jc3.selectbox("貸方科目", _acct_names)
                                 _j_amt = _jc1.text_input("金額")
@@ -2996,7 +2996,7 @@ if t5 is not None:
             _trial_default = _dt_pkg.date.fromisoformat(_cp.get("trial_start") or "")
         except Exception:
             _trial_default = None
-        _trial_date = st.date_input("試用開始日期（3 個月免費試用）", value=_trial_default, key="pkg_trial_start")
+        _trial_date = clearable_date_input(st, st, "試用開始日期（3 個月免費試用）", value=_trial_default, key="pkg_trial_start")
         _addon_choices = {}
         _acols = st.columns(4)
         for _i, _a in enumerate(_ADDONS):
