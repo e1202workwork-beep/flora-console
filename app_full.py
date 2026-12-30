@@ -958,7 +958,7 @@ if _logged_in:
                          "Sales": T("dept_sales"), "Finance": T("dept_finance"),
                          "做賬": T("accounting"), "Marketing": T("dept_marketing"),
                          "Procurement": T("dept_procurement"), "HR": T("dept_hr"),
-                         "Admin": T("dept_admin"), "Dashboard": "Dashboard",
+                         "Admin": T("dept_admin"), "Dashboard": T("dashboard"),
                          "其他": T("other")}
             _pr_page = st.selectbox(T("report_page"), _pr_pages,
                                     index=_pr_pages.index(_pr_default), key="pr_page",
@@ -1003,7 +1003,7 @@ if _demo_mode():
                    if k.startswith(("dept_", "drive_loaded_", "att_cache_", "editor_", "vedit_", "clicked_row_")) or k in ("acct_chart", "acct_manual", "company_package", "fin_page")]:
             st.session_state.pop(_k, None)
         st.rerun()
-_all_labels = {1: T("tab1"), 2: T("tab2"), 3: T("tab3"), 4: T("tab4"), 5: T("tab5"), 6: "Dashboard", 7: ("訂單" if _dept_view=="Sales" else T("workbench"))}
+_all_labels = {1: T("tab1"), 2: T("tab2"), 3: T("tab3"), 4: T("tab4"), 5: T("tab5"), 6: T("dashboard"), 7: ("訂單" if _dept_view=="Sales" else T("workbench"))}
 _tabs = st.tabs([_all_labels[i] for i in _visible])
 _tab_map = dict(zip(_visible, _tabs))
 import contextlib as _ctx
@@ -1021,6 +1021,31 @@ if _show(1):
     st.subheader(T("search"))
     st.caption(T("scope").format(levels=allowed_levels()))
     q_input = st.text_input(T("question"), key="knowledge_query")
+    # 開單金額合計: 直接由訂單表計, 唔經 AI, 模型唔可用都答到。
+    # 只限有訂單權限嘅人 (admin/查詢訂單/Sales/Finance/示範沙盒)。
+    if q_input:
+        from aggregate_tools import is_aggregate_query, monthly_invoice_total
+        if is_aggregate_query(q_input) and (_is_admin or _demo_mode()
+                or _perm("查詢訂單") != "無" or _dept_perm("Sales") != "無"
+                or _dept_perm("Finance") != "無"):
+            _agg_rows = {}
+            for _nm in ("Sales", "Sales棺材"):
+                _df = st.session_state.get(f"dept_{_nm}")
+                if _df is None:
+                    _dr = _drive_worksheet("get_worksheet", _nm)
+                    if _dr and _dr.get("csv"):
+                        import io as _io_agg
+                        _df = pd.read_csv(_io_agg.StringIO(_dr["csv"]), dtype=str).fillna("")
+                        st.session_state[f"dept_{_nm}"] = _df
+                _agg_rows[_nm] = _df.to_dict("records") if _df is not None else []
+            _agg_ans = monthly_invoice_total(q_input, _agg_rows["Sales"], _agg_rows["Sales棺材"])
+            if _agg_ans:
+                st.markdown("**回答**")
+                st.markdown(_agg_ans)
+                if st.session_state.get("_last_logged_query") != q_input:
+                    st.session_state["_last_logged_query"] = q_input
+                    _log_action("查詢", q_input)
+                q_input = ""
     if _demo_mode() and q_input:
         from demo_data import demo_answer
         st.markdown("**AI 回答（示範）**")
@@ -1088,7 +1113,7 @@ if _show(1):
             st.markdown(f"**{_label}**：{len(_m)} 行")
             st.dataframe(_m, use_container_width=True)
         if not results and order_matches.empty and not _ws_hits:
-            st.info("找不到相關段落，請嘗試使用關鍵字，或先於「增加知識」頁匯入資料。")
+            st.info("找不到資料，請嘗試使用關鍵字，或先於「增加知識」頁匯入資料。")
         # AI 問答: Enter 就直接用 AI 答, 唔使再撳掣。答案 cache 住,
         # 同一條問題 rerun 唔會重問 (慳免費額度); 撳「再問一次」先重新問。
         st.markdown(T("ai_answer"))
@@ -1169,7 +1194,7 @@ if _show(1):
                             1 if _choice_toks and all(t in _t for t in _choice_toks) else 2)
                 contexts = sorted(contexts, key=_ctx_rank)
             if not contexts and order_matches.empty:
-                st.info("沒有相關段落可供 AI 參考，請嘗試使用關鍵字。")
+                st.info("沒有資料可供 AI 參考，請嘗試使用關鍵字。")
             else:
                 cache = st.session_state.setdefault("ai_answer_cache", {})
                 if st.button(T("ask_again"), key=f"ai_reask_{q}"):
@@ -1227,14 +1252,6 @@ if _show(1):
                                 st.caption("如需更改，可輸入其他編號，或重新輸入原問題。")
                         st.markdown(strip_clarification_marker(answer))
                         show_cited_page_images(answer, results, search_q)
-        if results:
-            with st.expander(f"📄 相關段落 (關鍵字搜尋, {len(results[:5])} 段)", expanded=False, key=f"kw_{q}"):
-                for i, r in enumerate(results[:5]):
-                    st.markdown(f"**{doc_display_name(r['doc'])}** [{r['level']}] — {r['summary']}")
-                    with st.expander("查看全文", expanded=False, key=f"exp_{q}_{i}"):
-                        st.write(r["text"][:800])
-                    if i < len(results[:5]) - 1:
-                        st.divider()
     st.caption(T("enter_hint"))
 
 if _show(2):
@@ -2875,22 +2892,23 @@ if t7 is not None:
 
 if t6 is not None:
     with t6:
-        st.subheader("Dashboard")
+        st.subheader(T("dashboard"))
         c1, c2, c3, c4 = st.columns(4)
         c1.metric("訂單總額", f"HK${sum(_safe_num(_v) for _v in st.session_state.orders_df['金額']):,.0f}" if (_can_orders and "orders_df" in st.session_state) else "HK$—")
         c2.metric("未收款", "HK$—")
-        c3.metric("逾期 invoice", "— 張")
+        c3.metric("逾期發票", "— 張")
         c4.metric("現金流 (3個月)", "—")
-        st.caption(f"目前檢視：{_dept_view}。管理層可檢視全部部門，部門主管只可檢視所屬部門。")
+        _dv_label = {"Sales": T("dept_sales"), "Marketing": T("dept_marketing"), "Finance": T("dept_finance"), "Procurement": T("dept_procurement"), "HR": T("dept_hr"), "Admin": T("dept_admin")}.get(_dept_view, _dept_view)
+        st.caption(f"目前檢視：{_dv_label}。管理層可檢視全部部門，部門主管只可檢視所屬部門。")
         st.write("部門進度、邊度塞車、邊個客拖數最耐 — 之後接真數據。")
         import pandas as _pd
-        _dash = _pd.DataFrame([{"部門": d, "收入": "", "未收款": "", "逾期": "", "進度": ""}
+        _dash = _pd.DataFrame([{"部門": {"Sales": T("dept_sales"), "Marketing": T("dept_marketing"), "Finance": T("dept_finance"), "Procurement": T("dept_procurement"), "HR": T("dept_hr"), "Admin": T("dept_admin")}.get(d, d), "收入": "", "未收款": "", "逾期": "", "進度": ""}
                                for d in (["Sales", "Marketing", "Finance", "Procurement", "HR", "Admin"] if _dept_view == "全部部門" else [_dept_view])])
         st.dataframe(_dash, use_container_width=True)
         _buf = io.BytesIO(); _dash.to_excel(_buf, index=False)
-        st.download_button("下載 Dashboard CSV", data=_dash.to_csv(index=False).encode("utf-8-sig"),
+        st.download_button("下載總覽 CSV", data=_dash.to_csv(index=False).encode("utf-8-sig"),
                            file_name="dashboard.csv", mime="text/csv", key="dl_dash_csv",
-                           on_click=_log_action, args=("下載 Dashboard CSV", "dashboard.csv"))
+                           on_click=_log_action, args=("下載總覽 CSV", "dashboard.csv"))
 
 if t5 is not None:
     with t5:
@@ -3033,7 +3051,7 @@ if t5 is not None:
                 for _i, _pg in enumerate(PAGES):
                     _cur = _r.get("pages", {}).get(_pg, "無")
                     page_choices[em][_pg] = _pc[_i % 4].selectbox(
-                        _pg, ["無", "只讀", "可編輯"],
+                        T("dashboard") if _pg == "Dashboard" else _pg, ["無", "只讀", "可編輯"],
                         index=["無", "只讀", "可編輯"].index(_cur) if _cur in ["無","只讀","可編輯"] else 0,
                         key=f"acc_page_{em}_{_pg}")
                 st.markdown("**部門工作台（逐部門）**")
@@ -3041,8 +3059,9 @@ if t5 is not None:
                 dept_page_choices[em] = {}
                 for _i, _dp in enumerate(WORKBENCH_DEPTS):
                     _cur = _r.get("dept_pages", {}).get(_dp, "無")
+                    _dp_label = {"Sales": T("dept_sales"), "Marketing": T("dept_marketing"), "Finance": T("dept_finance"), "Procurement": T("dept_procurement"), "HR": T("dept_hr"), "Admin": T("dept_admin")}.get(_dp, _dp)
                     dept_page_choices[em][_dp] = _dc[_i % 3].selectbox(
-                        f"{_dp} 工作台", ["無", "只讀", "可編輯"],
+                        f"{_dp_label} 工作台", ["無", "只讀", "可編輯"],
                         index=["無", "只讀", "可編輯"].index(_cur) if _cur in ["無","只讀","可編輯"] else 0,
                         key=f"acc_deptpage_{em}_{_dp}")
                 _adm = st.selectbox(
