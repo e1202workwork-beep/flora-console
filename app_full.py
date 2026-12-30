@@ -27,6 +27,7 @@ from mail_merge import batch_merge, filter_orders, load_orders, parse_bulk_order
 from action_log import append_record, count_cell_changes, make_record, read_records
 import hashlib
 import math
+import time as _time
 import uuid
 
 import pandas as pd
@@ -387,11 +388,21 @@ def _demo_mode():
     """示範模式: 未登入先有效; 一登入真帳戶即刻唔再係 demo。"""
     return bool(st.session_state.get("demo_mode")) and not st.session_state.get("session_token")
 
+# Drive worksheet 讀取快取 (process-wide, 3 分鐘): Streamlit 每次撳掣/揀行
+# 都全頁 rerun, 所有分頁一齊重行; 冇快取的話 Admin 問題報告、訂單表等
+# 每下都打一次 Apps Script (幾秒), 成頁灰住等。儲存即更新快取, 唔會讀舊。
+_WS_CACHE = {}
+_WS_TTL = 180
+
 def _drive_worksheet(action, name, csv_text=None):
     if _demo_mode():
         from demo_data import demo_worksheet
         _store = st.session_state.setdefault("demo_store", {})
         return demo_worksheet(action, name, store=_store, csv_text=csv_text)
+    if action == "get_worksheet":
+        _hit = _WS_CACHE.get(name)
+        if _hit and _time.time() - _hit[0] < _WS_TTL:
+            return dict(_hit[1])
     try:
         import requests as _rq
         from drive_upload import _secret
@@ -400,7 +411,12 @@ def _drive_worksheet(action, name, csv_text=None):
         payload={"token":token,"action":action,"name":name}
         if csv_text is not None: payload["csv"]=csv_text
         r=_rq.post(url,json=payload,timeout=60)
-        return r.json()
+        _res = r.json()
+        if action == "get_worksheet" and isinstance(_res, dict):
+            _WS_CACHE[name] = (_time.time(), dict(_res))
+        elif action == "save_worksheet" and isinstance(_res, dict) and _res.get("ok"):
+            _WS_CACHE[name] = (_time.time(), {"ok": True, "csv": csv_text or ""})
+        return _res
     except Exception:
         return None
 
@@ -861,6 +877,9 @@ def _attachment_downloads(dept, row, key_prefix):
     if not _files and _cache_key in _st.session_state:
         _files = _st.session_state[_cache_key]
     if not _files and _cache_key not in _st.session_state:
+        # 懶載入: 揀行即刻去 Drive 拎附件內容會拖慢成頁; 撳掣先拎
+        if not _st.button(f"📎 載入附件（{_names}）", key=f"{key_prefix}_loadatt"):
+            return
         _lst = _drive_attachment("list_tx_attachments", dept, row.get(TX_ID, ""))
         if _lst and _lst.get("ok"):
             for _f in _lst.get("files", []):
@@ -1433,7 +1452,7 @@ if _show(3):
                 _no = str(_row.get("No.", "") or "").strip()
                 return " · ".join(x for x in [f"No. {_no}" if _no else f"第 {_idx + 1} 列", _who, _inv] if x)
             _edit_idx = _clicked if _clicked is not None else list(_show_df.index)[0]
-            with st.expander("📋 查看全部詳情（只讀）", expanded=True):
+            with st.expander(f"📋 查看全部詳情（只讀）— {_row_label(_edit_idx)}", expanded=True):
                 _detail = _sdf.loc[_edit_idx]
                 st.dataframe(pd.DataFrame({"欄位": list(_detail.index),
                                            "內容": [str(v or "") for v in _detail.values]}),
@@ -2901,7 +2920,6 @@ if t6 is not None:
         _dash = _pd.DataFrame([{"部門": {"Sales": T("dept_sales"), "Marketing": T("dept_marketing"), "Finance": T("dept_finance"), "Procurement": T("dept_procurement"), "HR": T("dept_hr"), "Admin": T("dept_admin")}.get(d, d), "收入": "", "未收款": "", "逾期": "", "進度": ""}
                                for d in (["Sales", "Marketing", "Finance", "Procurement", "HR", "Admin"] if _dept_view == "全部部門" else [_dept_view])])
         st.dataframe(_dash, use_container_width=True)
-        _buf = io.BytesIO(); _dash.to_excel(_buf, index=False)
         st.download_button("下載總覽 CSV", data=_dash.to_csv(index=False).encode("utf-8-sig"),
                            file_name="dashboard.csv", mime="text/csv", key="dl_dash_csv",
                            on_click=_log_action, args=("下載總覽 CSV", "dashboard.csv"))
@@ -2912,7 +2930,15 @@ if t5 is not None:
         st.markdown("### 🧾 操作紀錄")
         st.caption("記錄每位用戶的登入、查詢、上載、修改、儲存及下載。只有管理員可檢視。"
                    "紀錄暫存喺伺服器，app restart / redeploy 之後會清空，未駁 Drive 永久保存。")
-        _all_logs = read_records(ACTION_LOG_PATH, limit=2000)
+        # 操作紀錄按檔案 mtime 快取, 唔好每次 rerun 讀晒成個 log 檔
+        try:
+            _log_sig = (os.path.getmtime(ACTION_LOG_PATH), os.path.getsize(ACTION_LOG_PATH))
+        except Exception:
+            _log_sig = None
+        if st.session_state.get("_log_cache_sig") != _log_sig:
+            st.session_state["_log_cache"] = read_records(ACTION_LOG_PATH, limit=2000)
+            st.session_state["_log_cache_sig"] = _log_sig
+        _all_logs = st.session_state.get("_log_cache", [])
         _log_emails = sorted({r["email"] for r in _all_logs})
         _log_who = st.selectbox("邊個人", ["全部人"] + _log_emails, key="action_log_who")
         _shown_logs = [r for r in _all_logs if _log_who == "全部人" or r["email"] == _log_who][:500]
