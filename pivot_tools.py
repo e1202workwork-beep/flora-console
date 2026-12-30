@@ -1,0 +1,195 @@
+"""總覽樞紐分析: 自己揀表/行/列/數值/計算/篩選, 儲存命名總覽。
+
+純邏輯, 唔掂 Streamlit/Drive: app 負責拎表同存設定。
+日期欄自動加「·年月」「·年」虛擬欄, 方便按月/按年分析。
+"""
+import json
+import math
+import re
+
+AGG_LABELS = {"sum": "合計", "count": "筆數", "mean": "平均",
+              "max": "最高", "min": "最低"}
+NONE = "（無）"
+
+# 表 -> 需要邊個部門權限
+TABLE_DEPT = {
+    "Sales": "Sales", "Sales棺材": "Sales", "CRM": "Sales",
+    "Finance": "Finance", "待確認收款": "Finance",
+    "Procurement入貨": "Procurement", "Procurement出貨": "Procurement",
+    "Procurement": "Procurement", "HR入職": "HR", "HR": "HR",
+    "Admin合約": "Admin", "Admin": "Admin", "Marketing": "Marketing",
+}
+TABLE_LABELS = {
+    "Sales": "銷售訂單", "Sales棺材": "棺材訂單", "CRM": "客戶 CRM",
+    "Finance": "財務報表", "待確認收款": "待確認收款",
+    "Procurement入貨": "採購入貨", "Procurement出貨": "採購出貨",
+    "Procurement": "採購紀錄", "HR入職": "HR 入職", "HR": "員工／考勤",
+    "Admin合約": "行政合約", "Admin": "行政事項", "Marketing": "市場推廣",
+}
+
+DEFAULT_VIEWS = [
+    {"name": "每月開單金額", "table": "Sales", "row": "Invoice Date·年月",
+     "col": NONE, "value": "Amt", "agg": "sum", "filters": []},
+    {"name": "客戶未收款", "table": "Sales", "row": "Customer",
+     "col": NONE, "value": "Amt", "agg": "sum",
+     "filters": [{"col": "Status", "values": ["未付"]}]},
+    {"name": "訂單狀態分佈", "table": "Sales", "row": "Status",
+     "col": "Currency", "value": "Amt", "agg": "sum", "filters": []},
+    {"name": "每月已收款", "table": "Sales", "row": "Paid date·年月",
+     "col": NONE, "value": "Paid Amount", "agg": "sum", "filters": []},
+]
+
+_DATE_RE = re.compile(r"^(\d{4})[-/](\d{1,2})[-/](\d{1,2})")
+
+
+def _s(v):
+    t = str(v if v is not None else "").strip()
+    return "" if t in ("nan", "NaT", "None") else t
+
+
+def num(v):
+    try:
+        x = float(str(v if v is not None else "").replace(",", "")
+                  .replace("HK$", "").strip() or 0)
+    except (TypeError, ValueError):
+        return 0.0
+    return x if math.isfinite(x) else 0.0
+
+
+def enrich_dates(df):
+    """日期欄加虛擬欄: <欄>·年月 (YYYY-MM)、<欄>·年 (YYYY)。"""
+    out = df.copy()
+    for col in list(df.columns):
+        vals = [_s(v) for v in df[col]]
+        hits = [v for v in vals if _DATE_RE.match(v)]
+        if not hits or len(hits) < max(1, len([v for v in vals if v]) // 2):
+            continue
+        out[f"{col}·年月"] = [
+            (f"{m.group(1)}-{int(m.group(2)):02d}" if (m := _DATE_RE.match(v)) else "")
+            for v in vals]
+        out[f"{col}·年"] = [
+            (m.group(1) if (m := _DATE_RE.match(v)) else "") for v in vals]
+    return out
+
+
+def numeric_cols(df):
+    cols = []
+    for col in df.columns:
+        vals = [_s(v) for v in df[col] if _s(v)]
+        if not vals:
+            continue
+        ok = sum(1 for v in vals
+                 if re.fullmatch(r"-?[\d,]+(\.\d+)?", v.replace("HK$", "").strip()))
+        if ok >= max(1, len(vals) * 0.8):
+            cols.append(col)
+    return cols
+
+
+def apply_filters(df, filters):
+    out = df
+    for f in filters or []:
+        col, values = f.get("col"), [str(v) for v in f.get("values") or []]
+        if col in out.columns and values:
+            out = out[out[col].astype(str).str.strip().isin(values)]
+    return out
+
+
+def pivot(df, row, col, value, agg):
+    """回傳樞紐 DataFrame (含總計) 或 None。"""
+    import pandas as pd
+    if df is None or not len(df) or row not in df.columns:
+        return None
+    work = df.copy()
+    work[row] = work[row].astype(str).str.strip().replace(
+        {"": "（空白）", "nan": "（空白）", "None": "（空白）"})
+    work = work[work[row] != "（空白）"] if "·" in row else work
+    if not len(work):
+        return None
+    kwargs = {"index": row, "aggfunc": agg, "margins": True,
+              "margins_name": "總計", "fill_value": 0}
+    if col and col != NONE and col in work.columns and col != row:
+        work[col] = work[col].astype(str).str.strip().replace(
+            {"": "（空白）", "nan": "（空白）", "None": "（空白）"})
+        kwargs["columns"] = col
+    if agg == "count":
+        work["筆數"] = 1
+        kwargs["values"] = "筆數"
+        kwargs["aggfunc"] = "sum"
+    else:
+        if value not in work.columns:
+            return None
+        work[value] = work[value].map(num)
+        kwargs["values"] = value
+    try:
+        out = pd.pivot_table(work, **kwargs)
+    except Exception:
+        return None
+    out = out.reset_index()
+    out.columns = [str(c) for c in out.columns]
+    # 總計行置底 (pivot margins 已置底), 數值四捨五入 2 位
+    for c in out.columns[1:]:
+        out[c] = out[c].map(lambda v: round(float(v), 2))
+    return out
+
+
+def views_to_csv(views):
+    import pandas as pd
+    rows = [{"名稱": v.get("name", ""),
+             "設定JSON": json.dumps(v, ensure_ascii=False)} for v in views]
+    return pd.DataFrame(rows, columns=["名稱", "設定JSON"]).to_csv(index=False)
+
+
+def views_from_csv(csv_text):
+    if not csv_text:
+        return []
+    import io
+    import pandas as pd
+    try:
+        df = pd.read_csv(io.StringIO(csv_text), dtype=str).fillna("")
+    except Exception:
+        return []
+    views = []
+    for _, r in df.iterrows():
+        try:
+            v = json.loads(r.get("設定JSON") or "{}")
+        except Exception:
+            continue
+        if isinstance(v, dict) and v.get("name") and v.get("table"):
+            v.setdefault("col", NONE)
+            v.setdefault("agg", "sum")
+            v.setdefault("filters", [])
+            views.append(v)
+    return views
+
+
+def order_metrics(sales_df, casket_df, today):
+    """頂部指標真數據: 訂單總額/未收款/逾期張數/近3個月已收款。"""
+    total = unpaid = received_3m = 0.0
+    overdue = 0
+    cutoff = today.fromordinal(today.toordinal() - 92)
+    for df, amt_col, status_col, inv_col, paid_col, paid_amt_col in (
+            (sales_df, "Amt", "Status", "Invoice Date", "Paid date", "Paid Amount"),
+            (casket_df, "總額(自動)", "Paid", "Date of INV", None, None)):
+        if df is None or not len(df):
+            continue
+        for _, r in df.iterrows():
+            amt = num(r.get(amt_col)) if amt_col in df.columns else 0.0
+            total += amt
+            status = _s(r.get(status_col)) if status_col in df.columns else ""
+            if "未付" in status:
+                unpaid += amt
+                m = _DATE_RE.match(_s(r.get(inv_col))) if inv_col in df.columns else None
+                if m:
+                    from datetime import date, timedelta
+                    inv = date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+                    if inv + timedelta(days=30) < today:
+                        overdue += 1
+            if paid_col and paid_col in df.columns:
+                m = _DATE_RE.match(_s(r.get(paid_col)))
+                if m:
+                    from datetime import date
+                    pd_ = date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+                    if pd_ >= cutoff:
+                        received_3m += num(r.get(paid_amt_col))
+    return {"total": total, "unpaid": unpaid, "overdue": overdue,
+            "received_3m": received_3m}

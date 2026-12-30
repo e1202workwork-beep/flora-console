@@ -1023,7 +1023,7 @@ elif st.session_state.get("session_token") and check_session(st.session_state.se
     if _perm("Dashboard") != "無": _visible += [6]
     _visible = [i for i in [1, 2, 3, 7, 6, 4, 5] if i in set(_visible)]
 elif _demo_mode():
-    _visible = [1, 3, 7, 4]
+    _visible = [1, 3, 7, 6, 4]
 else:
     _visible = [1, 2, 4]
 if _demo_mode():
@@ -2936,21 +2936,139 @@ if _show(7):
 if _show(6):
     with t6:
         st.subheader(T("dashboard"))
-        c1, c2, c3, c4 = st.columns(4)
-        c1.metric("訂單總額", f"HK${sum(_safe_num(_v) for _v in st.session_state.orders_df['金額']):,.0f}" if (_can_orders and "orders_df" in st.session_state) else "HK$—")
-        c2.metric("未收款", "HK$—")
-        c3.metric("逾期發票", "— 張")
-        c4.metric("現金流 (3個月)", "—")
-        _dv_label = {"Sales": T("dept_sales"), "Marketing": T("dept_marketing"), "Finance": T("dept_finance"), "Procurement": T("dept_procurement"), "HR": T("dept_hr"), "Admin": T("dept_admin")}.get(_dept_view, _dept_view)
-        st.caption(f"目前檢視：{_dv_label}。管理層可檢視全部部門，部門主管只可檢視所屬部門。")
-        st.write("部門進度、邊度塞車、邊個客拖數最耐 — 之後接真數據。")
-        import pandas as _pd
-        _dash = _pd.DataFrame([{"部門": {"Sales": T("dept_sales"), "Marketing": T("dept_marketing"), "Finance": T("dept_finance"), "Procurement": T("dept_procurement"), "HR": T("dept_hr"), "Admin": T("dept_admin")}.get(d, d), "收入": "", "未收款": "", "逾期": "", "進度": ""}
-                               for d in (["Sales", "Marketing", "Finance", "Procurement", "HR", "Admin"] if _dept_view == "全部部門" else [_dept_view])])
-        st.dataframe(strip_date_times(_dash), use_container_width=True)
-        st.download_button("下載總覽 CSV", data=strip_date_times(_dash).to_csv(index=False).encode("utf-8-sig"),
-                           file_name="dashboard.csv", mime="text/csv", key="dl_dash_csv",
-                           on_click=_log_action, args=("下載總覽 CSV", "dashboard.csv"))
+        from pivot_tools import (AGG_LABELS as _PV_AGG, DEFAULT_VIEWS as _PV_DEF,
+                                 NONE as _PV_NONE, TABLE_DEPT as _PV_TDEPT,
+                                 TABLE_LABELS as _PV_TLAB, apply_filters as _pv_filter,
+                                 enrich_dates as _pv_enrich, numeric_cols as _pv_numcols,
+                                 order_metrics as _pv_metrics, pivot as _pv_pivot,
+                                 views_from_csv as _pv_from_csv,
+                                 views_to_csv as _pv_to_csv)
+        from datetime import date as _date_cls
+        _pv_tables = [t for t in _PV_TDEPT
+                      if _is_admin or _demo_mode() or _dept_perm(_PV_TDEPT[t]) != "無"]
+        # 頂部指標: 真數據 (銷售+棺材訂單), 唔再空白
+        if any(t in _pv_tables for t in ("Sales", "Sales棺材")):
+            _m = _pv_metrics(load_dept_df("Sales") if "Sales" in _pv_tables else None,
+                             load_dept_df("Sales棺材") if "Sales棺材" in _pv_tables else None,
+                             _date_cls.today())
+            c1, c2, c3, c4 = st.columns(4)
+            c1.metric("訂單總額", f"HK${_m['total']:,.0f}")
+            c2.metric("未收款", f"HK${_m['unpaid']:,.0f}")
+            c3.metric("逾期發票", f"{_m['overdue']} 張")
+            c4.metric("現金流 (近3個月已收款)", f"HK${_m['received_3m']:,.0f}")
+            st.caption("逾期 = 未付而且開單超過 30 日。")
+        # 已儲存總覽 (Drive「總覽設定」; 未儲存過用預設總覽)
+        if "pivot_views" not in st.session_state:
+            _dr_pv = _drive_worksheet("get_worksheet", "總覽設定")
+            _saved = _pv_from_csv((_dr_pv or {}).get("csv") or "")
+            st.session_state["pivot_views"] = _saved or [dict(v) for v in _PV_DEF]
+        _views = st.session_state["pivot_views"]
+        _can_save_pv = _is_admin or _demo_mode() or _perm("Dashboard") == "可編輯"
+        _names = [v["name"] for v in _views] + ["＋ 新增總覽"]
+        if st.session_state.get("_pv_pending_pick") in _names:
+            st.session_state["pv_pick"] = st.session_state.pop("_pv_pending_pick")
+        elif st.session_state.get("pv_pick") not in _names:
+            st.session_state.pop("pv_pick", None)
+        _pick = st.selectbox("總覽", _names, key="pv_pick")
+        _is_new = _pick == "＋ 新增總覽"
+        _cfg = ({"name": "", "table": _pv_tables[0] if _pv_tables else "Sales",
+                 "row": "", "col": _PV_NONE, "value": "", "agg": "sum", "filters": []}
+                if _is_new else dict(next(v for v in _views if v["name"] == _pick)))
+        _vk = re.sub(r"\W+", "_", _pick)  # 換總覽即換 widget key, 載入該設定
+        if not _pv_tables:
+            st.info("你未有任何部門權限，未能建立總覽。")
+        else:
+            _t1, _t2 = st.columns([2, 3])
+            _table = _t1.selectbox(
+                "資料表", _pv_tables,
+                index=_pv_tables.index(_cfg["table"]) if _cfg.get("table") in _pv_tables else 0,
+                format_func=lambda t: _PV_TLAB.get(t, t), key=f"pv_table_{_vk}")
+            _df = _pv_enrich(load_dept_df(_table))
+            _cols = [c for c in _df.columns if c not in ("Transaction ID", "Attachment")]
+            _numcols = _pv_numcols(_df)
+            def _idx(opts, val, default=0):
+                return opts.index(val) if val in opts else default
+            _r1, _r2, _r3, _r4 = st.columns(4)
+            _row = _r1.selectbox("行（分組）", _cols, index=_idx(_cols, _cfg.get("row")),
+                                 key=f"pv_row_{_vk}_{_table}")
+            _col_opts = [_PV_NONE] + [c for c in _cols if c != _row]
+            _col = _r2.selectbox("列（分組）", _col_opts,
+                                 index=_idx(_col_opts, _cfg.get("col")),
+                                 key=f"pv_col_{_vk}_{_table}")
+            _agg = _r3.selectbox("計算", list(_PV_AGG), index=_idx(list(_PV_AGG), _cfg.get("agg")),
+                                 format_func=lambda a: _PV_AGG[a], key=f"pv_agg_{_vk}")
+            _value = _r4.selectbox("數值欄", _numcols or _cols,
+                                   index=_idx(_numcols or _cols, _cfg.get("value")),
+                                   key=f"pv_value_{_vk}_{_table}",
+                                   disabled=(_agg == "count"))
+            # 篩選: 最多兩個, 揀欄再揀值 (多選)
+            _filters = []
+            _cfg_filters = _cfg.get("filters") or []
+            for _fi in range(2):
+                _fc = _cfg_filters[_fi] if _fi < len(_cfg_filters) else {}
+                _f1, _f2 = st.columns([1, 2])
+                _fopts = [_PV_NONE] + _cols
+                _fcol = _f1.selectbox(f"篩選欄 {_fi + 1}", _fopts,
+                                      index=_idx(_fopts, _fc.get("col")),
+                                      key=f"pv_fcol{_fi}_{_vk}_{_table}")
+                if _fcol != _PV_NONE:
+                    _vals = sorted({str(v).strip() for v in _df[_fcol]
+                                    if str(v).strip() not in ("", "nan", "None")})[:300]
+                    _sel = _f2.multiselect(
+                        f"篩選值 {_fi + 1}（唔揀 = 全部）", _vals,
+                        default=[v for v in (_fc.get("values") or []) if v in _vals],
+                        key=f"pv_fval{_fi}_{_vk}_{_table}_{_fcol}")
+                    if _sel:
+                        _filters.append({"col": _fcol, "values": _sel})
+            _out = _pv_pivot(_pv_filter(_df, _filters), _row, _col, _value, _agg)
+            if _out is None or not len(_out):
+                st.info("呢個組合未有數據：換行／列欄位，或者放寬篩選。")
+            else:
+                st.dataframe(strip_date_times(_out), use_container_width=True,
+                             hide_index=True)
+                if len(_out.columns) == 2 and len(_out) > 2:
+                    try:
+                        st.bar_chart(_out.iloc[:-1].set_index(_out.columns[0]))
+                    except Exception:
+                        pass
+                st.download_button(
+                    "下載呢個總覽 CSV",
+                    data=strip_date_times(_out).to_csv(index=False).encode("utf-8-sig"),
+                    file_name=f"{_pick if not _is_new else '總覽'}.csv", mime="text/csv",
+                    key=f"dl_pv_{_vk}",
+                    on_click=_log_action, args=("下載總覽 CSV", _pick))
+            # 儲存 / 修改 / 刪除總覽
+            if _can_save_pv:
+                _s1, _s2, _s3 = st.columns([3, 1, 1])
+                _vname = _s1.text_input("總覽名稱", value=_cfg.get("name", ""),
+                                        key=f"pv_name_{_vk}")
+                def _save_views(views):
+                    st.session_state["pivot_views"] = views
+                    _sv = _drive_worksheet("save_worksheet", "總覽設定",
+                                           _pv_to_csv(views))
+                    return bool(_sv and _sv.get("ok"))
+                if _s2.button("儲存總覽", key=f"pv_save_{_vk}"):
+                    if not _vname.strip():
+                        st.warning("俾個名稱先儲存。")
+                    else:
+                        _new_cfg = {"name": _vname.strip(), "table": _table,
+                                    "row": _row, "col": _col, "value": _value,
+                                    "agg": _agg, "filters": _filters}
+                        _rest = [v for v in _views if v["name"] != _pick
+                                 and v["name"] != _vname.strip()]
+                        _ok = _save_views(_rest + [_new_cfg])
+                        _log_action("儲存總覽", _vname.strip())
+                        st.success("已儲存總覽" + ("" if _ok else "（未確認存入 Drive）"))
+                        st.session_state["_pv_pending_pick"] = _vname.strip()
+                        st.rerun()
+                if not _is_new and _s3.button("刪除總覽", key=f"pv_del_{_vk}"):
+                    _ok = _save_views([v for v in _views if v["name"] != _pick])
+                    _log_action("刪除總覽", _pick)
+                    st.success("已刪除" + ("" if _ok else "（未確認存入 Drive）"))
+                    st.session_state["_pv_pending_pick"] = _names[0] if len(_names) > 1 else "＋ 新增總覽"
+                    st.rerun()
+            else:
+                st.caption("只讀權限：可以揀欄分析同下載，唔可以儲存／刪除總覽。")
 
 if _show(5):
     with t5:

@@ -24,7 +24,7 @@ def demo_worksheet(action, name, store=None, csv_text=None):
         return {"ok": True, "demo": True, "session_only": True}
     return {"ok": False, "demo": True, "error": "示範沙盒唔支援呢個操作"}
 
-DEMO_PAGES = {"查詢": "可編輯", "查詢訂單": "可編輯", "做賬": "可編輯"}
+DEMO_PAGES = {"查詢": "可編輯", "查詢訂單": "可編輯", "做賬": "可編輯", "Dashboard": "可編輯"}
 DEMO_DEPTS = {"Sales": "可編輯", "Finance": "可編輯"}
 
 def demo_answer(q):
