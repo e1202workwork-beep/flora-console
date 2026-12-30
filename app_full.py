@@ -393,7 +393,7 @@ def _demo_mode():
 # 都全頁 rerun, 所有分頁一齊重行; 冇快取的話 Admin 問題報告、訂單表等
 # 每下都打一次 Apps Script (幾秒), 成頁灰住等。儲存即更新快取, 唔會讀舊。
 _WS_CACHE = {}
-_WS_TTL = 180
+_WS_TTL = 600
 
 def _drive_worksheet(action, name, csv_text=None):
     if _demo_mode():
@@ -421,9 +421,16 @@ def _drive_worksheet(action, name, csv_text=None):
     except Exception:
         return None
 
+_TPL_CACHE = {}
 def _drive_template(action, dept, content_b64=None):
     if _demo_mode():
         return {"ok": False, "demo": True}
+    # template 每次 rerun 都去 Drive 拎係成頁灰住主因之一: get 快取 10 分鐘,
+    # save 即更新快取, 唔會用舊 template。
+    if action == "get_template":
+        _hit = _TPL_CACHE.get(dept)
+        if _hit and _time.time() - _hit[0] < 600:
+            return dict(_hit[1]) if isinstance(_hit[1], dict) else _hit[1]
     try:
         import requests as _rq
         from drive_upload import _secret
@@ -432,7 +439,12 @@ def _drive_template(action, dept, content_b64=None):
         payload = {"token": token, "action": action, "name": dept}
         if content_b64 is not None: payload["content_b64"] = content_b64
         r = _rq.post(url, json=payload, timeout=60)
-        return r.json()
+        _res = r.json()
+        if action == "get_template" and isinstance(_res, dict):
+            _TPL_CACHE[dept] = (_time.time(), dict(_res))
+        elif action == "save_template":
+            _TPL_CACHE.pop(dept, None)
+        return _res
     except Exception:
         return None
 
@@ -534,6 +546,7 @@ def mark_invoices_paid(invoice_text, total, currency, paid_date):
     return detail
 
 
+@st.cache_data(ttl=3600, show_spinner=False)
 def fetch_page_image(name):
     try:
         import base64 as _b64
@@ -1024,17 +1037,24 @@ if _demo_mode():
             st.session_state.pop(_k, None)
         st.rerun()
 _all_labels = {1: T("tab1"), 2: T("tab2"), 3: T("tab3"), 4: T("tab4"), 5: T("tab5"), 6: T("dashboard"), 7: ("訂單" if _dept_view=="Sales" else T("workbench"))}
-_tabs = st.tabs([_all_labels[i] for i in _visible])
-_tab_map = dict(zip(_visible, _tabs))
+# 只 render 目前一頁: st.tabs 每下 rerun 會行晒所有分頁 (查詢搜尋/AI圖、
+# 工作台 template、Admin 設定一齊打 Drive), 揀一行就成頁灰住等幾秒。
+# 改橫向導航, 次序/名稱不變; 未顯示頁面嘅 widget 值由 snapshot 還原,
+# 切頁唔會唔見已填內容。
+for _k, _v in (st.session_state.get("_widget_snapshot") or {}).items():
+    if _k not in st.session_state:
+        try:
+            st.session_state[_k] = _v
+        except Exception:
+            pass
+if st.session_state.get("active_page") not in _visible:
+    st.session_state["active_page"] = _visible[0]
+_active_page = st.radio("頁面", _visible, horizontal=True, key="active_page",
+                        format_func=lambda i: _all_labels[i],
+                        label_visibility="collapsed")
 import contextlib as _ctx
-t1 = _tab_map.get(1, _ctx.nullcontext())
-t2 = _tab_map.get(2, _ctx.nullcontext())
-t3 = _tab_map.get(3, _ctx.nullcontext())
-t4 = _tab_map.get(4, _ctx.nullcontext())
-t5 = _tab_map.get(5)
-t6 = _tab_map.get(6)
-t7 = _tab_map.get(7)
-_show = lambda n: n in _visible
+t1 = t2 = t3 = t4 = t5 = t6 = t7 = _ctx.nullcontext()
+_show = lambda n: n == _active_page
 
 if _show(1):
   with t1:
@@ -1386,7 +1406,11 @@ if _show(2):
                 st.success(msg)
 
 if _show(3):
-  with t3:
+  # fragment: 揀行/篩選只重行查詢訂單呢版, sidebar 同導航唔重行,
+  # 詳情即刻跟返勾選嗰行, 唔再灰住等其他頁。
+  _fragment = getattr(st, "fragment", None) or getattr(st, "experimental_fragment", None) or (lambda f: f)
+  @_fragment
+  def _orders_page():
     st.subheader(T("orders"))
     _sel = st.radio("選擇", ["銷售 — 其他產品 / 服務", "銷售 — 棺材"], horizontal=True, key="query_orders_sel")
     _sd, _label = ("Sales", "銷售 — 其他產品 / 服務") if _sel == "銷售 — 其他產品 / 服務" else ("Sales棺材", "銷售 — 棺材")
@@ -1507,6 +1531,7 @@ if _show(3):
                             _ = _drive_worksheet("save_worksheet", "Finance", st.session_state["dept_Finance"].to_csv(index=False))
                     _log_action("更新付款資料", f"{_label} · {_row_label(_edit_idx)} · {_new_status}")
                     st.success("已儲存"); st.rerun()
+  _orders_page()
 if _show(4):
   with t4:
     st.subheader(T("login"))
@@ -1565,7 +1590,7 @@ if _show(4):
         if chk.get("ok"):
             st.success(f"{_tr('已登入')}: {chk['email']} | {_tr('剩')} {chk['seconds_left'] // 60} {_tr('分鐘')}")
 
-if t7 is not None:
+if _show(7):
     with t7:
         _dept_pages = {
             # Service: 一行一個 item, 同 Invoice No. 嘅行生成時自動合併一張單
@@ -2905,7 +2930,7 @@ if t7 is not None:
                                        on_click=_log_action, args=("下載試算表 CSV", "trial_balance.csv"))
                 st.divider()
 
-if t6 is not None:
+if _show(6):
     with t6:
         st.subheader(T("dashboard"))
         c1, c2, c3, c4 = st.columns(4)
@@ -2924,7 +2949,7 @@ if t6 is not None:
                            file_name="dashboard.csv", mime="text/csv", key="dl_dash_csv",
                            on_click=_log_action, args=("下載總覽 CSV", "dashboard.csv"))
 
-if t5 is not None:
+if _show(5):
     with t5:
         st.subheader(T("admin"))
         st.markdown("### 🧾 操作紀錄")
@@ -3038,7 +3063,7 @@ if t5 is not None:
             st.rerun()
         st.divider()
         from access_settings import load_settings, save_settings
-        settings = load_settings(force=True)
+        settings = load_settings()  # 唔好每下 rerun force 去 Drive 拎 (成頁灰); 60秒快取, 自己儲存即更新
         st.caption("只有機密資料夾須逐一授權；其他資料夾（Shared、2ndBrain_Attachments_ToProcess、2nd_Brain_Master）不設限制。獲授權用戶驗證後可搜尋該機密資料夾，未獲授權者不會看到相關內容。修改後請按「儲存」。")
         FOLDER_LABELS = [
             ("confidential/orders", "Confidential / orders"),
@@ -3127,5 +3152,28 @@ if t5 is not None:
                 st.rerun()
             else:
                 st.error(f"儲存失敗: {err}")
+
+# 切頁保留 widget 值: 只存簡單型別 (文字/數字/日期/選擇), 唔存 DataFrame/檔案。
+try:
+    import datetime as _dt_snap
+    _snap = {}
+    for _k, _v in list(st.session_state.items()):
+        if not isinstance(_k, str) or _k in ("active_page", "_widget_snapshot",
+                "session_token", "email", "otp_pending", "pending_email",
+                "pending_folder", "qa_pending", "qa_resolved",
+                "_last_logged_query", "_log_cache", "_log_cache_sig",
+                "ai_answer_cache", "orders_df", "company_package",
+                "_conf_indexed", "seeded_knowledge", "demo_store"):
+            continue
+        if _k.startswith(("dept_", "att_cache_", "attachments_", "drive_loaded_")):
+            continue
+        if isinstance(_v, (str, int, float, bool, _dt_snap.date)) or _v is None:
+            _snap[_k] = _v
+        elif isinstance(_v, (list, tuple)) and all(
+                isinstance(x, (str, int, float, bool, _dt_snap.date)) for x in _v):
+            _snap[_k] = _v
+    st.session_state["_widget_snapshot"] = _snap
+except Exception:
+    pass
 
 # redeploy
