@@ -1042,6 +1042,10 @@ _all_labels = {1: T("tab1"), 2: T("tab2"), 3: T("tab3"), 4: T("tab4"), 5: T("tab
 # 改橫向導航, 次序/名稱不變; 未顯示頁面嘅 widget 值由 snapshot 還原,
 # 切頁唔會唔見已填內容。
 for _k, _v in (st.session_state.get("_widget_snapshot") or {}).items():
+    # 按鈕/download/form-submit 嘅值 (bool) 唔可以 assign 入 session_state,
+    # 還原咗會喺建立按鈕嗰陣爆 StreamlitValueAssignmentNotAllowedError。
+    if isinstance(_v, bool) or str(_k).endswith("__clear"):
+        continue
     if _k not in st.session_state:
         try:
             st.session_state[_k] = _v
@@ -3167,10 +3171,15 @@ try:
             continue
         if _k.startswith(("dept_", "att_cache_", "attachments_", "drive_loaded_")):
             continue
-        if isinstance(_v, (str, int, float, bool, _dt_snap.date)) or _v is None:
+        # bool 多數係按鈕值, assign 返入 session_state 會爆
+        # StreamlitValueAssignmentNotAllowedError, 唔好 snapshot。
+        if isinstance(_v, bool) or _k.endswith("__clear"):
+            continue
+        if isinstance(_v, (str, int, float, _dt_snap.date)) or _v is None:
             _snap[_k] = _v
         elif isinstance(_v, (list, tuple)) and all(
-                isinstance(x, (str, int, float, bool, _dt_snap.date)) for x in _v):
+                isinstance(x, (str, int, float, _dt_snap.date))
+                and not isinstance(x, bool) for x in _v):
             _snap[_k] = _v
     st.session_state["_widget_snapshot"] = _snap
 except Exception:

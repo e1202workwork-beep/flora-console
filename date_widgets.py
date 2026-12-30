@@ -19,6 +19,13 @@ def clearable_date_input(st, container, label, value=None, key=None,
     cols = container.columns([4, 1])
     picked = cols[0].date_input(label, value=value, key=key,
                                 disabled=disabled)
+    # 按鈕值唔可以由 session_state assign (StreamlitValueAssignmentNotAllowedError):
+    # 舊 snapshot 可能還原咗清除掣嘅 bool 值入嚟, 建立按鈕前清走。
+    if clear_mode in ("button", "form_submit"):
+        try:
+            st.session_state.pop(f"{key}__clear", None)
+        except Exception:
+            pass
     if clear_mode == "form_submit":
         cols[1].form_submit_button(
             "清除", on_click=_clear, args=(st, key, empty),
