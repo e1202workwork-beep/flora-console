@@ -915,7 +915,11 @@ if "company_package" not in st.session_state:
     st.session_state["company_package"] = _pkg_norm(_pkg)
 _company_package = st.session_state["company_package"]
 _allowed_depts = [d for d in ["Sales","Marketing","Finance","Procurement","HR","Admin"]
-                  if (_dept_perm(d) != "無" or (d == "Finance" and _perm("做賬") != "無"))
+                  if (_dept_perm(d) != "無" or (d == "Finance" and _perm("做賬") != "無")
+                      # 部門 Head 要入 HR 入職頁 mark access right（只睇自己部門，
+                      # 員工/考勤表唔會顯示俾冇 HR 權嘅人）
+                      or (d == "HR" and any(_dept_perm(x) != "無" for x in
+                                            ["Sales","Marketing","Finance","Procurement","Admin"])))
                   and _pkg_dept_allowed(_company_package, d, _is_admin)]
 _dept_view = _allowed_depts[0] if _allowed_depts else "Finance"
 if _allowed_depts and (_is_admin or _demo_mode() or st.session_state.get("session_token")):
@@ -926,6 +930,20 @@ if _allowed_depts and (_is_admin or _demo_mode() or st.session_state.get("sessio
                                   format_func=lambda d: _dept_label.get(d, d))
     if _dept_perm(_dept_view) == "只讀":
         st.sidebar.caption(f"{_dept_label.get(_dept_view, _dept_view)}: {T('read_only')}")
+def _wf_ctx():
+    return {"st": st, "pd": pd, "ensure": ensure_workbench,
+            "duplicate": duplicate_row, "drive": _drive_worksheet,
+            "log": _log_action, "email": _current_email,
+            "dept_perm": _dept_perm, "admin": _is_admin,
+            "demo": _demo_mode, "load_dept": load_dept_df,
+            "attachment": _drive_attachment,
+            "att_downloads": _attachment_downloads}
+if _logged_in_alerts := (_is_admin or bool(st.session_state.get("session_token"))):
+    try:
+        from workflow_ui import sidebar_alerts as _wf_alerts
+        _wf_alerts(_wf_ctx())
+    except Exception:
+        pass
 _can_orders = _dept_view in _ORDER_DEPTS
 _can_edit_dept = _dept_perm(_dept_view) == "可編輯"
 # 報告問題: 登入用戶喺 sidebar 直接報, 存 Drive「問題報告」, admin 喺 Admin 設定跟進
@@ -1700,15 +1718,15 @@ if t7 is not None:
             "sales_casket": ("銷售 — 棺材","销售 — 棺材","Sales — Caskets","販売 — 棺","판매 — 관"),
             "finance": ("財務 — 入數對單","财务 — 入数对单","Finance — Entries & Reconciliation","財務 — 入力・照合","재무 — 입력 및 대조"),
             "marketing": ("市場推廣工作台 — 活動 / 名單 / 成效","市场推广工作台 — 活动 / 名单 / 成效","Marketing Workbench — Campaigns / Leads / Results","マーケティング — キャンペーン/リード/成果","마케팅 — 캠페인/리드/성과"),
-            "procurement": ("採購工作台 — 供應商 / 採購 / 收貨","采购工作台 — 供应商 / 采购 / 收货","Procurement Workbench — Suppliers / Orders / Delivery","調達 — 仕入先/発注/納品","구매 — 공급업체/주문/납품"),
-            "hr": ("人力資源工作台 — 員工 / 考勤 / 假期 / 強積金","人力资源工作台 — 员工 / 考勤 / 假期 / 强积金","HR Workbench — Staff / Attendance / Leave / MPF","人事 — スタッフ/勤怠/休暇/MPF","인사 — 직원/근태/휴가/MPF"),
-            "admin_dept": ("行政工作台 — 合約 / 審批 / 到期提醒","行政工作台 — 合约 / 审批 / 到期提醒","Admin Workbench — Contracts / Approvals / Expiry Reminders","管理 — 契約/承認/期限リマインダー","행정 — 계약/승인/만기 알림"),
+            "procurement": ("採購工作台 — 入貨批核 / 出貨備貨 / 合約報價","采购工作台 — 供应商 / 采购 / 收货","Procurement Workbench — Suppliers / Orders / Delivery","調達 — 仕入先/発注/納品","구매 — 공급업체/주문/납품"),
+            "hr": ("人力資源工作台 — 入職流程 / 員工 / 考勤","人力资源工作台 — 员工 / 考勤 / 假期 / 强积金","HR Workbench — Staff / Attendance / Leave / MPF","人事 — スタッフ/勤怠/休暇/MPF","인사 — 직원/근태/휴가/MPF"),
+            "admin_dept": ("行政工作台 — 合約管理 / 到位安排 / 到期提醒","行政工作台 — 合约 / 审批 / 到期提醒","Admin Workbench — Contracts / Approvals / Expiry Reminders","管理 — 契約/承認/期限リマインダー","행정 — 계약/승인/만기 알림"),
         }
         def _ui(k):
             return _UI[k][_LANG_IDX.get(_lang, 0)]
         _show_depts = [_dept_view]
         if _dept_view == "Finance":
-            _fin_opts = ((["待確認收款","錄入報表"] if _demo_mode() else ["交易的附件上傳","待確認收款","錄入報表"]) if _dept_perm("Finance") != "無" else []) + \
+            _fin_opts = ((["待確認收款","待付款","錄入報表"] if _demo_mode() else ["交易的附件上傳","待確認收款","待付款","錄入報表"]) if _dept_perm("Finance") != "無" else []) + \
                         (["做賬"] if _perm("做賬") != "無" else [])
             if st.session_state.get("fin_page") not in _fin_opts:
                 st.session_state["fin_page"] = _fin_opts[0] if _fin_opts else "錄入報表"
@@ -1719,6 +1737,36 @@ if t7 is not None:
                                    horizontal=True, key="sales_kind", format_func=_tr)
             _show_depts = [{"其他產品 / 服務": "Sales", "棺材": "Sales棺材",
                             "客戶資料": "CRM", "月結表": "月結", "價格表": "價格表", "中轉站": "中轉站"}[_sales_kind]]
+        # 跨部門流程子頁：入貨/出貨/HR入職/Admin合約用專用流程頁，
+        # 原有通用表保留做紀錄頁，唔會冇咗舊數據。
+        if _dept_view in ("Procurement", "HR", "Admin"):
+            from workflow_ui import (render_contracts as _wf_contracts,
+                                     render_inbound as _wf_inbound,
+                                     render_onboard as _wf_onboard,
+                                     render_outbound as _wf_outbound)
+            if _dept_view == "Procurement":
+                _wf_page = st.radio("採購", ["入貨流程", "出貨備貨", "合約Quotation",
+                                             "供應商/採購紀錄"],
+                                    horizontal=True, key="proc_page")
+                if _wf_page == "入貨流程":
+                    _wf_inbound(_wf_ctx()); _show_depts = []
+                elif _wf_page == "出貨備貨":
+                    _wf_outbound(_wf_ctx()); _show_depts = []
+                elif _wf_page == "合約Quotation":
+                    _wf_contracts(_wf_ctx(), quotation_view=True); _show_depts = []
+            elif _dept_view == "HR":
+                _hr_opts = ["入職流程"] + (["員工/考勤/假期/MPF"]
+                                           if _dept_perm("HR") != "無" or _is_admin else [])
+                _wf_page = st.radio("人力資源", _hr_opts, horizontal=True, key="hr_page")
+                if _wf_page == "入職流程":
+                    _wf_onboard(_wf_ctx()); _show_depts = []
+            else:
+                _wf_page = st.radio("行政", ["合約管理", "新員工到位安排", "事項跟進"],
+                                    horizontal=True, key="admin_page")
+                if _wf_page == "合約管理":
+                    _wf_contracts(_wf_ctx()); _show_depts = []
+                elif _wf_page == "新員工到位安排":
+                    _wf_onboard(_wf_ctx(), admin_view=True); _show_depts = []
         for _dept_idx, _d in enumerate(_show_depts):
             _title, _cols = _dept_pages[_d]
             if _d == "Sales": _title = _ui("sales_service")
@@ -2479,6 +2527,9 @@ if t7 is not None:
                     except Exception as _pe:
                         st.error(f"生產訂單 Template 生成失敗: {_pe}")
             if _d == "Finance":
+                if _fin_page=="待付款":
+                    from workflow_ui import render_payables as _wf_payables
+                    _wf_payables(_wf_ctx())
                 if _fin_page=="待確認收款":
                     _pend = st.session_state.get("dept_待確認收款")
                     if _pend is None:
