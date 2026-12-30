@@ -12,8 +12,8 @@ from collections import defaultdict
 
 LINE_TABLE = "訂單明細"
 LINE_COLS = ["訂單Transaction ID", "Invoice No.", "Customer", "Invoice Date",
-             "Currency", "行號", "Description", "Qty", "Unit Price", "Amt",
-             "來源", "備註"]
+             "Currency", "行號", "Item", "Description", "Qty", "Unit Price",
+             "Amt", "來源", "備註"]
 
 
 def clean(v):
@@ -56,8 +56,10 @@ def normalize_line(line, idx=1):
         price = round(amt / qty, 2)
     return {
         "行號": str(idx),
+        "Item": clean(line.get("Item")) or clean(line.get("項目")),
         "Description": clean(line.get("Description")) or clean(line.get("描述"))
-                       or clean(line.get("Item")) or "其他",
+                       or clean(line.get("Item")) or clean(line.get("項目"))
+                       or "其他",
         "Qty": qty_fmt(qty),
         "Unit Price": fmt(price) if price else "",
         "Amt": fmt(amt) if amt else "0.00",
@@ -68,6 +70,7 @@ def legacy_line(order):
     """舊單一行遷移: 有 description 用返, 冇就「其他」帶原總額。"""
     desc = clean(order.get("Description")) or clean(order.get("Item")) \
         or clean(order.get("General description")) or "其他"
+    item = clean(order.get("Item"))
     qty = num(order.get("Qty")) or 1
     price = num(order.get("Unit Price"))
     amt = num(order.get("Amt")) or num(order.get("金額")) or num(order.get("Total"))
@@ -75,7 +78,7 @@ def legacy_line(order):
         amt = round(qty * price, 2)
     if not price and amt:
         price = round(amt / qty, 2)
-    return normalize_line({"Description": desc, "Qty": qty,
+    return normalize_line({"Item": item, "Description": desc, "Qty": qty,
                            "Unit Price": price, "Amt": amt}, 1)
 
 
@@ -114,7 +117,7 @@ def apply_lines_to_order(order, lines):
     out["Amt"] = fmt(total)
     first = lines[0]
     out["Description"] = first["Description"]
-    out["Item"] = clean(out.get("Item")) or first["Description"]
+    out["Item"] = first.get("Item") or first["Description"]
     out["Qty"] = first["Qty"]
     out["Unit Price"] = first["Unit Price"]
     if not clean(out.get("General description")):
@@ -145,7 +148,8 @@ def expand_order_rows(order, lines):
     for i, l in enumerate(lines or []):
         n = normalize_line(l, i + 1)
         row = dict(order)
-        row.update({"Item": f"{i + 1}.", "Description": n["Description"],
+        row.update({"Item": n.get("Item") or f"{i + 1}.",
+                    "Description": n["Description"],
                     "Qty": n["Qty"], "Unit Price": n["Unit Price"],
                     "Amt": n["Amt"]})
         out.append(row)

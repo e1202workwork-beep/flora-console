@@ -8,6 +8,7 @@
 import datetime
 
 from date_widgets import clearable_date_input, strip_date_times
+from table_display import display_df, show_table
 
 from workflow_tools import (CONTRACT_COLS, DEPARTMENTS, INBOUND_COLS,
                             inbound_amounts,
@@ -143,6 +144,11 @@ def _edit_expander(ctx, name, df, idx, cols, can_edit, refresh=None):
     if idx is None or not can_edit:
         return
     with st.expander("修改詳情（垂直填寫，改完撳儲存）", expanded=False):
+        # 同表格同一套欄位: 管理欄都顯示（只讀）
+        for c in ("No.", "Transaction ID", "Attachment"):
+            if c in df.columns:
+                st.text_input(c, value=s(df.iloc[idx].get(c)),
+                              key=f"wf_edit_ro_{name}_{idx}_{c}", disabled=True)
         vals = {}
         for c in cols:
             vals[c] = _field(ctx, c, s(df.iloc[idx].get(c)),
@@ -173,6 +179,8 @@ def _add_expander(ctx, name, df, cols, defaults, can_edit, refresh=None):
     if not can_edit:
         return
     with st.expander("＋ 新增一筆", expanded=not len(_rows(df))):
+        st.caption("No. / Transaction ID / Attachment 儲存時自動生成，"
+                   "同表格同一套欄位。")
         vals = {}
         for c in cols:
             vals[c] = _field(ctx, c, defaults.get(c, ""),
@@ -276,11 +284,9 @@ def render_inbound(ctx):
     _summary(ctx, rows, inbound_status,
              ["待老闆批核", "待落PO", "待Supplier Invoice", "待收貨確認",
               "待部門Head批核", "待老闆批核付款", "待付款（Finance）", "已付款"])
-    show = ["申請編號", "供應商", "項目", "數量", "單價", "貨幣", "申請金額",
-            "收貨狀態", "應付金額", "差額待下批", "流程狀態"]
     if rows:
-        st.dataframe(df[[c for c in show if c in df.columns]],
-                     use_container_width=True, hide_index=True)
+        # 同下面表單同一套欄位: 選擇器預設全部
+        show_table(st, df, "wf_inbound", required=INBOUND_COLS)
     idx = _picker(ctx, df, lambda r: f"{s(r.get('申請編號')) or s(r.get('供應商'))}"
                   f"｜{s(r.get('項目'))}｜{inbound_status(r)}", "wf_pick_in", sheet=name)
     proc_edit = ctx["dept_perm"]("Procurement") == "可編輯" or ctx["admin"]
@@ -420,8 +426,7 @@ def render_outbound(ctx):
     rows = _rows(df)
     _summary(ctx, rows, outbound_status, ["待備貨", "備貨中", "已出貨"])
     if rows:
-        st.dataframe(df[[c for c in OUTBOUND_COLS if c in df.columns]],
-                     use_container_width=True, hide_index=True)
+        show_table(st, df, "wf_outbound", required=OUTBOUND_COLS)
     proc_edit = ctx["dept_perm"]("Procurement") == "可編輯" or ctx["admin"]
     if proc_edit:
         with st.expander("由 Sales 訂單帶入備貨通知", expanded=not rows):
@@ -508,16 +513,12 @@ def render_onboard(ctx, admin_view=False):
              ["待部門Head確認Access Right", "待HR開權限",
               "待Admin安排（Cleaning/Stationery/Training）", "入職安排完成"])
     if visible:
-        show = ["員工姓名", "部門", "職位", "到位日期", "所需Access Right",
-                "HR開權限狀態", "Cleaning安排", "Stationery安排",
-                "Training安排", "流程狀態"]
         if hr_view or admin_view:
             vdf = df
         else:
             vdf = df[[s(r.get("部門")) in my_depts and bool(s(r.get("員工姓名")))
                       for r in df.to_dict("records")]]
-        st.dataframe(vdf[[c for c in show if c in vdf.columns]],
-                     use_container_width=True, hide_index=True)
+        show_table(st, vdf, f"wf_onboard_{admin_view}", required=ONBOARD_COLS)
     # 只俾揀自己有權處理嘅行
     def _can_touch(r):
         return (hr_view or admin_view or s(r.get("部門")) in my_depts)
@@ -607,13 +608,10 @@ def render_contracts(ctx, quotation_view=False):
               "待Procurement拎Quotation", "待Admin Review Quotation",
               "待老闆Approval", "待付款（Finance）", "已付款", "生效中"])
     if rows:
-        show = ["合約編號", "事項/合約名稱", "供應商", "到期日", "續約決定",
-                "需要Quotation", "Quotation金額", "應付金額", "貨幣",
-                "付款方式", "流程狀態"]
         vdf = df[[s(r.get("需要Quotation")) == "是"
                   for r in df.to_dict("records")]] if quotation_view else df
-        st.dataframe(vdf[[c for c in show if c in vdf.columns]],
-                     use_container_width=True, hide_index=True)
+        show_table(st, vdf, f"wf_contract_{quotation_view}",
+                   required=CONTRACT_COLS)
     idxs = [i for i, r in enumerate(df.to_dict("records"))
             if s(r.get("事項/合約名稱"))
             and (not quotation_view or s(r.get("需要Quotation")) == "是")]
@@ -726,7 +724,7 @@ def render_payables(ctx):
     c2.metric("待付款總額（各貨幣合計）", fmt(total))
     view = pd.DataFrame([{k: v for k, v in p.items() if not k.startswith("_")}
                          for p in payables])
-    st.dataframe(view, use_container_width=True, hide_index=True)
+    show_table(st, view, "wf_payables")
     st.download_button("⬇ 下載待付款 CSV",
                        data=strip_date_times(view).to_csv(index=False).encode("utf-8-sig"),
                        file_name=f"payables_{today()}.csv", mime="text/csv",

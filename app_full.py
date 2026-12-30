@@ -24,6 +24,7 @@ from llm_qa import (ask_llm, build_effective_question, build_retry_question,
                     strip_clarification_marker)
 from drive_upload import upload_to_drive, drive_configured
 from date_widgets import clearable_date_input, strip_date_times
+from table_display import column_config as _table_column_config, display_df, ensure_columns, show_table
 from mail_merge import batch_merge, filter_orders, load_orders, parse_bulk_orders, row_to_context, validate_orders
 from action_log import append_record, count_cell_changes, make_record, read_records
 import hashlib
@@ -53,7 +54,7 @@ def _new_id():
 
 def ensure_workbench(df):
     """補齊 No.（最前）/ Transaction ID / Attachment（最後）, ID 唯一, 行號重排。"""
-    out = df.copy()
+    out = df.loc[:, ~df.columns.duplicated()].copy()
     for col in MANAGED_COLS:
         if col not in out.columns:
             out[col] = ""
@@ -1225,7 +1226,7 @@ if _show(1):
         order_matches = search_orders_for_query(search_q) if _show(3) else pd.DataFrame()
         if not order_matches.empty:
             st.markdown("**訂單資料** [data/sample_orders.xlsx]")
-            st.dataframe(order_matches, use_container_width=True)
+            display_df(st, order_matches, use_container_width=True)
             for _, row in order_matches.iterrows():
                 ctx = row_to_context(row)
                 st.write(f"{ctx['訂單編號']} — {ctx['客戶名稱']}，金額 ${ctx['金額']}，日期 {ctx['日期']}，狀態 {ctx['狀態']}，Email {ctx['Email']}")
@@ -1246,7 +1247,7 @@ if _show(1):
                 if len(_m): _ws_hits.append((_label,_m))
         for _label,_m in _ws_hits:
             st.markdown(f"**{_label}**：{len(_m)} 行")
-            st.dataframe(_m, use_container_width=True)
+            display_df(st, _m, use_container_width=True)
         if not results and order_matches.empty and not _ws_hits:
             st.info("找不到資料，請嘗試使用關鍵字，或先於「增加知識」頁匯入資料。")
         # AI 問答: Enter 就直接用 AI 答, 唔使再撳掣。答案 cache 住,
@@ -1559,10 +1560,22 @@ if _show(3):
             _dates = pd.to_datetime(_show_df[_date_col], errors="coerce").dt.date
             _show_df = _show_df[(_dates >= _range[0]) & (_dates <= _range[1])]
         st.caption(f"共 {len(_show_df)} 條；㩒表格其中一行，下面即顯示全部詳情。")
-        _cols = [c for c in ["Customer","客戶","Sub","Invoice No.","INV NO.","Invoice Date","訂購日期","Date of INV","Amt","Currency","總額(自動)","總額（自動）","Status","Paid","付款狀態","累計已收","剩餘金額","Paid date","Paid Amount","Payment Method","付款日期","付款金額","付款方法"] if c in _show_df.columns]
-        _event = st.dataframe(strip_date_times(_show_df[_cols] if _cols else _show_df), use_container_width=True,
-                              hide_index=True, on_select="rerun", selection_mode="single-row",
-                              key=f"qtable_{_sd}")
+        # 同銷售表同一套欄位: 選擇器預設全部, 唔再淨係出子集
+        _qlabels = {"Invoice Date": "發票日期", "Customer": "客戶", "Attn": "聯絡人",
+                    "Tel": "電話", "Email": "電郵", "Address": "地址", "Address 2": "地址2",
+                    "Country": "國家/地區", "Delivery Address": "送貨地址",
+                    "Delivery Attn": "送貨聯絡人", "Invoice No.": "發票編號",
+                    "Delivery Note No.": "送貨單編號", "PO No.": "採購單編號",
+                    "General description": "一般描述", "Item": "項目",
+                    "Description": "描述", "Unit Price": "單價", "Qty": "數量",
+                    "Amt": "金額", "Currency": "貨幣", "Payment due": "付款到期日",
+                    "Paid date": "已付日期", "Paid Amount": "已付金額",
+                    "Status": "狀態", "Payment Method": "付款方法"}
+        _req = (["General description", "Item", "Description", "Unit Price",
+                 "Qty", "Amt", "項目名稱"] if _sd == "Sales" else [])
+        _cols, _event = show_table(st, _show_df, f"q_{_sd}",
+                                   label_fn=lambda c: _qlabels.get(str(c), str(c)),
+                                   required=_req, select=True)
         _clicked = None
         try:
             _sel_rows = _event.selection.rows
@@ -1580,17 +1593,18 @@ if _show(3):
             _edit_idx = _clicked if _clicked is not None else list(_show_df.index)[0]
             with st.expander(f"📋 查看全部詳情（只讀）— {_row_label(_edit_idx)}", expanded=True):
                 _detail = _sdf.loc[_edit_idx]
-                st.dataframe(pd.DataFrame({"欄位": list(_detail.index),
-                                           "內容": [str(v or "") for v in _detail.values]}),
-                             use_container_width=True, hide_index=True)
+                display_df(st, pd.DataFrame(
+                    {"欄位": [_qlabels.get(str(c), str(c)) for c in _detail.index],
+                     "內容": [str(v or "")[:10] if _qlabels.get(str(c), str(c)).endswith(("日期", "到期日"))
+                              else str(v or "") for c, v in _detail.items()]}))
                 if _sd == "Sales":
                     from order_lines import lines_by_tx as _lmap_fn, order_lines as _olines, lines_total as _ltotal
                     _lines = _olines(_detail.to_dict(), _lmap_fn(lines_df().to_dict("records")))
                     st.markdown("**訂單明細**")
-                    st.dataframe(pd.DataFrame([{"Description": l["Description"], "Qty": l["Qty"],
-                                                "Unit Price": l["Unit Price"], "Amt": l["Amt"]}
-                                               for l in _lines]),
-                                 use_container_width=True, hide_index=True)
+                    display_df(st, pd.DataFrame([{"項目": l.get("Item", ""),
+                                                "描述": l["Description"], "數量": l["Qty"],
+                                                "單價": l["Unit Price"], "金額": l["Amt"]}
+                                               for l in _lines]))
                     st.caption(f"明細合計：{_ltotal(_lines):,.2f}（訂單總額跟明細合計）")
                 _attachment_downloads(_sd, _detail, f"qatt_{_sd}_{_edit_idx}")
             if _perm("查詢訂單") == "可編輯":
@@ -1607,7 +1621,7 @@ if _show(3):
                 _m4.metric("狀態", _stt["status"])
                 _mine = _rdf[_rdf["Invoice No."].astype(str).str.strip() == _inv_no] if _inv_no else _rdf.iloc[0:0]
                 if len(_mine):
-                    st.dataframe(strip_date_times(_mine[["收款日期","收款金額","貨幣","付款方法","來源","備註"]]),
+                    display_df(st, strip_date_times(_mine[["收款日期","收款金額","貨幣","付款方法","來源","備註"]]),
                                  use_container_width=True, hide_index=True)
                     _del_opts = {f"{r['收款日期']} · {r['收款金額']} · {r['付款方法']}": i
                                  for i, r in _mine.iterrows()}
@@ -2135,6 +2149,12 @@ if _show(7):
                         st.success("公式已套用"); st.rerun()
                     except Exception as _e:
                         st.error(str(_e))
+            if _d == "Sales":
+                # 明細欄同項目名稱係必需欄: 選擇器/表格/表單同一套, 唔可以唔見
+                st.session_state[_key] = ensure_workbench(ensure_columns(
+                    st.session_state[_key],
+                    ["General description", "Item", "Description",
+                     "Unit Price", "Qty", "Amt", "項目名稱"]))
             _all_cols = list(st.session_state[_key].columns)
             if _d == "CRM":
                 _lang_view = st.radio(_tr("內容語言"), ["繁中", "簡中", "英文"], horizontal=True, key="crm_lang_view")
@@ -2368,7 +2388,7 @@ if _show(7):
                 _copy_clicked = _tc2.button("📋 複製成行", key=f"copyrowbtn_{_d}_{_dept_idx}",
                                             help="複製已揀嗰一行做新行，再入去改") if _can_edit_dept and _d != "月結" else False
                 _trash_clicked = _tc3.button("🗑️", key=f"trash_{_d}_{_dept_idx}", help="刪除已揀嗰一行") if _can_edit_dept else False
-                _main_event = st.dataframe(_editor_df, use_container_width=True, hide_index=True,
+                _main_event = display_df(st, _editor_df, label_fn=_col_label,
                                            on_select="rerun", selection_mode="single-row",
                                            key=f"maintable_{_d}_{_dept_idx}")
                 try:
@@ -2550,13 +2570,19 @@ if _show(7):
                         } if _d == "Finance" else {}
                         _grouped = {c for cols in _FIN_GROUPS.values() for c in cols}
                         _groups_done = set()
-                        for _c in sorted([c for c in _edited.columns if c not in MANAGED_COLS], key=lambda c: _ORDER.index(c) if c in _ORDER else 99):
+                        _crm_hide = set(st.session_state.get("crm_hide_cols", [])) if _d == "CRM" else set()
+                        for _c in [c for c in _edited.columns if c not in _crm_hide]:
                             _cur = "" if _vmode == "新增" or not len(_edited) else str(_edited.iloc[int(_row_idx)][_c])
                             if _autofill and _c in _field_src:
                                 _cur = str(_crm_match.get(_field_src[_c]) or "")
                             if _cur in ("None","nan","NaT"): _cur = ""
-                            if _d == "Finance" and _c == "balance":
-                                continue  # 結餘係公式，唔使入
+                            if _c in MANAGED_COLS or (_d == "Finance" and _c == "balance"):
+                                # 管理欄/結餘同表格同一套欄位顯示, 只讀唔改
+                                _vals[_c] = _cur
+                                st.text_input(_col_label(_c), value=_cur,
+                                              key=f"vedit_ro_{_d}_{_vmode}_{_row_idx}_{_c}",
+                                              disabled=True)
+                                continue
                             if _d == "Sales" and _c in ("Item", "Description", "Unit Price", "Qty", "Amt"):
                                 _vals[_c] = _cur  # 明細行編輯器為準, 唔重複入
                                 continue
@@ -2615,22 +2641,27 @@ if _show(7):
                             st.markdown("**訂單明細（每行一個 description，自己價錢）**")
                             st.caption("自由打 description，填數量同單價，金額自動計；加行／刪行喺表入面做。訂單總額 = 明細合計，唔使再打 total。")
                             _cur_order = {} if _vmode == "新增" or not len(_edited) else _edited.iloc[int(_row_idx)].to_dict()
-                            _init_lines = ([{"Description": "", "Qty": 1, "Unit Price": 0}]
+                            _init_lines = ([{"Item": "", "Description": "", "Qty": 1,
+                                             "Unit Price": 0, "Amt": 0}]
                                            if _vmode == "新增" else
                                            _ol2(_cur_order, _lmap2(lines_df().to_dict("records"))))
-                            _line_df = pd.DataFrame([{"Description": l["Description"],
+                            _line_df = pd.DataFrame([{"Item": l.get("Item", ""),
+                                                      "Description": l["Description"],
                                                       "Qty": _safe_num(l["Qty"]) or 1,
-                                                      "Unit Price": _safe_num(l["Unit Price"])}
+                                                      "Unit Price": _safe_num(l["Unit Price"]),
+                                                      "Amt": _safe_num(l["Amt"])}
                                                      for l in _init_lines])
                             _line_key = f"lines_{_vmode}_{_cur_order.get(TX_ID, 'new')}_{_row_idx}"
                             _edited_lines = st.data_editor(
                                 _line_df, num_rows="dynamic", use_container_width=True,
                                 hide_index=True, key=_line_key,
                                 column_config={
-                                    "Description": st.column_config.TextColumn("Description（自由填）"),
-                                    "Qty": st.column_config.NumberColumn("數量 Qty", min_value=0),
-                                    "Unit Price": st.column_config.NumberColumn("單價 Unit Price", min_value=0),
-                                }, disabled=not _can_edit_dept)
+                                    "Item": st.column_config.TextColumn("項目"),
+                                    "Description": st.column_config.TextColumn("描述（自由填）"),
+                                    "Qty": st.column_config.NumberColumn("數量", min_value=0),
+                                    "Unit Price": st.column_config.NumberColumn("單價", min_value=0),
+                                    "Amt": st.column_config.NumberColumn("金額（自動）"),
+                                }, disabled=(["Amt"] if _can_edit_dept else True))
                             _line_records = [_nl2(r, i + 1) for i, r in enumerate(
                                 _edited_lines.fillna("").to_dict("records"))
                                 if str(r.get("Description") or "").strip()
@@ -2638,10 +2669,10 @@ if _show(7):
                             if not _line_records:
                                 _line_records = [_nl2({"Description": "其他", "Qty": 1,
                                                        "Unit Price": _safe_num(_vals.get("Amt"))}, 1)]
-                            st.dataframe(pd.DataFrame([{"Description": l["Description"], "Qty": l["Qty"],
-                                                        "Unit Price": l["Unit Price"], "Amt（自動）": l["Amt"]}
-                                                       for l in _line_records]),
-                                         use_container_width=True, hide_index=True)
+                            display_df(st, pd.DataFrame([{"項目": l.get("Item", ""),
+                                                        "描述": l["Description"], "數量": l["Qty"],
+                                                        "單價": l["Unit Price"], "金額": l["Amt"]}
+                                                       for l in _line_records]))
                             st.caption(f"明細合計（訂單總額）：{_lt2(_line_records):,.2f}")
                         if st.button(_tr("儲存新增") if _vmode == "新增" else _tr("儲存修改"), key=f"vsave_{_d}"):
                             if _d == "Sales" and _line_records is not None:
@@ -2793,7 +2824,7 @@ if _show(7):
                         import io as _iop
                         _pend = ensure_workbench(pd.read_csv(_iop.StringIO(_drp["csv"]), dtype=str).fillna("")) if _drp and _drp.get("csv") else ensure_workbench(pd.DataFrame(columns=["客戶","單號","金額","貨幣","日期","方法","狀態","配對銀行紀錄","備註"]))
                         st.session_state["dept_待確認收款"] = _pend
-                    st.dataframe(strip_date_times(_pend[_pend["狀態"]!="已確認"] if "狀態" in _pend else _pend), use_container_width=True, hide_index=True)
+                    display_df(st, strip_date_times(_pend[_pend["狀態"]!="已確認"] if "狀態" in _pend else _pend), use_container_width=True, hide_index=True)
                     with st.expander("入 Invoice No. 搜尋訂單，再入待確認", expanded=True):
                         from finance_tools import invoice_info as _inv_info2, split_invoice_nos as _split_inv
                         _gen = st.session_state.get("pend_search_gen", 0)
@@ -2904,7 +2935,7 @@ if _show(7):
                                     st.session_state["dept_待確認收款"]=_pend
                                     _ = _drive_worksheet("save_worksheet","待確認收款",_pend.to_csv(index=False))
                                     st.success(f"已確認入賬：銀行總額 {_bank_amt:,.2f}，分攤明細如下")
-                                    st.dataframe(pd.DataFrame(_detail), use_container_width=True, hide_index=True)
+                                    display_df(st, pd.DataFrame(_detail), use_container_width=True, hide_index=True)
                             else:
                                 st.info("暫時未有可配對的銀行入賬紀錄：請先在上面上載／填入 bank statement 的收款行，之後再返嚟配對。")
                 from finance_tools import receivables as _receivables, payroll as _payroll_calc
@@ -2927,7 +2958,7 @@ if _show(7):
                                "按每張訂單金額分攤，明細總和等於銀行總額；供應商嗰邊會將幾張 supplier invoice "
                                "一齊寫返入 supplier invoice no.，明細列明銀行總額同每張單號。")
                     _bs=strip_date_times(_bs)
-                    _bs_edit=st.data_editor(_bs, use_container_width=True, key="bs_editor", disabled=True if not _can_edit_dept else (["balance"] if "balance" in _bs else []))
+                    _bs_edit=st.data_editor(_bs, use_container_width=True, key="bs_editor", column_config=_table_column_config(st, list(_bs.columns), _col_label), disabled=True if not _can_edit_dept else (["balance"] if "balance" in _bs else []))
                     if _can_edit_dept and st.button("配對並儲存（客人改已付／供應商記錄）",key="bs_match"):
                         from finance_tools import report_amount_currency as _rac
                         _all_detail = []
@@ -2974,10 +3005,10 @@ if _show(7):
                                              st.session_state[_key].to_csv(index=False))
                             if _all_detail:
                                 st.success("已配對，invoice 改已付；分攤明細（總和等於銀行總額）：")
-                                st.dataframe(pd.DataFrame(_all_detail), use_container_width=True, hide_index=True)
+                                display_df(st, pd.DataFrame(_all_detail), use_container_width=True, hide_index=True)
                             if _supplier_detail:
                                 st.success("已記錄供應商付款：一筆金額 settle 多張 supplier invoice，明細如下：")
-                                st.dataframe(pd.DataFrame(_supplier_detail), use_container_width=True, hide_index=True)
+                                display_df(st, pd.DataFrame(_supplier_detail), use_container_width=True, hide_index=True)
                         else:
                             st.warning("未有入 Invoice No.，冇配對到任何單")
                     st.download_button(f"報表 {T('download_csv')}",
@@ -2989,7 +3020,7 @@ if _show(7):
                     if _orders_src is None or _orders_src.empty:
                         _orders_src = load_orders(SAMPLE_EXCEL)
                     _rec = _receivables(_orders_src)
-                    st.dataframe(_rec[["訂單編號", "客戶名稱", "金額", "日期", "收款狀態", "已過日數"]],
+                    display_df(st, _rec[["訂單編號", "客戶名稱", "金額", "日期", "收款狀態", "已過日數"]],
                                  use_container_width=True)
                     st.metric(T("unpaid_total"),
                               f"HK${_rec.loc[_rec['收款狀態'] == '未收', '金額'].sum():,.0f}")
@@ -3004,7 +3035,7 @@ if _show(7):
                                           num_rows="dynamic", use_container_width=True, key="payroll_editor")
                     if not _pay.empty:
                         _p = _payroll_calc(_pay)
-                        st.dataframe(_p, use_container_width=True)
+                        display_df(st, _p, use_container_width=True)
                         st.download_button(f"{T('payroll')} {T('download_csv')}",
                                            data=_p.to_csv(index=False).encode("utf-8-sig"),
                                            file_name="payroll.csv", mime="text/csv", key="dl_pay_csv",
@@ -3045,7 +3076,7 @@ if _show(7):
                     _chart = st.session_state["acct_chart"]
                     _acct_names = [str(c.get("科目名稱") or "").strip() for c in _chart if str(c.get("科目名稱") or "").strip()]
                     with st.expander("科目表", expanded=False):
-                        st.dataframe(pd.DataFrame(_chart), use_container_width=True, hide_index=True)
+                        display_df(st, pd.DataFrame(_chart), use_container_width=True, hide_index=True)
                         if _acct_edit:
                             with st.form(key="acct_add_chart", clear_on_submit=True):
                                 _ac1, _ac2, _ac3 = st.columns(3)
@@ -3101,24 +3132,24 @@ if _show(7):
                                + ("借貸平衡 ✓" if _ok_bal else "借貸唔平衡，請檢查手動分錄"))
                     _jdf = pd.DataFrame(_all_rows, columns=_jcols)
                     st.markdown("**分錄日記賬**")
-                    st.dataframe(strip_date_times(_jdf), use_container_width=True, hide_index=True)
+                    display_df(st, strip_date_times(_jdf), use_container_width=True, hide_index=True)
                     st.download_button("⬇ 下載分錄 CSV", data=strip_date_times(_jdf).to_csv(index=False).encode("utf-8-sig"),
                                        file_name="journal.csv", mime="text/csv", key="dl_journal_csv",
                                        on_click=_log_action, args=("下載做賬分錄 CSV", "journal.csv"))
                     _led, _tb_d, _tb_c = _tb(_all_rows, _chart)
                     st.markdown("**總賬／試算表**")
-                    st.dataframe(pd.DataFrame(_led), use_container_width=True, hide_index=True)
+                    display_df(st, pd.DataFrame(_led), use_container_width=True, hide_index=True)
                     st.caption(f"試算表借方 {_tb_d:,.2f}｜貸方 {_tb_c:,.2f}")
                     _inc, _exp, _tinc, _texp, _profit = _pl(_all_rows, _chart)
                     st.markdown("**損益表**")
-                    st.dataframe(pd.DataFrame(_inc + _exp), use_container_width=True, hide_index=True)
+                    display_df(st, pd.DataFrame(_inc + _exp), use_container_width=True, hide_index=True)
                     _pm1, _pm2, _pm3 = st.columns(3)
                     _pm1.metric("收入總額", f"HK${_tinc:,.2f}")
                     _pm2.metric("開支總額", f"HK${_texp:,.2f}")
                     _pm3.metric("盈餘／（虧損）", f"HK${_profit:,.2f}")
                     _assets, _liab, _equity, _bs_profit, _ta, _tl, _te = _bs_acct(_all_rows, _chart)
                     st.markdown("**資產負債表**")
-                    st.dataframe(pd.DataFrame(_assets + _liab + _equity), use_container_width=True, hide_index=True)
+                    display_df(st, pd.DataFrame(_assets + _liab + _equity), use_container_width=True, hide_index=True)
                     _bm1, _bm2, _bm3 = st.columns(3)
                     _bm1.metric("資產總額", f"HK${_ta:,.2f}")
                     _bm2.metric("負債總額", f"HK${_tl:,.2f}")
@@ -3168,25 +3199,25 @@ if _show(6):
         with _d1:
             st.markdown("**應收賬齡（未收款）**")
             _aging_df = pd.DataFrame(_dash["aging"])
-            st.dataframe(_aging_df, use_container_width=True, hide_index=True)
+            display_df(st, _aging_df, use_container_width=True, hide_index=True)
             st.bar_chart(_aging_df.set_index("賬齡")[["金額"]])
             st.markdown("**訂單狀態分佈**")
-            st.dataframe(pd.DataFrame(_dash["status"]), use_container_width=True,
+            display_df(st, pd.DataFrame(_dash["status"]), use_container_width=True,
                          hide_index=True)
         with _d2:
             st.markdown("**Top 10 客戶（開單總額）**")
-            st.dataframe(pd.DataFrame(_dash["top_customers"]),
+            display_df(st, pd.DataFrame(_dash["top_customers"]),
                          use_container_width=True, hide_index=True)
             st.markdown("**支出分類（近 12 個月）**")
             if _dash["expenses"]:
                 _exp_df = pd.DataFrame(_dash["expenses"])
-                st.dataframe(_exp_df, use_container_width=True, hide_index=True)
+                display_df(st, _exp_df, use_container_width=True, hide_index=True)
                 st.bar_chart(_exp_df.set_index("分類")[["金額"]])
             else:
                 st.caption("未有支出紀錄（Finance 報表入咗開支先會顯示）。")
         st.markdown("**逾期發票（金額最大先跟進）**")
         if _dash["overdue"]:
-            st.dataframe(pd.DataFrame(_dash["overdue"]), use_container_width=True,
+            display_df(st, pd.DataFrame(_dash["overdue"]), use_container_width=True,
                          hide_index=True)
         else:
             st.success("冇逾期發票。")
@@ -3194,7 +3225,7 @@ if _show(6):
         with _d3:
             st.markdown("**待付款清單**")
             if _dash["payables"]:
-                st.dataframe(pd.DataFrame(
+                display_df(st, pd.DataFrame(
                     [{k: v for k, v in _p.items() if not k.startswith("_")}
                      for _p in _dash["payables"]]),
                     use_container_width=True, hide_index=True)
@@ -3202,7 +3233,7 @@ if _show(6):
                 st.caption("暫時未有待付款。")
         with _d4:
             st.markdown("**最近訂單**")
-            st.dataframe(pd.DataFrame(_dash["recent"]), use_container_width=True,
+            display_df(st, pd.DataFrame(_dash["recent"]), use_container_width=True,
                          hide_index=True)
         st.divider()
         st.markdown("### 自訂樞紐分析（自己揀欄）")
@@ -3276,7 +3307,7 @@ if _show(6):
             if _out is None or not len(_out):
                 st.info("呢個組合未有數據：換行／列欄位，或者放寬篩選。")
             else:
-                st.dataframe(strip_date_times(_out), use_container_width=True,
+                display_df(st, strip_date_times(_out), use_container_width=True,
                              hide_index=True)
                 if len(_out.columns) == 2 and len(_out) > 2:
                     try:
@@ -3341,7 +3372,7 @@ if _show(5):
         _log_who = st.selectbox("邊個人", ["全部人"] + _log_emails, key="action_log_who")
         _shown_logs = [r for r in _all_logs if _log_who == "全部人" or r["email"] == _log_who][:500]
         if _shown_logs:
-            st.dataframe(pd.DataFrame(_shown_logs), use_container_width=True)
+            display_df(st, pd.DataFrame(_shown_logs), use_container_width=True)
             st.download_button("⬇ 下載操作紀錄 CSV",
                                data=pd.DataFrame(_shown_logs).to_csv(index=False).encode("utf-8-sig"),
                                file_name="action_log.csv", mime="text/csv", key="dl_action_log",
@@ -3359,7 +3390,7 @@ if _show(5):
             st.caption("未有問題報告。用戶喺左邊欄「報告問題」提交之後會喺度出現。")
         else:
             st.caption(f"共 {len(_pr_rows_admin)} 個報告，待處理 {_pr_pending(_pr_rows_admin)} 個。最新喺最底。")
-            st.dataframe(pd.DataFrame(_pr_rows_admin), use_container_width=True, hide_index=True)
+            display_df(st, pd.DataFrame(_pr_rows_admin), use_container_width=True, hide_index=True)
             _pr_labels = [f"{i + 1}. {_r['時間']}｜{_r['用戶']}｜{_r['頁面／部門']}｜{_r['狀態']}｜{_r['問題描述'][:40]}"
                           for i, _r in enumerate(_pr_rows_admin)]
             _pr_pick = st.selectbox("揀報告改狀態", _pr_labels, key="pr_admin_pick")
