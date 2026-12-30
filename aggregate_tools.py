@@ -529,8 +529,7 @@ def _group_answer(items, group, metric, unit="張"):
         elif group == "dept":
             key = _s(_first(row, ("部門", "申請部門", "Department"))) or label
         elif group == "status":
-            key = _s(_first(row, ("Status", "狀態", "流程狀態", "備貨狀態",
-                                  "Paid"))) or "（未填狀態）"
+            key = _s(_first(row, ("付款狀態", "流程狀態", "備貨狀態"))) or "（未填狀態）"
         elif group == "project":
             key = _s(_first(row, ("項目名稱", "項目", "Project Name"))) or "（未填項目）"
         elif group == "currency":

@@ -1571,6 +1571,8 @@ if _show(3):
                     "Amt": "金額", "Currency": "貨幣", "Payment due": "付款到期日",
                     "Paid date": "已付日期", "Paid Amount": "已付金額",
                     "Status": "狀態", "Payment Method": "付款方法"}
+        _show_df = _show_df.drop(columns=[c for c in ("Status", "Paid", "狀態")
+                                          if c in _show_df.columns])
         _req = (["General description", "Item", "Description", "Unit Price",
                  "Qty", "Amt", "項目名稱"] if _sd == "Sales" else [])
         _cols, _event = show_table(st, _show_df, f"q_{_sd}",
@@ -1592,14 +1594,18 @@ if _show(3):
                 return " · ".join(x for x in [f"No. {_no}" if _no else f"第 {_idx + 1} 列", _who, _inv] if x)
             _edit_idx = _clicked if _clicked is not None else list(_show_df.index)[0]
             with st.expander(f"📋 查看全部詳情（只讀）— {_row_label(_edit_idx)}", expanded=True):
-                _detail = _sdf.loc[_edit_idx]
+                _detail = _sdf.loc[_edit_idx].drop(
+                    labels=[c for c in ("Status", "Paid", "狀態")
+                            if c in _sdf.columns])
                 display_df(st, pd.DataFrame(
                     {"欄位": [_qlabels.get(str(c), str(c)) for c in _detail.index],
                      "內容": [str(v or "")[:10] if _qlabels.get(str(c), str(c)).endswith(("日期", "到期日"))
                               else str(v or "") for c, v in _detail.items()]}))
                 if _sd == "Sales":
-                    from order_lines import lines_by_tx as _lmap_fn, order_lines as _olines, lines_total as _ltotal
-                    _lines = _olines(_detail.to_dict(), _lmap_fn(lines_df().to_dict("records")))
+                    from order_lines import collect_order_lines as _collect_fn, lines_total as _ltotal
+                    _lines, _ = _collect_fn(_sdf.loc[_edit_idx].to_dict(),
+                                            lines_df().to_dict("records"),
+                                            _sdf.to_dict("records"))
                     st.markdown("**訂單明細**")
                     display_df(st, pd.DataFrame([{"項目": l.get("Item", ""),
                                                 "描述": l["Description"], "數量": l["Qty"],
@@ -1618,7 +1624,7 @@ if _show(3):
                 _m1.metric("訂單金額", f"{_stt['amount']:,.2f}")
                 _m2.metric("累計已收", f"{_stt['paid']:,.2f}")
                 _m3.metric("剩餘", f"{_stt['remaining']:,.2f}")
-                _m4.metric("狀態", _stt["status"])
+                _m4.metric("付款狀態", _stt["status"])
                 _mine = _rdf[_rdf["Invoice No."].astype(str).str.strip() == _inv_no] if _inv_no else _rdf.iloc[0:0]
                 if len(_mine):
                     display_df(st, strip_date_times(_mine[["收款日期","收款金額","貨幣","付款方法","來源","備註"]]),
@@ -1790,7 +1796,7 @@ if _show(7):
             "Payment due": ("付款到期日","付款到期日","Payment Due","支払期限","결제 기한"),
             "Paid date": ("已付日期","已付日期","Paid Date","支払日","결제일"),
             "Paid Amount": ("已付金額","已付金额","Paid Amount","支払額","결제 금액"),
-            "Status": ("狀態","状态","Status","状態","상태"),
+            "Status": ("付款狀態","付款状态","Payment Status","支払状況","결제 상태"),
             "狀態": ("狀態","状态","Status","状態","상태"),
             "款式": ("款式","款式","Style","様式","스타일"),
             "箱形": ("箱形","箱形","Box Shape","箱形","상자 형태"),
@@ -1811,7 +1817,7 @@ if _show(7):
             "生產單編號": ("生產單編號","生产单编号","Production No.","生産番号","생산 번호"),
             "Remarks": ("備註","备注","Remarks","備考","비고"),
             "備註": ("備註","备注","Remarks","備考","비고"),
-            "Paid": ("已付","已付","Paid","支払済","결제 완료"),
+            "Paid": ("付款狀態","付款状态","Payment Status","支払状況","결제 상태"),
             "簡稱": ("簡稱","简称","Short Name","略称","약칭"),
             "客戶名稱": ("客戶名稱","客户名称","Customer Name","顧客名","고객명"),
             "中文公司名稱": ("中文公司名稱","中文公司名称","Chinese Company Name","中国語会社名","중국어 회사명"),
@@ -2155,6 +2161,17 @@ if _show(7):
                     st.session_state[_key],
                     ["General description", "Item", "Description",
                      "Unit Price", "Qty", "Amt", "項目名稱"]))
+            if _d in ("Sales", "Sales棺材") and len(st.session_state[_key]):
+                from pivot_tools import enrich_payment as _enrich_wb
+                _enriched = _enrich_wb(st.session_state[_key],
+                                       receipts_df().to_dict("records"))
+                for _sc in ("Status", "Paid"):
+                    if _sc in st.session_state[_key].columns:
+                        st.session_state[_key][_sc] = _enriched["付款狀態"].values
+                # 只保留一個付款狀態: 虛擬欄唔入儲存表, 舊欄顯示名已改付款狀態
+                st.session_state[_key] = st.session_state[_key].drop(
+                    columns=[c for c in ("付款狀態", "累計已收", "剩餘金額")
+                             if c in st.session_state[_key].columns])
             _all_cols = list(st.session_state[_key].columns)
             if _d == "CRM":
                 _lang_view = st.radio(_tr("內容語言"), ["繁中", "簡中", "英文"], horizontal=True, key="crm_lang_view")
@@ -2293,7 +2310,7 @@ if _show(7):
                 _rows=[]
                 for _r in (st.session_state.get("dept_Sales", pd.DataFrame()).to_dict("records") if "dept_Sales" in st.session_state else []):
                     if str(_r.get("Customer") or "").strip() in ("","None"): continue
-                    _rows.append({"客戶":_r.get("Customer"),"發票單號":_r.get("Invoice No."),"訂單日期":_r.get("Invoice Date"),"發票日期":_r.get("Invoice Date"),"貨幣":_r.get("Currency"),"金額":_r.get("Amt"),"發貨日期":"","已付/未付":__import__("payment_tools").payment_state(_r, __import__("payment_tools").receipts_by_invoice(receipts_df().to_dict("records")))["status"],"聯絡人":_r.get("Attn"),"備註":_r.get("Status")})
+                    _rows.append({"客戶":_r.get("Customer"),"發票單號":_r.get("Invoice No."),"訂單日期":_r.get("Invoice Date"),"發票日期":_r.get("Invoice Date"),"貨幣":_r.get("Currency"),"金額":_r.get("Amt"),"發貨日期":"","已付/未付":__import__("payment_tools").payment_state(_r, __import__("payment_tools").receipts_by_invoice(receipts_df().to_dict("records")))["status"],"聯絡人":_r.get("Attn"),"備註":""})
                 for _r in (st.session_state.get("dept_Sales棺材", pd.DataFrame()).to_dict("records") if "dept_Sales棺材" in st.session_state else []):
                     if str(_r.get("客戶") or "").strip() in ("","None"): continue
                     _rows.append({"客戶":_r.get("客戶"),"發票單號":_r.get("INV NO."),"訂單日期":_r.get("訂購日期"),"發票日期":_r.get("Date of INV"),"貨幣":"HKD","金額":_r.get("總額(自動)"),"發貨日期":_r.get("送貨日期"),"已付/未付":__import__("payment_tools").payment_state(_r, __import__("payment_tools").receipts_by_invoice(receipts_df().to_dict("records")))["status"],"聯絡人":_r.get("聯絡人"),"備註":_r.get("Remarks")})
@@ -2585,6 +2602,19 @@ if _show(7):
                                 continue
                             if _d == "Sales" and _c in ("Item", "Description", "Unit Price", "Qty", "Amt"):
                                 _vals[_c] = _cur  # 明細行編輯器為準, 唔重複入
+                                continue
+                            if _d in ("Sales", "Sales棺材") and _c in ("Status", "Paid"):
+                                # 付款狀態由收款累計推導, 只讀顯示一個, 唔俾人手改到不一致
+                                from payment_tools import payment_state as _ps_form, receipts_by_invoice as _rm_form
+                                _derived = _ps_form(
+                                    _edited.iloc[int(_row_idx)].to_dict()
+                                    if len(_edited) and _vmode == "修改" else {},
+                                    _rm_form(receipts_df().to_dict("records")))["status"] \
+                                    if _vmode == "修改" else "未付"
+                                _vals[_c] = _derived
+                                st.text_input("付款狀態（自動）", value=_derived,
+                                              key=f"vedit_ro_{_d}_{_vmode}_{_row_idx}_{_c}",
+                                              disabled=True)
                                 continue
                             if _c in _grouped:
                                 _gname = next(g for g, cols in _FIN_GROUPS.items() if _c in cols)

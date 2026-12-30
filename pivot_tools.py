@@ -33,7 +33,7 @@ DEFAULT_VIEWS = [
      "col": NONE, "value": "Amt", "agg": "sum", "filters": []},
     {"name": "客戶未收款", "table": "Sales", "row": "Customer",
      "col": NONE, "value": "剩餘金額", "agg": "sum", "filters": []},
-    {"name": "訂單狀態分佈", "table": "Sales", "row": "Status",
+    {"name": "付款狀態分佈", "table": "Sales", "row": "付款狀態",
      "col": "Currency", "value": "Amt", "agg": "sum", "filters": []},
     {"name": "每月已收款", "table": "收款紀錄", "row": "收款日期·年月",
      "col": NONE, "value": "收款金額", "agg": "sum", "filters": []},
@@ -206,4 +206,8 @@ def enrich_payment(df, receipts_rows=None):
     out["累計已收"] = [s["paid"] for s in states]
     out["剩餘金額"] = [s["remaining"] for s in states]
     out["付款狀態"] = [s["status"] for s in states]
+    # 舊狀態欄唔再信舊值: 一律覆寫做推導付款狀態, 全 app 一致唔重複唔矛盾
+    for _legacy in ("Status", "Paid", "狀態"):
+        if _legacy in out.columns:
+            out[_legacy] = out["付款狀態"]
     return out
