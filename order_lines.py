@@ -1,0 +1,176 @@
+"""Sales order 明細行: 一張單多行 description, 每行自己價錢。
+
+訂單表 (Sales) 係表頭, Amt 係明細合計快取, 查詢/總覽/收款照舊用 Amt,
+總額唔變。真源係 Drive「訂單明細」表, 以訂單 Transaction ID 綁定
+(改 Invoice No. 唔會甩), Invoice No./Customer/日期/貨幣係快取方便查詢。
+舊單未有明細: 用舊 Description/Item + Qty + Unit Price 合成一行,
+冇 description 就「其他」帶原總額, 唔會唔見數; 儲存嗰陣自動遷移成明細。
+"""
+import math
+import re
+from collections import defaultdict
+
+LINE_TABLE = "訂單明細"
+LINE_COLS = ["訂單Transaction ID", "Invoice No.", "Customer", "Invoice Date",
+             "Currency", "行號", "Description", "Qty", "Unit Price", "Amt",
+             "來源", "備註"]
+
+
+def clean(v):
+    s = "" if v is None else str(v).strip()
+    return "" if s.lower() in ("nan", "nat", "none", "<na>") else s
+
+
+def num(v):
+    s = clean(v).replace(",", "")
+    s = re.sub(r"^(HKD|USD|RMB|CNY|JPY|EUR|HK\$|\$)\s*", "", s, flags=re.I)
+    try:
+        x = float(s or 0)
+    except (TypeError, ValueError):
+        return 0.0
+    return x if math.isfinite(x) else 0.0
+
+
+def fmt(v):
+    return f"{round(num(v), 2):,.2f}"
+
+
+def qty_fmt(v):
+    q = num(v)
+    return f"{q:g}" if q else ""
+
+
+def line_amount(line):
+    """每行金額 = Qty x Unit Price; 冇單價先用儲存 Amt (舊單遷移)。"""
+    qty, price = num(line.get("Qty")), num(line.get("Unit Price"))
+    if price:
+        return round((qty or 1) * price, 2)
+    return round(num(line.get("Amt")), 2)
+
+
+def normalize_line(line, idx=1):
+    qty = num(line.get("Qty")) or 1
+    price = num(line.get("Unit Price"))
+    amt = line_amount(line)
+    if not price and amt:
+        price = round(amt / qty, 2)
+    return {
+        "行號": str(idx),
+        "Description": clean(line.get("Description")) or clean(line.get("描述"))
+                       or clean(line.get("Item")) or "其他",
+        "Qty": qty_fmt(qty),
+        "Unit Price": fmt(price) if price else "",
+        "Amt": fmt(amt) if amt else "0.00",
+    }
+
+
+def legacy_line(order):
+    """舊單一行遷移: 有 description 用返, 冇就「其他」帶原總額。"""
+    desc = clean(order.get("Description")) or clean(order.get("Item")) \
+        or clean(order.get("General description")) or "其他"
+    qty = num(order.get("Qty")) or 1
+    price = num(order.get("Unit Price"))
+    amt = num(order.get("Amt")) or num(order.get("金額")) or num(order.get("Total"))
+    if not amt and price:
+        amt = round(qty * price, 2)
+    if not price and amt:
+        price = round(amt / qty, 2)
+    return normalize_line({"Description": desc, "Qty": qty,
+                           "Unit Price": price, "Amt": amt}, 1)
+
+
+def lines_by_tx(rows):
+    out = defaultdict(list)
+    for r in rows or []:
+        tx = clean(r.get("訂單Transaction ID")) or clean(r.get("Transaction ID"))
+        if not tx:
+            continue
+        out[tx].append(r)
+    for tx in out:
+        out[tx].sort(key=lambda r: num(r.get("行號")) or 999)
+    return dict(out)
+
+
+def order_lines(order, lines_map=None):
+    """回傳呢張單嘅明細 (normalized); 未有明細就舊單合成一行。"""
+    tx = clean(order.get("Transaction ID"))
+    rows = list((lines_map or {}).get(tx) or [])
+    if rows:
+        return [normalize_line(r, i + 1) for i, r in enumerate(rows)]
+    return [legacy_line(order)]
+
+
+def lines_total(lines):
+    return round(sum(line_amount(l) for l in lines or []), 2)
+
+
+def apply_lines_to_order(order, lines):
+    """明細合計寫返表頭快取: Amt=合計, Description/Qty/Unit Price=第一行
+    (兼容舊查詢/CSV), General description 冇就用第一行。回傳新 dict。"""
+    lines = [normalize_line(l, i + 1) for i, l in enumerate(lines or [])] \
+        or [legacy_line(order)]
+    out = dict(order)
+    total = lines_total(lines)
+    out["Amt"] = fmt(total)
+    first = lines[0]
+    out["Description"] = first["Description"]
+    out["Item"] = clean(out.get("Item")) or first["Description"]
+    out["Qty"] = first["Qty"]
+    out["Unit Price"] = first["Unit Price"]
+    if not clean(out.get("General description")):
+        out["General description"] = first["Description"]
+    return out, lines, total
+
+
+def line_rows_for_table(order, lines, source="手動輸入"):
+    """明細寫入「訂單明細」表嘅行 (連表頭快取)。"""
+    tx = clean(order.get("Transaction ID"))
+    rows = []
+    for i, l in enumerate(lines or []):
+        n = normalize_line(l, i + 1)
+        rows.append({
+            "訂單Transaction ID": tx,
+            "Invoice No.": clean(order.get("Invoice No.")),
+            "Customer": clean(order.get("Customer")) or clean(order.get("客戶")),
+            "Invoice Date": clean(order.get("Invoice Date"))[:10],
+            "Currency": clean(order.get("Currency")) or "HKD",
+            **n, "來源": source, "備註": "",
+        })
+    return rows
+
+
+def expand_order_rows(order, lines):
+    """Invoice/送貨單用: 表頭欄位 + 每行明細欄位, 一行一個 item。"""
+    out = []
+    for i, l in enumerate(lines or []):
+        n = normalize_line(l, i + 1)
+        row = dict(order)
+        row.update({"Item": f"{i + 1}.", "Description": n["Description"],
+                    "Qty": n["Qty"], "Unit Price": n["Unit Price"],
+                    "Amt": n["Amt"]})
+        out.append(row)
+    return out or [dict(order)]
+
+
+def product_sales(orders, line_rows, period_ok=None):
+    """按 Description 彙總銷售: {desc: {amount, qty, orders, currency}}。
+    未有明細嘅舊單用合成一行計, 總額同訂單表對得返。"""
+    lmap = lines_by_tx(line_rows)
+    agg = {}
+    for order in orders or []:
+        if period_ok is not None and not period_ok(order):
+            continue
+        cur = (clean(order.get("Currency")) or "HKD").upper()
+        for l in order_lines(order, lmap):
+            desc = l["Description"]
+            a = agg.setdefault(desc, {"amount": 0.0, "qty": 0.0, "lines": 0,
+                                      "currency": cur, "invoices": set()})
+            a["amount"] = round(a["amount"] + line_amount(l), 2)
+            a["qty"] += num(l["Qty"]) or 1
+            a["lines"] += 1
+            inv = clean(order.get("Invoice No."))
+            if inv:
+                a["invoices"].add(inv)
+    for a in agg.values():
+        a["orders"] = len(a.pop("invoices"))
+    return agg

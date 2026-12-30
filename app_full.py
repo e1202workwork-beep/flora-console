@@ -520,6 +520,41 @@ def save_receipts(df):
                             st.session_state["dept_收款紀錄"].to_csv(index=False))
 
 
+def lines_df():
+    from order_lines import LINE_COLS
+    df = load_dept_df("訂單明細")
+    for c in LINE_COLS:
+        if c not in df.columns:
+            df[c] = ""
+    return df
+
+
+def save_lines(df):
+    st.session_state["dept_訂單明細"] = ensure_workbench(df)
+    return _drive_worksheet("save_worksheet", "訂單明細",
+                            st.session_state["dept_訂單明細"].to_csv(index=False))
+
+
+def replace_order_lines(order, lines, source="手動輸入"):
+    """呢張單嘅明細整批取代 (舊單遷移/修改都行呢度), 其他單唔郁。"""
+    from order_lines import line_rows_for_table
+    tx = str(order.get(TX_ID) or "").strip()
+    df = lines_df().copy()
+    if tx and "訂單Transaction ID" in df.columns:
+        df = df[df["訂單Transaction ID"].astype(str).str.strip() != tx]
+    new_rows = line_rows_for_table(order, lines, source)
+    if new_rows:
+        df = pd.concat([df, pd.DataFrame(new_rows)], ignore_index=True)
+    return save_lines(df)
+
+
+def delete_order_lines(tx):
+    df = lines_df().copy()
+    if "訂單Transaction ID" in df.columns:
+        df = df[df["訂單Transaction ID"].astype(str).str.strip() != str(tx).strip()]
+    return save_lines(df)
+
+
 def append_receipts(new_rows):
     """每筆收款獨立一行入收款紀錄表; 舊 Paid Amount 未有明細先遷移一筆。"""
     df = receipts_df().copy()
@@ -1548,6 +1583,15 @@ if _show(3):
                 st.dataframe(pd.DataFrame({"欄位": list(_detail.index),
                                            "內容": [str(v or "") for v in _detail.values]}),
                              use_container_width=True, hide_index=True)
+                if _sd == "Sales":
+                    from order_lines import lines_by_tx as _lmap_fn, order_lines as _olines, lines_total as _ltotal
+                    _lines = _olines(_detail.to_dict(), _lmap_fn(lines_df().to_dict("records")))
+                    st.markdown("**訂單明細**")
+                    st.dataframe(pd.DataFrame([{"Description": l["Description"], "Qty": l["Qty"],
+                                                "Unit Price": l["Unit Price"], "Amt": l["Amt"]}
+                                               for l in _lines]),
+                                 use_container_width=True, hide_index=True)
+                    st.caption(f"明細合計：{_ltotal(_lines):,.2f}（訂單總額跟明細合計）")
                 _attachment_downloads(_sd, _detail, f"qatt_{_sd}_{_edit_idx}")
             if _perm("查詢訂單") == "可編輯":
                 st.markdown("**修改付款資料（收款紀錄明細）**")
@@ -2002,6 +2046,13 @@ if _show(7):
                     # 上載完全取代原有: 唔合併、唔保留舊行、系統有但 CSV 冇嘅欄唔保留
                     st.session_state[_key] = replace_from_upload(_new); st.session_state.pop(f"editor_{_d}", None)
                     _saved = _drive_worksheet("save_worksheet", _d, st.session_state[_key].to_csv(index=False))
+                    if _d == "Sales":
+                        # 上載完全取代: 明細跟上載行重新遷移, 唔留舊明細對錯數
+                        from order_lines import legacy_line as _legacy_up, line_rows_for_table as _lrows_up
+                        _all_lines = []
+                        for _orow in st.session_state[_key].to_dict("records"):
+                            _all_lines += _lrows_up(_orow, [_legacy_up(_orow)], "CSV上載遷移")
+                        save_lines(pd.DataFrame(_all_lines))
                     _log_action(f"上載 {_d} CSV（完全取代）", f"{_up.name} | {len(st.session_state[_key])} 行")
                     if _saved and _saved.get("ok"):
                         st.success(f"{_up.name}: 已完全取代，共 {len(st.session_state[_key])} 行")
@@ -2331,9 +2382,12 @@ if _show(7):
             if _fin_report and _trash_clicked and st.session_state.get(f"clicked_row_{_d}"):
                 _del_idx = int(st.session_state[f"clicked_row_{_d}"]) - 1
                 if 0 <= _del_idx < len(st.session_state[_key]):
+                    _del_tx = str(st.session_state[_key].iloc[_del_idx].get(TX_ID, "") or "")
                     st.session_state[_key] = ensure_workbench(
                         st.session_state[_key].drop(st.session_state[_key].index[_del_idx]).reset_index(drop=True))
                     _ = _drive_worksheet("save_worksheet", _d, st.session_state[_key].to_csv(index=False))
+                    if _d == "Sales" and _del_tx:
+                        delete_order_lines(_del_tx)
                     _log_action(f"{_d} 刪除一行", f"第 {_del_idx + 1} 行")
                     st.session_state.pop(f"clicked_row_{_d}", None)
                     st.success("已刪除嗰一行"); st.rerun()
@@ -2344,8 +2398,14 @@ if _show(7):
                     _src_idx = int(st.session_state[f"clicked_row_{_d}"]) - 1
                     _copied, _new_idx = duplicate_row(st.session_state[_key], _src_idx)
                     if _new_idx >= 0:
+                        _src_order = st.session_state[_key].iloc[_src_idx].to_dict()
                         st.session_state[_key] = _copied
                         _drive_worksheet("save_worksheet", _d, _copied.to_csv(index=False))
+                        if _d == "Sales":
+                            from order_lines import lines_by_tx as _lmap_cp, order_lines as _ol_cp
+                            replace_order_lines(_copied.iloc[_new_idx].to_dict(),
+                                                _ol_cp(_src_order, _lmap_cp(lines_df().to_dict("records"))),
+                                                "複製訂單")
                         _log_action(f"{_d} 複製成行", f"第 {_src_idx + 1} 行 -> 第 {_new_idx + 1} 行")
                         # 跳去新行垂直修改, 清走舊表單暫存避免顯示舊值
                         st.session_state[f"clicked_row_{_d}"] = _new_idx + 1
@@ -2497,6 +2557,9 @@ if _show(7):
                             if _cur in ("None","nan","NaT"): _cur = ""
                             if _d == "Finance" and _c == "balance":
                                 continue  # 結餘係公式，唔使入
+                            if _d == "Sales" and _c in ("Item", "Description", "Unit Price", "Qty", "Amt"):
+                                _vals[_c] = _cur  # 明細行編輯器為準, 唔重複入
+                                continue
                             if _c in _grouped:
                                 _gname = next(g for g, cols in _FIN_GROUPS.items() if _c in cols)
                                 if _gname in _groups_done:
@@ -2545,15 +2608,63 @@ if _show(7):
                         if _d == "Sales棺材":
                             _u,_t,_w = casket_total(_vals)
                             if _u: st.caption(f"單價（自動）: {_u:,.0f}　總額（自動）: {_t:,.0f}")
+                        _line_records = None
+                        if _d == "Sales":
+                            from order_lines import (lines_by_tx as _lmap2, order_lines as _ol2,
+                                                     lines_total as _lt2, normalize_line as _nl2)
+                            st.markdown("**訂單明細（每行一個 description，自己價錢）**")
+                            st.caption("自由打 description，填數量同單價，金額自動計；加行／刪行喺表入面做。訂單總額 = 明細合計，唔使再打 total。")
+                            _cur_order = {} if _vmode == "新增" or not len(_edited) else _edited.iloc[int(_row_idx)].to_dict()
+                            _init_lines = ([{"Description": "", "Qty": 1, "Unit Price": 0}]
+                                           if _vmode == "新增" else
+                                           _ol2(_cur_order, _lmap2(lines_df().to_dict("records"))))
+                            _line_df = pd.DataFrame([{"Description": l["Description"],
+                                                      "Qty": _safe_num(l["Qty"]) or 1,
+                                                      "Unit Price": _safe_num(l["Unit Price"])}
+                                                     for l in _init_lines])
+                            _line_key = f"lines_{_vmode}_{_cur_order.get(TX_ID, 'new')}_{_row_idx}"
+                            _edited_lines = st.data_editor(
+                                _line_df, num_rows="dynamic", use_container_width=True,
+                                hide_index=True, key=_line_key,
+                                column_config={
+                                    "Description": st.column_config.TextColumn("Description（自由填）"),
+                                    "Qty": st.column_config.NumberColumn("數量 Qty", min_value=0),
+                                    "Unit Price": st.column_config.NumberColumn("單價 Unit Price", min_value=0),
+                                }, disabled=not _can_edit_dept)
+                            _line_records = [_nl2(r, i + 1) for i, r in enumerate(
+                                _edited_lines.fillna("").to_dict("records"))
+                                if str(r.get("Description") or "").strip()
+                                or _safe_num(r.get("Unit Price"))]
+                            if not _line_records:
+                                _line_records = [_nl2({"Description": "其他", "Qty": 1,
+                                                       "Unit Price": _safe_num(_vals.get("Amt"))}, 1)]
+                            st.dataframe(pd.DataFrame([{"Description": l["Description"], "Qty": l["Qty"],
+                                                        "Unit Price": l["Unit Price"], "Amt（自動）": l["Amt"]}
+                                                       for l in _line_records]),
+                                         use_container_width=True, hide_index=True)
+                            st.caption(f"明細合計（訂單總額）：{_lt2(_line_records):,.2f}")
                         if st.button(_tr("儲存新增") if _vmode == "新增" else _tr("儲存修改"), key=f"vsave_{_d}"):
+                            if _d == "Sales" and _line_records is not None:
+                                from order_lines import apply_lines_to_order as _apply_lines
+                                _vals, _line_records, _ltotal = _apply_lines(_vals, _line_records)
                             if _vmode == "新增":
                                 st.session_state[_key] = ensure_workbench(pd.concat([st.session_state[_key], pd.DataFrame([_vals])], ignore_index=True))
+                                _saved_idx = len(st.session_state[_key]) - 1
                             else:
                                 for _c, _v in _vals.items():
-                                    st.session_state[_key].iloc[int(_row_idx), st.session_state[_key].columns.get_loc(_c)] = _v
+                                    if _c in st.session_state[_key].columns:
+                                        st.session_state[_key].iloc[int(_row_idx), st.session_state[_key].columns.get_loc(_c)] = _v
+                                _saved_idx = int(_row_idx)
                             _drive_worksheet("save_worksheet", _d, st.session_state[_key].to_csv(index=False))
+                            if _d == "Sales" and _line_records is not None:
+                                replace_order_lines(st.session_state[_key].iloc[_saved_idx].to_dict(),
+                                                    _line_records)
                             _log_action(f"{_d} 垂直{_vmode}一列", "")
-                            st.session_state.pop(f"editor_{_d}", None); st.success("已儲存"); st.rerun()
+                            st.session_state.pop(f"editor_{_d}", None)
+                            for _lk in [k for k in list(st.session_state.keys())
+                                        if k.startswith("lines_新增_")]:
+                                st.session_state.pop(_lk, None)
+                            st.success("已儲存"); st.rerun()
             if _d in ("Sales", "Sales棺材") and len(_edited):
                 st.markdown("**" + _ui("gen_docs") + "**")
                 _inv_key = "Invoice No." if _d == "Sales" else "INV NO."
@@ -2569,7 +2680,12 @@ if _show(7):
                 else:
                     _group = _edited.iloc[[int(_doc_row) - 1]]
                 _rows = _group.to_dict("records")
-                st.caption(f"此訂單共 {len(_rows)} 行（與 {_inv_key} 自動合併）"
+                if _d == "Sales":
+                    from order_lines import (lines_by_tx as _lmap3, order_lines as _ol3,
+                                             expand_order_rows as _expand3)
+                    _lmap = _lmap3(lines_df().to_dict("records"))
+                    _rows = [r for _o in _rows for r in _expand3(_o, _ol3(_o, _lmap))]
+                st.caption(f"此訂單共 {len(_rows)} 行明細（與 {_inv_key} 自動合併）"
                            if _inv_val else "未填單號，只使用已選擇的一行")
                 if _d == "Sales棺材":
                     # 中轉站資料入埋 invoice 行, 唔好淨係送貨單先有

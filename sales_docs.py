@@ -421,9 +421,22 @@ def fill_invoice_template(template_bytes, rows, customer=None, dept="Sales棺材
         # 其他部門 template: {{欄名}} 同常用別名標記填入第一行資料
         row = rows[0] if rows else {}
         aliases = dict(row)
+        _total_lines = sum(service_line_amount(r) for r in rows)
+        _detail_text = "\n".join(
+            f"{i}. {_s(r, 'Description')}  x{_s(r, 'Qty') or '1'}  "
+            f"@ {_money(_num(_s(r, 'Unit Price')))}  = {_money(service_line_amount(r))}"
+            for i, r in enumerate(rows, 1))
         aliases.update({"客戶": _s(row, "Customer", "客戶"),
                         "發票編號": _s(row, "Invoice No.", "INV NO."),
-                        "發票日期": _s(row, "Invoice Date", "Date of INV")})
+                        "發票日期": _s(row, "Invoice Date", "Date of INV"),
+                        "明細": _detail_text, "明細行": _detail_text,
+                        "訂單明細": _detail_text, "Description明細": _detail_text,
+                        "總額": f"{_total_lines:,.2f}", "Total": f"{_total_lines:,.2f}",
+                        "Amt": f"{_total_lines:,.2f}"})
+        for i, r in enumerate(rows, 1):
+            for _k in ("Description", "Qty", "Unit Price", "Amt", "Item"):
+                aliases[f"{_k}{i}"] = _s(r, _k)
+                aliases[f"{_k}_{i}"] = _s(r, _k)
         for ws in wb.worksheets:
             for cells in ws.iter_rows():
                 for cell in cells:
@@ -432,6 +445,12 @@ def fill_invoice_template(template_bytes, rows, customer=None, dept="Sales棺材
                         for key, value in aliases.items():
                             text = text.replace("{{" + str(key) + "}}", str(value or ""))
                         cell.value = text
+                        if "\n" in text:
+                            from copy import copy as _copy
+                            _al = _copy(cell.alignment)
+                            _al.wrap_text = True
+                            _al.vertical = "top"
+                            cell.alignment = _al
         total = sum(service_line_amount(r) for r in rows)
     out = _io.BytesIO()
     wb.save(out)

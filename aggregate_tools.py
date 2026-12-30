@@ -231,7 +231,17 @@ def _fmt(cur, v):
 
 
 # ---- 分類 ----
+_PRODUCT_WORDS = ("產品銷售", "貨品銷售", "邊樣產品", "邊種產品", "邊款產品",
+                  "邊樣貨", "邊種貨", "賣得最多", "賣得最好", "最好賣",
+                  "按產品", "每樣產品", "每個產品", "產品排名", "貨品排名",
+                  "description銷售", "按description", "每樣貨", "邊樣賣",
+                  "product sales", "best selling", "best-selling",
+                  "top product", "by product", "by description")
+
+
 def _entity(s):
+    if _has(s, _PRODUCT_WORDS):
+        return "product"
     if _has(s, W["pending_receipt"]):
         return "pending_receipt"
     if _has(s, W["inventory"]):
@@ -291,6 +301,7 @@ def _entity(s):
 
 
 _TABLES = {
+    "product": ["Sales", "訂單明細"],
     "pending_receipt": ["待確認收款"],
     "inventory": ["Procurement", "Procurement入貨"],
     "onboarding": ["HR入職"],
@@ -315,7 +326,7 @@ TABLE_DEPT = {
     "Procurement入貨": "Procurement", "Procurement出貨": "Procurement",
     "Procurement": "Procurement", "HR入職": "HR", "HR": "HR",
     "Admin合約": "Admin", "Admin": "Admin", "Marketing": "Marketing",
-    "收款紀錄": "Finance",
+    "收款紀錄": "Finance", "訂單明細": "Sales",
 }
 
 
@@ -332,7 +343,8 @@ def _intent(s, q):
                 W["contract"] + W["inventory"] + W["onboarding"] +
                 tuple(_EXPENSE_COLS) + _EXPENSE_ALIAS +
                 W["outbound"] + W["marketing"] + W["staff"] +
-                W["customer"] + W["supplier"] + W["casket"])
+                W["customer"] + W["supplier"] + W["casket"] +
+                _PRODUCT_WORDS)
 
 
 def needed_tables(q):
@@ -736,6 +748,37 @@ def _detect_col(rows, keywords):
     return None
 
 
+def _product_answer(q, tables, period):
+    """按訂單明細 Description 彙總: 邊樣賣得最多 / 指定產品賣咗幾多。"""
+    from order_lines import product_sales
+    s = _norm(q)
+    orders = tables.get("Sales") or []
+    agg = product_sales(
+        orders, tables.get("訂單明細") or [],
+        period_ok=lambda o: _in_period(_inv_date(o, "sales"), period))
+    head = f"{_period_label(period)}產品銷售（按訂單明細 Description）"
+    if not agg:
+        return f"{head}：HK$0（訂單明細冇紀錄）。（直接計算，唔經 AI。）"
+    # 指定某個 description 就只答佢
+    hit = [d for d in agg if len(d) >= 2 and _norm(d) in s]
+    ranked = sorted(agg.items(), key=lambda kv: -kv[1]["amount"])
+    if hit:
+        desc = max(hit, key=len)
+        a = agg[desc]
+        return (f"{_period_label(period)}「{desc}」賣咗 {_fmt(a['currency'], a['amount'])}，"
+                f"數量 {a['qty']:g}，涉及 {a['orders']} 張單。\n"
+                "（按訂單明細逐行計算，舊單冇明細用原 description／「其他」計，唔經 AI。）")
+    lines = [f"{head}，賣得最多係「{ranked[0][0]}」"
+             f"（{_fmt(ranked[0][1]['currency'], ranked[0][1]['amount'])}）："]
+    for desc, a in ranked[:20]:
+        lines.append(f"- {desc}：{_fmt(a['currency'], a['amount'])}"
+                     f"（數量 {a['qty']:g}，{a['orders']} 張單）")
+    if len(ranked) > 20:
+        lines.append(f"- （其餘 {len(ranked) - 20} 樣略）")
+    lines.append("（按訂單明細逐行計算，舊單冇明細用原 description／「其他」計，唔經 AI。）")
+    return "\n".join(lines)
+
+
 def answer_query(q, tables, today=None):
     """tables: {表名: list[dict]}。答唔到/唔係數字問題回 None。"""
     today = today or date.today()
@@ -749,6 +792,8 @@ def answer_query(q, tables, today=None):
     period = parse_period(q, today)
     metric, group = _metric(s), _group_by(s)
 
+    if entity == "product":
+        return _product_answer(q, tables, period)
     if entity == "orders":
         return _orders_answer(q, tables, period, today)
     if entity in ("expense", "expense_item"):
