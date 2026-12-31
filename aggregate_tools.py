@@ -31,6 +31,8 @@ _S2T = str.maketrans({
     "积": "積", "业": "業", "采": "採", "产": "產", "品": "品", "强": "強", "险": "險", "医": "醫", "疗": "療", "租": "租",
     "运": "運", "输": "輸", "电": "電", "讯": "訊", "办": "辦", "杂": "雜",
     "礼": "禮", "参": "參", "临": "臨", "产": "產", "制": "製", "项": "項",
+    "实": "實", "国": "國", "际": "際", "团": "團", "东": "東", "恒": "恒",
+    "贸": "貿", "华": "華", "兴": "興", "发": "發", "达": "達", "丰": "豐",
 })
 
 
@@ -367,8 +369,15 @@ def _lookup_answer(q, tables):
                 if len(hits) >= 2:
                     return ("【需要揀選】\n你指邊一間？\n" +
                             "\n".join(f"{i+1}. {h}" for i, h in enumerate(hits)))
-    # 訂單號: 完整或裸號碼
-    m = re.search(r"([A-Za-z]{2,}-\d{3,})", q or "")
+    # 訂單號: 先同表入面實際單號全字配對, 未來任何格式 (INV/2027/001 等) 都認得
+    _inv_all = sorted({_s(_first(o, ("Invoice No.", "INV NO.", "單號"))) for o in orders} - {""},
+                      key=len, reverse=True)
+    for _cand in _inv_all:
+        if _cand and _cand.lower() in (q or "").lower():
+            m = type("M", (), {"group": lambda self, i=1, c=_cand: c})()
+            break
+    else:
+        m = re.search(r"([A-Za-z]{1,}[\-/]\d[\w\-/]*\d|[A-Za-z]{2,}-\d{3,}|\d{4}-\d{3,})", q or "")
     bare = re.search(r"(?:查訂單|訂單|invoice)\s*(\d{4,})|(\d{4,})\s*號單", s)
     inv = None
     if m: inv = m.group(1).upper()
@@ -401,16 +410,27 @@ def _lookup_answer(q, tables):
                 return (f"{em.group(0)} 係 {_s(_first(r, ('客戶名稱', 'Customer')))}，"
                         f"聯絡人 {_s(r.get('聯絡人'))}。（由客戶資料表直接查，唔經 AI。）")
         return f"資料入面搵唔到電郵 {em.group(0)} 嘅客戶紀錄。"
-    # 客戶全名查詢
+    # 英文客戶簡稱 (ABC Trading) 唯一命中 -> 當該客戶
     for n in names:
-        if n in q and _has(s, ("電郵", "email", "聯絡", "查客戶", "資料", "訂單")):
+        _words = [w for w in re.findall(r"[A-Za-z]{2,}", n)]
+        if len(_words) >= 2:
+            _short = " ".join(_words[:2]).lower()
+            if _short in s and sum(1 for x in names if " ".join(re.findall(r"[A-Za-z]{2,}", x)[:2]).lower() == _short) == 1:
+                mine = [o for o in orders if _s(_first(o, ("客戶", "Customer", "客戶名稱"))) == n]
+                _lst = "、".join(_s(_first(o, ("Invoice No.", "單號"))) for o in mine) or "冇訂單"
+                return f"{n}：訂單 {len(mine)} 張（{_lst}）。（由客戶資料同訂單表直接查，唔經 AI。）"
+    # 客戶全名查詢 (繁簡通用: 問題同公司名都 normalize 先比)
+    for n in names:
+        if _norm(n) in s and _has(s, ("電郵", "email", "聯絡", "查客戶", "資料", "訂單", "订单")):
             r = next((x for x in crm if _s(_first(x, ("客戶名稱", "Customer"))) == n), {})
             mine = [o for o in orders if _s(_first(o, ("客戶", "Customer", "客戶名稱"))) == n]
+            _lst = "、".join(_s(_first(o, ("Invoice No.", "單號"))) for o in mine)
             return (f"{n}：電郵 {_s(r.get('Email'))}，聯絡人 {_s(r.get('聯絡人'))}，"
-                    f"訂單 {len(mine)} 張。（由客戶資料同訂單表直接查，唔經 AI。）")
+                    f"訂單 {len(mine)} 張" + (f"（{_lst}）" if _lst else "") +
+                    "。（由客戶資料同訂單表直接查，唔經 AI。）")
     # 唔存在嘅公司名
     cm = re.search(r"([\u4e00-\u9fffA-Za-z0-9]{2,}(?:有限公司|公司))", q or "")
-    if cm and not cm.group(1).startswith(("邊", "哪", "哪些")) and cm.group(1) not in names and not any(cm.group(1) in n for n in names):
+    if cm and not cm.group(1).startswith(("邊", "哪", "哪些")) and _norm(cm.group(1)) not in [_norm(n) for n in names] and not any(_norm(cm.group(1)) in _norm(n) for n in names):
         return f"資料入面搵唔到「{cm.group(1)}」嘅紀錄。"
     return None
 
