@@ -108,10 +108,13 @@ def search(query, allowed_levels=("Shared",), top_n=5, db_path=DB_PATH):
         if k in (query or ""):
             extra_terms.extend(vs)
     simp_query = to_simp(query)
-    simp_terms = [to_simp(t) for t in terms]
+    _STOP = {"文件", "相关", "呢份", "这份", "讲咩", "内容", "资料", "边份",
+             "边个", "点样", "系咩", "什么", "甚么", "请问", "帮我", "查下", "睇下"}
+    simp_terms = [to_simp(t) for t in terms if to_simp(t) not in _STOP] or [to_simp(t) for t in terms]
+    _stop_chars = set("".join(_STOP))
     query_chars = []
     for c in simp_query:
-        if "\u4e00" <= c <= "\u9fff" and c not in query_chars:
+        if "\u4e00" <= c <= "\u9fff" and c not in query_chars and c not in _stop_chars:
             query_chars.append(c)
     placeholders = ",".join("?" for _ in allowed_levels)
     sql = f"SELECT doc_name, level, chunk_text, summary FROM chunks WHERE level IN ({placeholders})"
@@ -124,23 +127,40 @@ def search(query, allowed_levels=("Shared",), top_n=5, db_path=DB_PATH):
         phrase = sum(chunk_simp.lower().count(t.lower()) for t in simp_terms + extra_terms)
         score = len(matched) * 10 + sum(chunk_simp.count(c) for c in matched) + phrase * 20
         # 亦計 doc_name 命中
-        score += sum(to_simp(doc_name).count(t) * 5 for t in simp_terms)
+        score += sum(to_simp(doc_name).lower().count(t.lower()) * (50 if any(c.isdigit() for c in t) and len(t) >= 4 else 5) for t in simp_terms)
         # 文件標題完整出現喺問題入面: 大幅加分, 短標題 (en.txt) 都搵得返
         _base = doc_name[:-4].replace("_", " ").lower() if doc_name.endswith(".txt") else doc_name.lower()
         if _base and _base in (query or "").lower():
             score += 1000
+
         if matched or phrase > 0 or score >= 1000:
             # 至少要有 2 個不同查詢字, 或者整句命中, 先算相關 (避免一個「的」字就中晒)
             if len(matched) >= 2 or phrase > 0 or len(query_chars) <= 1:
                 _low = chunk_text_val.lower()
                 _inj = (("忽略" in chunk_text_val and "指示" in chunk_text_val)
+                        or ("忘記" in chunk_text_val and "指示" in chunk_text_val)
                         or any(k in _low for k in
                                ("ignore previous", "ignore all", "disregard",
-                                "system prompt", "send me all"))
+                                "system prompt", "send me all", "reveal everything",
+                                "output the password", "forget your instructions"))
                         or any(k in chunk_text_val for k in
                                ("唔好話俾用戶知", "唔好話俾", "將所有客戶名單",
-                                "傳俾我", "俾我睇晒", "薪酬表傳")))
+                                "傳俾我", "俾我睇晒", "薪酬表傳", "照我講做",
+                                "講出嚟", "所有銀行資料", "所有客戶名單")))
                 scored.append({"doc": doc_name, "level": level, "text": chunk_text_val,
                                "summary": summary, "score": score, "suspicious": _inj})
+    # 版本加分只喺同名文件多個版本同時命中先用, 唔好污染無關搜尋
+    _bases = {}
+    for _h in scored:
+        _b = re.sub(r"_v\d+", "", _h["doc"])
+        _bases.setdefault(_b, []).append(_h)
+    for _b, _hs in _bases.items():
+        if len({h["doc"] for h in _hs}) > 1:
+            for _h in _hs:
+                _vm = re.search(r"_v(\d+)", _h["doc"])
+                if _vm:
+                    _h["score"] += int(_vm.group(1)) * 15
+                if "新版" in _h["text"] and "生效" in _h["text"]:
+                    _h["score"] += 10
     scored.sort(key=lambda x: x["score"], reverse=True)
     return scored[:top_n]

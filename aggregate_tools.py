@@ -141,6 +141,16 @@ def parse_period(q, today=None):
     """(year, month|None) / ('range', from, to) / None=全部期間。"""
     today = today or date.today()
     s = _norm(q)
+    # 無效日期 (13月/2月30日) 要明講, 唔好靜靜跌去全年/嗰個月
+    m = re.search(r"(20\d{2})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*[日號]", s)
+    if m:
+        try:
+            date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+        except ValueError:
+            return ("invalid",)
+    m = re.search(r"(20\d{2})\s*年\s*(\d{1,2})\s*月", s)
+    if m and not 1 <= int(m.group(2)) <= 12:
+        return ("invalid",)
     m = re.search(r"最近\s*(\d+)\s*(日|天|個月|月)", s)
     if m:
         n = int(m.group(1))
@@ -181,7 +191,8 @@ def parse_period(q, today=None):
     if qm:
         qn = qm.group(1) or qm.group(2)
         qn = {"一": 1, "二": 2, "三": 3, "四": 4}.get(qn, qn)
-        y = today.year - 1 if "上年" in s or "去年" in s else today.year
+        _ym = re.search(r"(20\d{2})\s*年", s)
+        y = int(_ym.group(1)) if _ym else (today.year - 1 if "上年" in s or "去年" in s else today.year)
         start = date(y, (int(qn) - 1) * 3 + 1, 1)
         end_m = int(qn) * 3
         end = date(y, end_m, 28) + timedelta(days=4)
@@ -361,7 +372,11 @@ def _lookup_answer(q, tables):
     crm = tables.get("CRM") or []
     names = sorted({_s(_first(r, ("客戶名稱", "Customer", "簡稱"))) for r in crm} - {""})
     # 歧義: 問題提到嘅簡稱同時係多間公司名嘅開頭, 又冇寫全名 -> 列選擇
-    for n in names:
+    # 已經寫咗任何一間全名就唔係歧義 (全名優先, 唔好俾其他相似名誤殺)
+    if any(_norm(n) in s for n in names):
+        pass
+    else:
+     for n in names:
         for L in range(4, len(n)):
             pref = n[:L]
             if pref in q and n not in q:
@@ -527,6 +542,9 @@ def _due_date(row, kind):
 
 
 def _order_mode(s):
+    if _has(s, ("部分付款", "部分收款", "付咗一部分", "俾咗一部分", "找咗一部分",
+                "partially paid", "partial payment")):
+        return "partial"
     if _has(s, W["overdue"]):
         return "overdue"
     if _has(s, W["outstanding"]):
@@ -559,8 +577,10 @@ def _order_items(q, tables, mode, period, today):
                     if _in_period(d, period) and rec["amount"]:
                         items.append((d, rec["amount"], rec["currency"] or _currency(row), row, label))
                 continue
-            elif mode in ("outstanding", "overdue"):
+            elif mode in ("outstanding", "overdue", "partial"):
                 if st["remaining"] <= 0:
+                    continue
+                if mode == "partial" and not (0 < st["paid"] < st["amount"] - 0.005):
                     continue
                 d, amt = _inv_date(row, kind), st["remaining"]
                 if mode == "overdue":
@@ -656,19 +676,37 @@ def _orders_answer(q, tables, period, today):
     return _orders_answer_mode(q, tables, mode, period, today, metric, group)
 
 
+_CUR_WORDS = {"HKD": ("港幣", "hkd", "hk$"), "USD": ("美元", "美金", "usd"),
+              "CNY": ("人民幣", "cny", "rmb"), "EUR": ("歐元", "eur"),
+              "JPY": ("日圓", "日元", "jpy"), "GBP": ("英鎊", "gbp"),
+              "AUD": ("澳元", "aud"), "SGD": ("新加坡元", "星元", "sgd"),
+              "TWD": ("台幣", "twd"), "MOP": ("澳門幣", "mop")}
+
+def _currency_filter(s):
+    """問題指定咗貨幣就只答嗰種, 唔好答埋其他貨幣 (答多)。"""
+    for cur, words in _CUR_WORDS.items():
+        if _has(s, words):
+            return cur
+    return None
+
 def _orders_answer_mode(q, tables, mode, period, today, metric, group):
     s = _norm(q)
     label = {"invoiced": "開單（發票總額）", "received": "收入（已收款）",
-             "outstanding": "未付訂單", "overdue": "逾期未付訂單"}[mode]
+             "outstanding": "未付訂單", "overdue": "逾期未付訂單",
+             "partial": "部分付款訂單仲欠"}[mode]
     items, fallback = _order_items(q, tables, mode, period, today)
     items, who = _name_filter(s, items, ("Customer", "客戶", "客戶名稱"))
+    _cur = _currency_filter(s)
+    if _cur:
+        items = [it for it in items if it[2] == _cur]
     head = f"{_period_label(period)}{who + ' ' if who else ''}{label}"
     basis = {"invoiced": "按發票日期", "received": "按付款日期、已收金額",
              "outstanding": "已開單未收清（部分付款只計剩餘）",
+             "partial": "已收一部分、未收清，只計剩餘",
              "overdue": "未付而且過咗付款到期日（冇到期日紀錄按開單後 30 日計）"}[mode]
     note = "棺材單冇付款日期紀錄嗰陣按發票日期計。" if fallback else ""
     if not items:
-        return f"{head}：HK$0（訂單表入面冇紀錄）。（{basis}，直接計算唔經 AI。{note}）"
+        return f"{head}：{_fmt(_cur or 'HKD', 0)}（訂單表入面冇紀錄）。（{basis}，直接計算唔經 AI。{note}）"
     _wants_list = _has(s, ("邊間", "邊個", "邊啲", "邊張", "邊單", "邊幾",
                            "邊位", "列出", "list", "哪家", "哪些", "哪個",
                            "which", "who", "有邊"))
@@ -689,12 +727,12 @@ def _orders_answer_mode(q, tables, mode, period, today, metric, group):
                     break
                 inv = _s(_first(row, ("Invoice No.", "INV NO.", "單號")))
                 _extra = ""
-                if mode in ("outstanding", "overdue"):
+                if mode in ("outstanding", "overdue", "partial"):
                     from payment_tools import payment_state as _ps, receipts_by_invoice as _rm
                     _st = _ps(row, _rm(tables.get("收款紀錄") or []))
                     if _st["paid"]:
                         _extra = f"（已收 {_fmt(cur, _st['paid'])}／總額 {_fmt(cur, _st['amount'])}，部分付款）"
-                lines.append(f"  - {inv} 剩餘 {_fmt(cur, amt)}{_extra}" if mode in ("outstanding","overdue") else f"  - {inv} {_fmt(cur, amt)}"
+                lines.append(f"  - {inv} 剩餘 {_fmt(cur, amt)}{_extra}" if mode in ("outstanding","overdue","partial") else f"  - {inv} {_fmt(cur, amt)}"
                              f"{'（' + d.isoformat() + '）' if d else ''}")
                 shown += 1
         if len(items) > shown:
@@ -885,6 +923,8 @@ def answer_query(q, tables, today=None):
         return None
     tables = tables or {}
     period = parse_period(q, today)
+    if period == ("invalid",):
+        return "日期無效：冇呢個日期，請檢查年月日再問。"
     metric, group = _metric(s), _group_by(s)
 
     if entity == "product":
