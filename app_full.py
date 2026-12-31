@@ -1437,18 +1437,41 @@ if _show(2):
     if ups:
         import io as _io2, zipfile as _zf
         _files = []
+        # 安全修復 2026-12-31: zip 入面嘅檔案要同直接上載同一套限制 —
+        # 只收支援格式 (唔俾 html/svg/exe 借 zip 入庫), 並限制數量同
+        # 解壓後總大小, 防 zip bomb 一次過塞爆記憶體。
+        _ZIP_OK_EXT = (".pdf", ".docx", ".xlsx", ".csv", ".txt")
+        _ZIP_MAX_FILES = 100
+        _ZIP_MAX_TOTAL = 100 * 1024 * 1024
+        _zip_total = 0
+        _zip_skipped = []
         for _up in ups:
             if _up.name.lower().endswith(".zip"):
                 try:
                     with _zf.ZipFile(_io2.BytesIO(_up.getvalue())) as _z:
-                        for _n in _z.namelist():
+                        for _info in _z.infolist():
+                            _n = _info.filename
                             if _n.endswith("/") or "__MACOSX" in _n:
                                 continue
-                            _files.append((_n.split("/")[-1], _z.read(_n)))
+                            _base = _n.split("/")[-1]
+                            if not _base.lower().endswith(_ZIP_OK_EXT):
+                                _zip_skipped.append(_base)
+                                continue
+                            if (len(_files) >= _ZIP_MAX_FILES
+                                    or _zip_total + _info.file_size > _ZIP_MAX_TOTAL):
+                                _zip_skipped.append(_base + "（超出數量/大小上限）")
+                                continue
+                            _data = _z.read(_n)
+                            _zip_total += len(_data)
+                            _files.append((_base, _data))
                 except Exception as _e:
                     st.warning(f"{_up.name} 解壓失敗: {_e}")
             else:
                 _files.append((_up.name, _up.getvalue()))
+        if _zip_skipped:
+            st.warning("以下 zip 內檔案未入庫（只收 PDF／Word／Excel／txt／csv，"
+                       "最多 100 個、解壓後合共 100MB）: "
+                       + ", ".join(_zip_skipped[:20]))
         st.write(f"共 {len(_files)} 個檔案: " + ", ".join(_n for _n, _ in _files[:20]))
         if st.button("將上載檔案入庫"):
             _ok, _fail = 0, []

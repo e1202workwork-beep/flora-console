@@ -109,9 +109,13 @@ def request_otp(email, folder="confidential", demo_mode=True, lang="繁體中文
             return {"ok": False, "error": f"驗證碼未能寄出：{err}"}
     except Exception as e:
         return {"ok": False, "error": f"驗證碼未能寄出：{e}"}
-    if demo_mode:
+    # 安全修復 2026-12-31: 寄唔到 email 唔可以喺畫面顯示驗證碼,
+    # 唔係任何人打個白名單 email 就攞到 code 解鎖 (等於後門)。
+    # 只有本機開發明確設定 ALLOW_DEMO_OTP=1 先顯示, 正式部署永遠唔顯示。
+    if demo_mode and os.environ.get("ALLOW_DEMO_OTP") == "1":
         return {"ok": True, "demo_code": code, "expires_in_seconds": OTP_TTL_SECONDS}
-    return {"ok": True, "expires_in_seconds": OTP_TTL_SECONDS}
+    _audit("otp_email_not_configured", email, folder, "未設定寄信, 拒絕顯示驗證碼")
+    return {"ok": False, "error": "驗證碼未能寄出：寄信服務未設定，請聯絡管理員"}
 
 
 def verify_otp(email, code, folder="confidential"):
@@ -150,6 +154,12 @@ def verify_otp(email, code, folder="confidential"):
     return {"ok": True, "session_token": token, "email": email, "folders": folders, "expires_in_seconds": SESSION_TTL_SECONDS}
 
 
+# 安全修復 2026-12-31: 無 Secrets 時唔可以用寫死喺公開 repo 嘅字串做簽名 key,
+# 唔係任何人都可以偽造 admin session token。改用每個 process 隨機產生嘅 key:
+# 偽造唔到, 代價只係重啟後要重新登入 (60 分鐘 session 本身唔變)。
+_PROCESS_SIGNING_KEY = secrets.token_bytes(32)
+
+
 def _signing_key():
     try:
         import streamlit as st
@@ -159,7 +169,10 @@ def _signing_key():
                 return str(v).encode()
     except Exception:
         pass
-    return (os.environ.get("APPS_SCRIPT_UPLOAD_TOKEN") or "flora-console").encode()
+    env_key = os.environ.get("APPS_SCRIPT_UPLOAD_TOKEN")
+    if env_key:
+        return env_key.encode()
+    return _PROCESS_SIGNING_KEY
 
 
 def _make_token(email, expires_at):
