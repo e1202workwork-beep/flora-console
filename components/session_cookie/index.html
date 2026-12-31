@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8"></head>
+<body>
+<script>
+// AllDesk session cookie bridge (2026-12-31): 將 session token 存入
+// 瀏覽器 cookie, 唔再放 URL (?s=)。自己寫嘅 component, 唔用第三方套件,
+// 只用 Streamlit 官方 component protocol (postMessage)。
+// Python 傳 args: {action: "read"|"set"|"clear", token: "...", max_age: 3600}
+// 回傳 value: cookie 現值 (無就空字串)。
+var COOKIE_NAME = "alldesk_session";
+
+function send(type, data) {
+  var msg = Object.assign({type: type}, data || {});
+  window.parent.postMessage(msg, "*");
+}
+function readCookie() {
+  var parts = document.cookie ? document.cookie.split(";") : [];
+  for (var i = 0; i < parts.length; i++) {
+    var p = parts[i].trim();
+    if (p.indexOf(COOKIE_NAME + "=") === 0) {
+      try { return decodeURIComponent(p.substring(COOKIE_NAME.length + 1)); }
+      catch (e) { return p.substring(COOKIE_NAME.length + 1); }
+    }
+  }
+  return "";
+}
+function setCookie(token, maxAge) {
+  document.cookie = COOKIE_NAME + "=" + encodeURIComponent(token) +
+    "; path=/; max-age=" + maxAge + "; SameSite=Lax; Secure";
+}
+function clearCookie() {
+  document.cookie = COOKIE_NAME + "=; path=/; max-age=0; SameSite=Lax; Secure";
+}
+window.addEventListener("message", function (event) {
+  var data = event.data || {};
+  if (data.type !== "streamlit:render") return;
+  var args = data.args || {};
+  try {
+    if (args.action === "set" && args.token) {
+      setCookie(args.token, args.max_age || 3600);
+    } else if (args.action === "clear") {
+      clearCookie();
+    }
+  } catch (e) { /* cookie 被瀏覽器拒絕: 回傳空值, app 照行, 只係 refresh 要再登入 */ }
+  send("streamlit:setComponentValue", {value: readCookie()});
+  send("streamlit:setFrameHeight", {height: 0});
+});
+send("streamlit:componentReady", {apiVersion: 1});
+</script>
+</body>
+</html>

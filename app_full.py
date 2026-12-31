@@ -24,6 +24,8 @@ from llm_qa import (ask_llm, build_effective_question, build_retry_question,
                     strip_clarification_marker)
 from drive_upload import upload_to_drive, drive_configured
 from date_widgets import clearable_date_input, strip_date_times
+from csv_safety import csv_download_bytes, unguard_df
+from browser_session import cookie_from_request, render_cookie_bridge
 from table_display import column_config as _table_column_config, display_df, ensure_columns, show_table
 from mail_merge import batch_merge, filter_orders, load_orders, parse_bulk_orders, row_to_context, validate_orders
 from action_log import append_record, count_cell_changes, make_record, read_records
@@ -293,16 +295,30 @@ with _col_title:
 if "session_token" not in st.session_state:
     st.session_state.session_token = None
     st.session_state.email = None
-    # Refresh 唔好自己 log out: 由網址參數還原未過期嘅 session
-    _saved = st.query_params.get("s")
+    # 2026-12-31: session token 搬離 URL, 改存瀏覽器 cookie。
+    # 舊 ?s= link 一律唔再接受 (分享 link 唔等於分享登入), 並清走參數。
+    if "s" in st.query_params:
+        del st.query_params["s"]
+    _saved = cookie_from_request()
     if _saved:
         _chk = check_session(_saved)
         if _chk.get("ok"):
             st.session_state.session_token = _saved
             st.session_state.email = _chk["email"]
-        else:
-            st.query_params.clear()
 
+# Cookie bridge: 登入後寫 cookie / 登出清 cookie / 未登入時補讀還原。
+# component 載入唔到都唔影響 app, 只係 refresh 要重新登入。
+_cookie_action = st.session_state.pop("pending_cookie_action", None)
+if _cookie_action:
+    render_cookie_bridge(_cookie_action[0], _cookie_action[1])
+elif not st.session_state.get("session_token"):
+    _cookie_val = render_cookie_bridge("read")
+    if _cookie_val and _cookie_val != st.session_state.get("blocked_cookie_token"):
+        _chk = check_session(_cookie_val)
+        if _chk.get("ok"):
+            st.session_state.session_token = _cookie_val
+            st.session_state.email = _chk["email"]
+            st.rerun()
 
 
 ACTION_LOG_PATH = os.path.join(BASE, "action.log.jsonl")
@@ -1736,10 +1752,11 @@ if _show(4):
     if st.session_state.session_token:
         if st.button(T("logout")):
             _log_action("登出")
+            st.session_state["blocked_cookie_token"] = st.session_state.session_token
             logout(st.session_state.session_token)
+            st.session_state["pending_cookie_action"] = ("clear", None)
             st.session_state.session_token = None
             st.session_state.email = None
-            st.query_params.clear()
             st.rerun()
     if st.session_state.get("otp_pending"):
         code = st.text_input(T("enter_code"), max_chars=6)
@@ -1749,7 +1766,8 @@ if _show(4):
                 _log_action("登入成功", "解鎖 60 分鐘", email=res["email"])
                 st.session_state.session_token = res["session_token"]
                 st.session_state.email = res["email"]
-                st.query_params["s"] = res["session_token"]
+                st.session_state["pending_cookie_action"] = ("set", res["session_token"])
+                st.session_state.pop("blocked_cookie_token", None)
                 st.session_state.otp_pending = False
                 st.success(f"{_tr('已解鎖 60 分鐘')}: {res['folders']}")
                 st.rerun()
@@ -2055,7 +2073,7 @@ if _show(7):
                 _top1, _top2, _top3 = st.columns(3)
                 _up = None if _demo_mode() else _top1.file_uploader(_tr("上載 CSV"), type=["csv"], key=f"upload_{_d}")
                 _top2.markdown("　")
-                _top2.download_button("⬇ " + _tr("下載 CSV") + " (" + _DL_NAME.get(_d, "worksheet") + ")", use_container_width=True, data=strip_date_times(st.session_state[_key]).to_csv(index=False).encode("utf-8-sig"),
+                _top2.download_button("⬇ " + _tr("下載 CSV") + " (" + _DL_NAME.get(_d, "worksheet") + ")", use_container_width=True, data=csv_download_bytes(strip_date_times(st.session_state[_key])),
                                       file_name=_dl_file(_d), mime="text/csv", key=f"dl_top_{_d}",
                                       on_click=_log_action, args=(f"下載 {_d} CSV", f"{_d}.csv"))
                 if _d == "Finance":
@@ -2085,7 +2103,7 @@ if _show(7):
                     # 全部欄以文字讀入: 數量/單價等數字欄若讀成 integer,
                     # data_editor 嘅 TextColumn 會唔相容而出 StreamlitAPIException
                     # (上載後出 error、refresh 由 Drive 以文字讀返就冇事, 就係呢個原因)
-                    _new = pd.read_csv(_up, dtype=str).fillna("") if _up.name.lower().endswith(".csv") else pd.read_excel(_up, dtype=str).fillna("")
+                    _new = unguard_df(pd.read_csv(_up, dtype=str).fillna("")) if _up.name.lower().endswith(".csv") else unguard_df(pd.read_excel(_up, dtype=str).fillna(""))
                     # 上載完全取代原有: 唔合併、唔保留舊行、系統有但 CSV 冇嘅欄唔保留
                     st.session_state[_key] = replace_from_upload(_new); st.session_state.pop(f"editor_{_d}", None)
                     _saved = _drive_worksheet("save_worksheet", _d, st.session_state[_key].to_csv(index=False))
@@ -2521,7 +2539,7 @@ if _show(7):
                         key=f"attdlrow_{_d}")
                     _attachment_downloads(_d, _edited.loc[_att_idx], f"attdl_{_d}_{_att_idx}")
             if _d not in ("CRM","Sales","Sales棺材","月結") and _fin_report:
-                st.download_button(f"{_d} {T('download_csv')}", data=strip_date_times(_edited).to_csv(index=False).encode("utf-8-sig"),
+                st.download_button(f"{_d} {T('download_csv')}", data=csv_download_bytes(strip_date_times(_edited)),
                                    file_name=_dl_file(_d), mime="text/csv", key=f"dl_{_d}_csv",
                                    on_click=_log_action, args=(f"下載 {_d} CSV", f"{_d}.csv"))
             # 每個工作頁做完都有儲存：儲存此工作頁 = 以而家張表為準（修改/刪除都反映）；
@@ -3085,7 +3103,7 @@ if _show(7):
                         else:
                             st.warning("未有入 Invoice No.，冇配對到任何單")
                     st.download_button(f"報表 {T('download_csv')}",
-                                       data=strip_date_times(_bs).to_csv(index=False).encode("utf-8-sig"),
+                                       data=csv_download_bytes(strip_date_times(_bs)),
                                        file_name="balance_sheet.csv", mime="text/csv", key="dl_bs_csv",
                                        on_click=_log_action, args=("下載報表 CSV", "balance_sheet.csv"))
                     st.subheader(T("receivables"))
@@ -3098,7 +3116,7 @@ if _show(7):
                     st.metric(T("unpaid_total"),
                               f"HK${_rec.loc[_rec['收款狀態'] == '未收', '金額'].sum():,.0f}")
                     st.download_button(f"{T('receivables')} {T('download_csv')}",
-                                       data=strip_date_times(_rec).to_csv(index=False).encode("utf-8-sig"),
+                                       data=csv_download_bytes(strip_date_times(_rec)),
                                        file_name="receivables.csv", mime="text/csv", key="dl_rec_csv",
                                        on_click=_log_action, args=("下載應收 CSV", "receivables.csv"))
                     st.subheader(T("payroll"))
@@ -3110,7 +3128,7 @@ if _show(7):
                         _p = _payroll_calc(_pay)
                         display_df(st, _p, use_container_width=True)
                         st.download_button(f"{T('payroll')} {T('download_csv')}",
-                                           data=_p.to_csv(index=False).encode("utf-8-sig"),
+                                           data=csv_download_bytes(_p),
                                            file_name="payroll.csv", mime="text/csv", key="dl_pay_csv",
                                            on_click=_log_action, args=("下載出糧 CSV", "payroll.csv"))
                         if st.button("儲存出糧表", key="save_payroll"):
@@ -3119,7 +3137,7 @@ if _show(7):
                             st.success(f"已儲存出糧表，共 {len(_pay)} 行")
                         if "saved_payroll" in st.session_state:
                             st.download_button("下載已儲存出糧表 CSV",
-                                               data=st.session_state["saved_payroll"].to_csv(index=False).encode("utf-8-sig"),
+                                               data=csv_download_bytes(st.session_state["saved_payroll"]),
                                                file_name="payroll_saved.csv", mime="text/csv",
                                                key="dl_saved_payroll",
                                                on_click=_log_action,
@@ -3206,7 +3224,7 @@ if _show(7):
                     _jdf = pd.DataFrame(_all_rows, columns=_jcols)
                     st.markdown("**分錄日記賬**")
                     display_df(st, strip_date_times(_jdf), use_container_width=True, hide_index=True)
-                    st.download_button("⬇ 下載分錄 CSV", data=strip_date_times(_jdf).to_csv(index=False).encode("utf-8-sig"),
+                    st.download_button("⬇ 下載分錄 CSV", data=csv_download_bytes(strip_date_times(_jdf)),
                                        file_name="journal.csv", mime="text/csv", key="dl_journal_csv",
                                        on_click=_log_action, args=("下載做賬分錄 CSV", "journal.csv"))
                     _led, _tb_d, _tb_c = _tb(_all_rows, _chart)
@@ -3229,7 +3247,7 @@ if _show(7):
                     _bm3.metric("權益（含本期盈餘）", f"HK${_te:,.2f}")
                     st.caption("資產 = 負債 + 權益" + (" ✓" if abs(_ta - _tl - _te) < 0.005 else "（未平衡：可能未入期初結餘／股本，可用手動分錄補）"))
                     _rep_df = pd.DataFrame(_led)
-                    st.download_button("⬇ 下載試算表／總賬 CSV", data=_rep_df.to_csv(index=False).encode("utf-8-sig"),
+                    st.download_button("⬇ 下載試算表／總賬 CSV", data=csv_download_bytes(_rep_df),
                                        file_name="trial_balance.csv", mime="text/csv", key="dl_tb_csv",
                                        on_click=_log_action, args=("下載試算表 CSV", "trial_balance.csv"))
                 st.divider()
@@ -3389,7 +3407,7 @@ if _show(6):
                         pass
                 st.download_button(
                     "下載呢個總覽 CSV",
-                    data=strip_date_times(_out).to_csv(index=False).encode("utf-8-sig"),
+                    data=csv_download_bytes(strip_date_times(_out)),
                     file_name=f"{_pick if not _is_new else '總覽'}.csv", mime="text/csv",
                     key=f"dl_pv_{_vk}",
                     on_click=_log_action, args=("下載總覽 CSV", _pick))
@@ -3447,7 +3465,7 @@ if _show(5):
         if _shown_logs:
             display_df(st, pd.DataFrame(_shown_logs), use_container_width=True)
             st.download_button("⬇ 下載操作紀錄 CSV",
-                               data=pd.DataFrame(_shown_logs).to_csv(index=False).encode("utf-8-sig"),
+                               data=csv_download_bytes(pd.DataFrame(_shown_logs)),
                                file_name="action_log.csv", mime="text/csv", key="dl_action_log",
                                on_click=_log_action, args=("下載操作紀錄 CSV", _log_who))
         else:

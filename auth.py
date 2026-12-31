@@ -177,7 +177,10 @@ def _signing_key():
 
 def _make_token(email, expires_at):
     import base64
-    payload = f"{email}|{int(expires_at)}"
+    # 2026-12-31: payload 加隨機 jti, 登出時撤銷嗰個 jti,
+    # 舊 token (例如之前分享出去嘅 URL) 登出後即刻失效。
+    # 舊格式 token (無 jti) 一律拒絕, 等於全部舊 URL 登入作廢。
+    payload = f"{email}|{int(expires_at)}|{secrets.token_hex(8)}"
     sig = hmac.new(_signing_key(), payload.encode(), hashlib.sha256).hexdigest()[:32]
     return base64.urlsafe_b64encode(payload.encode()).decode().rstrip("=") + "." + sig
 
@@ -190,9 +193,11 @@ def _parse_token(token):
         expect = hmac.new(_signing_key(), payload.encode(), hashlib.sha256).hexdigest()[:32]
         if not hmac.compare_digest(sig, expect):
             return None
-        email, exp = payload.rsplit("|", 1)
+        email, exp, jti = payload.rsplit("|", 2)
+        if _is_revoked(jti):
+            return None
         return {"email": email, "folders": _whitelist().get(email, []),
-                "expires_at": float(exp)}
+                "expires_at": float(exp), "jti": jti}
     except Exception:
         return None
 
@@ -212,5 +217,50 @@ def check_session(token, folder=None):
             "seconds_left": int(sess["expires_at"] - _now())}
 
 
+# 登出撤銷名單: jti -> 到期時間。記憶體 + 本地檔案雙寫,
+# refresh/rerun 後仍然失效; 重新部署檔案可能被清, 殘餘風險只限
+# 登出後 60 分鐘內又撞正重新部署, 之後 token 本身到期。
+_REVOKED_FILE = os.path.join(BASE_DIR, "revoked_sessions.json")
+_revoked = {}
+
+
+def _load_revoked():
+    global _revoked
+    try:
+        with open(_REVOKED_FILE, encoding="utf-8") as f:
+            data = json.load(f)
+        now = _now()
+        _revoked = {k: v for k, v in data.items() if v > now}
+    except Exception:
+        pass
+    return _revoked
+
+
+def _is_revoked(jti):
+    if jti in _revoked:
+        return True
+    return jti in _load_revoked()
+
+
 def logout(token):
     _sessions.pop(token, None)
+    # 之前 logout 只清記憶體 dict, stateless 簽名 token 仍然有效,
+    # 舊 URL 仲入到。而家撤銷 jti, 登出即刻失效。
+    try:
+        import base64
+        b, sig = token.split(".", 1)
+        payload = base64.urlsafe_b64decode(b + "=" * (-len(b) % 4)).decode()
+        expect = hmac.new(_signing_key(), payload.encode(), hashlib.sha256).hexdigest()[:32]
+        if not hmac.compare_digest(sig, expect):
+            return
+        _email, exp, jti = payload.rsplit("|", 2)
+        _load_revoked()
+        _revoked[jti] = float(exp)
+        try:
+            with open(_REVOKED_FILE, "w", encoding="utf-8") as f:
+                json.dump(_revoked, f)
+        except Exception:
+            pass
+        _audit("logout_session_revoked", _email, None, "登出, session 已撤銷")
+    except Exception:
+        pass

@@ -8,6 +8,7 @@
 import datetime
 
 from date_widgets import clearable_date_input, strip_date_times
+from csv_safety import csv_download_bytes, unguard_df
 from table_display import display_df, show_table
 
 from workflow_tools import (CONTRACT_COLS, DEPARTMENTS, INBOUND_COLS,
@@ -204,7 +205,7 @@ def _csv_tools(ctx, name, df, can_edit):
         if up is not None and st.session_state.get(f"wf_upseen_{name}") != (up.name, up.size):
             st.session_state[f"wf_upseen_{name}"] = (up.name, up.size)
             try:
-                new = pd.read_csv(up, dtype=str).fillna("")
+                new = unguard_df(pd.read_csv(up, dtype=str).fillna(""))
                 for c in SHEETS[name]:
                     if c not in new.columns:
                         new[c] = ""
@@ -213,7 +214,7 @@ def _csv_tools(ctx, name, df, can_edit):
                 st.rerun()
             except Exception as e:
                 st.error(str(e))
-    c2.download_button("⬇ 下載 CSV", data=strip_date_times(df).to_csv(index=False).encode("utf-8-sig"),
+    c2.download_button("⬇ 下載 CSV", data=csv_download_bytes(strip_date_times(df)),
                        file_name=f"{name}_{today()}.csv", mime="text/csv",
                        key=f"wf_dl_{name}")
 
@@ -726,7 +727,7 @@ def render_payables(ctx):
                          for p in payables])
     show_table(st, view, "wf_payables")
     st.download_button("⬇ 下載待付款 CSV",
-                       data=strip_date_times(view).to_csv(index=False).encode("utf-8-sig"),
+                       data=csv_download_bytes(strip_date_times(view)),
                        file_name=f"payables_{today()}.csv", mime="text/csv",
                        key="wf_dl_payables")
     if fin_edit:
