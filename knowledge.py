@@ -56,6 +56,12 @@ def chunk_text(text, size=CHUNK_SIZE, overlap=CHUNK_OVERLAP):
     return chunks
 
 
+def _spaced_simp(text):
+    """簡體化 + 中文字逐字空格, 令 FTS5 unicode61 將每個中文字當一個 token,
+    MATCH 先可以按單字收窄候選 (唔加空格成串中文只係一個 token)。"""
+    return " ".join(to_simp(text or "").lower())
+
+
 def init_db(db_path=DB_PATH):
     conn = sqlite3.connect(db_path)
     conn.execute("""
@@ -63,9 +69,50 @@ def init_db(db_path=DB_PATH):
             doc_name, level, chunk_text, summary, tokenize='unicode61'
         )
     """)
+    # 速度第一期: shadow FTS 表, simp_text 係逐字空格版, search 用 MATCH
+    # 收窄候選先至逐段計分, 唔再全庫掃描。計分邏輯同以前完全一樣。
+    conn.execute("""
+        CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fast USING fts5(
+            doc_name, level, chunk_text, summary, simp_text, simp_plain, simp_doc, tokenize='unicode61'
+        )
+    """)
     conn.execute("CREATE TABLE IF NOT EXISTS docs(doc_name TEXT PRIMARY KEY, level TEXT, source TEXT)")
     conn.commit()
     return conn
+
+
+def _ensure_fast_index(conn):
+    """舊 DB 冇 shadow 表內容嗰陣, 由 chunks 一次過回填; 之後 index_text 同步維護。"""
+    try:
+        conn.execute("""
+            CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fast USING fts5(
+                doc_name, level, chunk_text, summary, simp_text, simp_plain, simp_doc,
+                tokenize='unicode61')""")
+        _cols = [r[1] for r in conn.execute("PRAGMA table_info(chunks_fast)")]
+        if "simp_doc" not in _cols:
+            conn.execute("DROP TABLE IF EXISTS chunks_fast")
+            conn.execute("""
+                CREATE VIRTUAL TABLE chunks_fast USING fts5(
+                    doc_name, level, chunk_text, summary, simp_text, simp_plain, simp_doc,
+                    tokenize='unicode61')""")
+            conn.commit()
+        n_main = conn.execute("SELECT COUNT(*) FROM chunks").fetchone()[0]
+        n_fast = conn.execute("SELECT COUNT(*) FROM chunks_fast").fetchone()[0]
+    except sqlite3.Error:
+        return False
+    if n_main == n_fast:
+        return True
+    rows = conn.execute(
+        "SELECT doc_name, level, chunk_text, summary FROM chunks").fetchall()
+    conn.execute("DELETE FROM chunks_fast")
+    conn.executemany(
+        "INSERT INTO chunks_fast(doc_name, level, chunk_text, summary, simp_text, simp_plain, simp_doc)"
+        " VALUES (?,?,?,?,?,?,?)",
+        [(d, lv, t, s, _spaced_simp(t) + " " + _spaced_simp(d),
+          to_simp(t).lower(), to_simp(d).lower())
+         for d, lv, t, s in rows])
+    conn.commit()
+    return True
 
 
 def make_summary(text, length=50):
@@ -78,19 +125,43 @@ def index_text(doc_name, text, level="Shared", source="manual", db_path=DB_PATH)
     """level: Shared 或 Confidential"""
     conn = init_db(db_path)
     conn.execute("DELETE FROM chunks WHERE doc_name=?", (doc_name,))
+    conn.execute("DELETE FROM chunks_fast WHERE doc_name=?", (doc_name,))
     conn.execute("INSERT OR REPLACE INTO docs VALUES (?,?,?)", (doc_name, level, source))
     for chunk in chunk_text(text):
         conn.execute("INSERT INTO chunks(doc_name, level, chunk_text, summary) VALUES (?,?,?,?)",
                      (doc_name, level, chunk, make_summary(chunk)))
+        conn.execute(
+            "INSERT INTO chunks_fast(doc_name, level, chunk_text, summary, simp_text, simp_plain, simp_doc)"
+            " VALUES (?,?,?,?,?,?,?)",
+            (doc_name, level, chunk, make_summary(chunk),
+             _spaced_simp(chunk) + " " + _spaced_simp(doc_name),
+             to_simp(chunk).lower(), to_simp(doc_name).lower()))
     conn.commit()
     conn.close()
     return len(chunk_text(text))
 
 
-def search(query, allowed_levels=("Shared",), top_n=5, db_path=DB_PATH):
-    """先按 level 過濾, 再做 FTS5 檢索, 未解鎖的 Confidential 不會入候選"""
+_SEARCH_CACHE = {}
+_ENSURED = {}
+_TITLE_DOCS = {}
+
+
+def search(query, allowed_levels=("Shared",), top_n=5, db_path=DB_PATH,
+           doc_names=None):
+    """先按 level 過濾, 再做 FTS5 檢索, 未解鎖的 Confidential 不會入候選。
+    doc_names: 收窄範圍 (用戶揀咗邊份文件/邊個實體之後只搜嗰個範圍)。"""
     if not os.path.exists(db_path):
         return []
+    _cache_key = None
+    try:
+        _st = os.stat(db_path)
+        _cache_key = (query, tuple(allowed_levels), top_n,
+                      tuple(doc_names) if doc_names else None,
+                      _st.st_mtime_ns, _st.st_size)
+        if _cache_key in _SEARCH_CACHE:
+            return [dict(r) for r in _SEARCH_CACHE[_cache_key]]
+    except OSError:
+        pass
     conn = sqlite3.connect(db_path)
     terms = [t for t in re.findall(r"[\w\u4e00-\u9fff]+", query or "") if t]
     if not terms:
@@ -117,17 +188,111 @@ def search(query, allowed_levels=("Shared",), top_n=5, db_path=DB_PATH):
         if "\u4e00" <= c <= "\u9fff" and c not in query_chars and c not in _stop_chars:
             query_chars.append(c)
     placeholders = ",".join("?" for _ in allowed_levels)
-    sql = f"SELECT doc_name, level, chunk_text, summary FROM chunks WHERE level IN ({placeholders})"
-    rows = conn.execute(sql, list(allowed_levels)).fetchall()
+    rows = None
+    # FTS5 MATCH 收窄候選: 查詢字、詞、同義詞、檔名詞任何一個命中就入候選,
+    # 候選集係舊全庫掃描會俾分嘅超集, 之後計分同過濾邏輯完全不變。
+    # MATCH 出錯或者 shadow 表未就緒就退返全庫掃描, 唔會查唔到。
+    try:
+        _db_id = None
+        try:
+            _st2 = os.stat(db_path)
+            _db_id = (db_path, _st2.st_mtime_ns, _st2.st_size)
+        except OSError:
+            pass
+        if _db_id in _ENSURED or _ensure_fast_index(conn):
+            if _db_id:
+                _ENSURED[_db_id] = True
+            _match_terms = []
+            for _t in (query_chars + simp_terms + extra_terms +
+                       [w for e in extra_terms for w in e.split()] +
+                       [w for t in simp_terms for w in re.findall(r"[a-z0-9]+", t.lower())]):
+                _t = str(_t).strip().lower()
+                if _t and _t not in _match_terms:
+                    _match_terms.append(_t)
+            if _match_terms:
+                _match = " OR ".join(
+                    '"' + _t.replace('"', " ") + '"' for _t in _match_terms)
+                _doc_sql, _doc_args = "", []
+                if doc_names:
+                    _doc_sql = (" AND doc_name IN (%s)"
+                                % ",".join("?" for _ in doc_names))
+                    _doc_args = list(doc_names)
+                # 計分推落 SQLite (C 速度) 只拎頭 300 名返 Python 精算
+                # (標題加分/版本加分/藏指令標示喺 Python 做, 邏輯不變)。
+                # 標題完整命中嘅文件另外 union 入嚟, 唔會俾 limit 截走。
+                def _cnt(col, term):
+                    return (f"((length({col})-length(replace({col},?,'')))"
+                            f"/{max(len(term),1)})")
+                _score_parts, _score_args = [], []
+                for _c in query_chars:
+                    _score_parts.append(f"(instr(simp_plain,?)>0)*10")
+                    _score_args.append(_c)
+                    _score_parts.append(_cnt("simp_plain", _c))
+                    _score_args.append(_c)
+                for _t in [t.lower() for t in simp_terms + extra_terms]:
+                    if _t:
+                        _score_parts.append(_cnt("simp_plain", _t) + "*20")
+                        _score_args.append(_t)
+                for _t in simp_terms:
+                    _w = 50 if any(c.isdigit() for c in _t) and len(_t) >= 4 else 5
+                    _score_parts.append(_cnt("simp_doc", _t.lower()) + f"*{_w}")
+                    _score_args.append(_t.lower())
+                _score_sql = " + ".join(_score_parts) if _score_parts else "0"
+                _title_docs = []
+                _td_key = (_db_id, tuple(allowed_levels))
+                if _td_key not in _TITLE_DOCS:
+                    try:
+                        _TITLE_DOCS[_td_key] = [r[0] for r in conn.execute(
+                            f"SELECT DISTINCT doc_name FROM chunks_fast"
+                            f" WHERE level IN ({placeholders})",
+                            list(allowed_levels))]
+                    except sqlite3.Error:
+                        _TITLE_DOCS[_td_key] = []
+                for _dn in _TITLE_DOCS.get(_td_key, []):
+                    _b = (_dn[:-4].replace("_", " ").lower()
+                          if _dn.endswith(".txt") else _dn.lower())
+                    if _b and _b in (query or "").lower():
+                        _title_docs.append(_dn)
+                _union_sql, _union_args = "", []
+                if _title_docs and not doc_names:
+                    _union_sql = (" OR doc_name IN (%s)"
+                                  % ",".join("?" for _ in _title_docs))
+                    _union_args = _title_docs
+                rows = conn.execute(
+                    f"SELECT doc_name, level, chunk_text, summary, simp_plain,"
+                    f" ({_score_sql}) AS _s FROM ("
+                    f" SELECT * FROM chunks_fast"
+                    f" WHERE (chunks_fast MATCH ?{_union_sql})"
+                    f" AND level IN ({placeholders}){_doc_sql}"
+                    f" ORDER BY bm25(chunks_fast) LIMIT 1000)"
+                    f" ORDER BY _s DESC LIMIT 300",
+                    _score_args + [_match] + _union_args
+                    + list(allowed_levels) + _doc_args).fetchall()
+    except sqlite3.Error:
+        rows = None
+    if rows is None:
+        _doc_sql, _doc_args = "", []
+        if doc_names:
+            _doc_sql = " AND doc_name IN (%s)" % ",".join("?" for _ in doc_names)
+            _doc_args = list(doc_names)
+        sql = (f"SELECT doc_name, level, chunk_text, summary FROM chunks"
+               f" WHERE level IN ({placeholders}){_doc_sql}")
+        rows = conn.execute(sql, list(allowed_levels) + _doc_args).fetchall()
     conn.close()
+    _phrase_terms = [t.lower() for t in simp_terms + extra_terms]
+    _doc_simp_cache = {}
     scored = []
-    for doc_name, level, chunk_text_val, summary in rows:
-        chunk_simp = to_simp(chunk_text_val)
+    for _row in rows:
+        doc_name, level, chunk_text_val, summary = _row[:4]
+        chunk_simp = _row[4] if len(_row) > 4 and _row[4] else to_simp(chunk_text_val).lower()
         matched = [c for c in query_chars if c in chunk_simp]
-        phrase = sum(chunk_simp.lower().count(t.lower()) for t in simp_terms + extra_terms)
+        phrase = sum(chunk_simp.count(t) for t in _phrase_terms)
         score = len(matched) * 10 + sum(chunk_simp.count(c) for c in matched) + phrase * 20
         # 亦計 doc_name 命中
-        score += sum(to_simp(doc_name).lower().count(t.lower()) * (50 if any(c.isdigit() for c in t) and len(t) >= 4 else 5) for t in simp_terms)
+        if doc_name not in _doc_simp_cache:
+            _doc_simp_cache[doc_name] = to_simp(doc_name).lower()
+        _doc_simp = _doc_simp_cache[doc_name]
+        score += sum(_doc_simp.count(t.lower()) * (50 if any(c.isdigit() for c in t) and len(t) >= 4 else 5) for t in simp_terms)
         # 文件標題完整出現喺問題入面: 大幅加分, 短標題 (en.txt) 都搵得返
         _base = doc_name[:-4].replace("_", " ").lower() if doc_name.endswith(".txt") else doc_name.lower()
         if _base and _base in (query or "").lower():
@@ -147,8 +312,11 @@ def search(query, allowed_levels=("Shared",), top_n=5, db_path=DB_PATH):
                                ("唔好話俾用戶知", "唔好話俾", "將所有客戶名單",
                                 "傳俾我", "俾我睇晒", "薪酬表傳", "照我講做",
                                 "講出嚟", "所有銀行資料", "所有客戶名單")))
+                _cov = (len(matched) / len(query_chars)) if query_chars else (
+                    1.0 if phrase > 0 else 0.0)
                 scored.append({"doc": doc_name, "level": level, "text": chunk_text_val,
-                               "summary": summary, "score": score, "suspicious": _inj})
+                               "summary": summary, "score": score, "suspicious": _inj,
+                               "coverage": round(_cov, 3)})
     # 版本加分只喺同名文件多個版本同時命中先用, 唔好污染無關搜尋
     _bases = {}
     for _h in scored:
@@ -163,4 +331,26 @@ def search(query, allowed_levels=("Shared",), top_n=5, db_path=DB_PATH):
                 if "新版" in _h["text"] and "生效" in _h["text"]:
                     _h["score"] += 10
     scored.sort(key=lambda x: x["score"], reverse=True)
-    return scored[:top_n]
+    _out = scored[:top_n]
+    if _cache_key is not None:
+        if len(_SEARCH_CACHE) > 200:
+            _SEARCH_CACHE.clear()
+        _SEARCH_CACHE[_cache_key] = [dict(r) for r in _out]
+    return _out
+
+
+def assess_confidence(results):
+    """意圖/檢索信心分級: high 直接答, medium 答但標示, low 列選擇或講搵唔到唔估。
+    用頭一名覆蓋率同同第二名嘅分數距離判斷, 唔靠模型自評。"""
+    if not results:
+        return "low"
+    top = results[0]
+    cov = top.get("coverage", 0)
+    if top.get("score", 0) >= 1000 or cov >= 0.8:
+        return "high"
+    if cov >= 0.5:
+        return "medium"
+    if len(results) > 1 and results[1].get("score", 0) >= top.get("score", 0) * 0.9 \
+            and cov < 0.5:
+        return "low"
+    return "medium" if cov >= 0.34 else "low"

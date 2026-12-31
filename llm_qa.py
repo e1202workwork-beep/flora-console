@@ -148,6 +148,33 @@ def not_found_message(original, choice):
     return f"資料入面搵唔到「{choice}」關於「{q}」嘅內容。"
 
 
+def verify_citations(answer, contexts):
+    """引用核對: 答案引用嘅檔名必須喺今次檢索結果入面存在; 頁數如果段落
+    入面冇對應頁標記, 標示頁數未核實。核對唔到嘅引用唔會扮真。"""
+    import re as _re
+    if not answer:
+        return answer, []
+    docs = [str(c.get("doc", "")) for c in (contexts or [])]
+    texts = {str(c.get("doc", "")): str(c.get("text", "")) for c in (contexts or [])}
+    bad = []
+    for m in _re.finditer(r"【來源[:：]\s*([^】]+)】", answer):
+        ref = m.group(1).strip()
+        pm = _re.search(r"第\s*(\d+)\s*頁", ref)
+        name = _re.sub(r"\s*第\s*\d+\s*頁.*$", "", ref).strip()
+        hit = next((d for d in docs
+                    if name and (name.lower() in d.lower()
+                                 or d.lower() in name.lower())), None)
+        if not hit:
+            bad.append(ref)
+        elif pm and f"第{pm.group(1)}頁" not in texts.get(hit, "").replace(" ", "") \
+                and f"第 {pm.group(1)} 頁" not in texts.get(hit, ""):
+            bad.append(ref + "（頁數未核實）")
+    if bad:
+        answer = (answer.rstrip() + "\n\n⚠ 以下引用未能喺檢索結果核對，請勿盡信："
+                  + "；".join(bad))
+    return answer, bad
+
+
 def _get_secret(name):
     try:
         import streamlit as st
@@ -169,8 +196,8 @@ def ask_llm(question, contexts, api_key=None, lang_override=None):
     """question: 用戶問題; contexts: [{'doc': 名, 'text': 段落}, ...] (最多 10 段)。
     回傳 (answer, error): 成功就 answer, 失敗就 error 字串。"""
     parts = []
-    _budget = 24000
-    for c in contexts[:12]:
+    _budget = 16000
+    for c in contexts[:8]:
         _text = str(c.get('text', ''))[:4000]
         if _budget <= 0:
             break
@@ -202,22 +229,27 @@ def ask_llm(question, contexts, api_key=None, lang_override=None):
                 "keep names, emails, dates and amounts unchanged.")
     openrouter_key = api_key or _get_secret("OPENROUTER_API_KEY")
     if openrouter_key:
-        return _ask_openrouter(prompt, openrouter_key)
+        _a, _e = _ask_openrouter(prompt, openrouter_key)
+        return (verify_citations(_a, contexts)[0] if _a else _a), _e
     groq_key = _get_secret("GROQ_API_KEY")
     if groq_key:
-        return _ask_openai_compatible(
+        _a, _e = _ask_openai_compatible(
             prompt, groq_key, "https://api.groq.com/openai/v1",
             "llama-3.3-70b-versatile", "Groq")
+        return (verify_citations(_a, contexts)[0] if _a else _a), _e
     deepseek_key = _get_secret("DEEPSEEK_API_KEY")
     if deepseek_key:
-        return _ask_openai_compatible(
+        _a, _e = _ask_openai_compatible(
             prompt, deepseek_key, "https://api.deepseek.com", "deepseek-chat", "DeepSeek")
+        return (verify_citations(_a, contexts)[0] if _a else _a), _e
     openai_key = _get_secret("OPENAI_API_KEY")
     if openai_key:
-        return _ask_openai_compatible(prompt, openai_key, None, "gpt-4o-mini", "OpenAI")
+        _a, _e = _ask_openai_compatible(prompt, openai_key, None, "gpt-4o-mini", "OpenAI")
+        return (verify_citations(_a, contexts)[0] if _a else _a), _e
     gemini_key = _get_secret("GEMINI_API_KEY")
     if gemini_key:
-        return _ask_gemini(prompt, gemini_key)
+        _a, _e = _ask_gemini(prompt, gemini_key)
+        return (verify_citations(_a, contexts)[0] if _a else _a), _e
     return None, "未設定 API key。免費做法: 去 openrouter.ai 攞個免費 key, 去 Streamlit Settings > Secrets 加 OPENROUTER_API_KEY 就可以用 AI 回答, 唔使俾錢。"
 
 
@@ -259,7 +291,8 @@ def _ask_openai_compatible(prompt, key, base_url, model, label, extra_body=None)
     except ImportError:
         return None, "未安裝 openai, 請檢查 requirements.txt。"
     try:
-        client = OpenAI(api_key=key, base_url=base_url) if base_url else OpenAI(api_key=key)
+        client = (OpenAI(api_key=key, base_url=base_url, timeout=20.0, max_retries=0)
+                  if base_url else OpenAI(api_key=key, timeout=20.0, max_retries=0))
         kwargs = {}
         if extra_body:
             kwargs["extra_body"] = extra_body
@@ -287,8 +320,78 @@ def _ask_gemini(prompt, key):
         resp = client.models.generate_content(
             model="gemini-2.0-flash",
             contents=prompt,
-            config={"system_instruction": SYSTEM_PROMPT},
+            config={"system_instruction": SYSTEM_PROMPT,
+                    "http_options": {"timeout": 20000}},
         )
         return (resp.text or "").strip(), None
     except Exception as e:
         return None, f"Gemini 呼叫失敗: {e}"
+
+
+def ask_llm_stream(question, contexts, api_key=None, lang_override=None):
+    """串流版: 逐段 yield 答案文字, 用戶唔使等成段生成先見到嘢。
+    只串流 OpenRouter (零保留路由不變); 其他 provider 一次過 yield 全文。
+    失敗嗰陣 yield 一段以「⚠」開頭嘅錯誤訊息, 呼叫方照顯示。"""
+    # 重用 ask_llm 嘅 prompt 組裝: 抽出嚟太 invasive, 串流路徑自己組一次
+    import datetime, re as _re
+    parts, _budget = [], 16000
+    for c in (contexts or [])[:8]:
+        _text = str(c.get("text", ""))[:4000][:_budget]
+        if _budget <= 0:
+            break
+        _budget -= len(_text)
+        parts.append(f"【來源: {c.get('doc', '')}】\n{_text}")
+    today = datetime.datetime.now(
+        datetime.timezone(datetime.timedelta(hours=8))).strftime("%Y-%m-%d")
+    q = question or ""
+    if _re.search(r"[\u3040-\u30ff]", q):
+        lang = "Japanese"
+    elif len(_re.findall(r"[A-Za-z]", q)) >= 3 and \
+            len(_re.findall(r"[A-Za-z]", q)) > len(_re.findall(r"[\u4e00-\u9fff]", q)):
+        lang = "English"
+    else:
+        lang = "Traditional Chinese (Hong Kong style)"
+    if lang_override:
+        lang = lang_override
+    prompt = (f"今日日期: {today} (香港時間)。\n\n資料段落:\n\n" + "\n\n".join(parts)
+              + f"\n\n問題: {question}\n\n請根據上面資料回答。"
+              + f"\n\nIMPORTANT: Write your entire answer in {lang}. "
+                "Translate any relevant source content into that language; "
+                "keep names, emails, dates and amounts unchanged.")
+    key = api_key or _get_secret("OPENROUTER_API_KEY")
+    if not key:
+        _a, _e = ask_llm(question, contexts, api_key=api_key,
+                         lang_override=lang_override)
+        yield _a or ("⚠ " + (_e or "AI 暫時不可用"))
+        return
+    try:
+        from openai import OpenAI
+    except ImportError:
+        yield "⚠ 未安裝 openai, 請檢查 requirements.txt。"
+        return
+    last_err = None
+    for model in OPENROUTER_FREE_MODELS:
+        yielded = False
+        try:
+            client = OpenAI(api_key=key, base_url="https://openrouter.ai/api/v1",
+                            timeout=20.0, max_retries=0)
+            stream = client.chat.completions.create(
+                model=model, stream=True, temperature=0,
+                messages=[{"role": "system", "content": SYSTEM_PROMPT},
+                          {"role": "user", "content": prompt}],
+                extra_body={"provider": dict(OPENROUTER_PROVIDER_PREFS)})
+            for chunk in stream:
+                delta = chunk.choices[0].delta.content if chunk.choices else None
+                if delta:
+                    yielded = True
+                    yield delta
+            if yielded:
+                return
+            last_err = "模型回傳空答案"
+        except Exception as e:
+            last_err = str(e)
+            if yielded:
+                yield "\n⚠ 答案中斷，請再問一次。"
+                return
+    yield ("⚠ 而家冇符合私隱要求（唔訓練／零保留）嘅免費 AI 模型可用，"
+           f"請稍後再試。（技術錯誤: {last_err}）")

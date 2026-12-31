@@ -17,11 +17,11 @@ import streamlit as st
 
 from auth import check_session, logout, request_otp, verify_otp
 from capture import extract_text_from_upload, save_note
-from knowledge import DB_PATH, index_text, search
+from knowledge import DB_PATH, assess_confidence, index_text, search
 from llm_qa import (ask_llm, build_effective_question, build_retry_question,
                     get_api_key, is_incomplete_answer, not_found_message,
                     parse_clarification, resolve_choice_input,
-                    strip_clarification_marker)
+                    ask_llm_stream, strip_clarification_marker)
 from drive_upload import upload_to_drive, drive_configured
 from date_widgets import clearable_date_input, strip_date_times
 from csv_safety import csv_download_bytes, unguard_df
@@ -855,10 +855,9 @@ TRAINING_FILE = os.path.join(BASE, "knowledge_docs", "Raw_Space_Contractor_Train
 def search_index_entries(q):
     """先查 2nd_Brain_Master 索引: 每條得日期 / 來源 / 主旨 / 摘要, 唔含內文。
     問到先拎詳細內容, 唔係每次問都讀成份文件。"""
-    if not os.path.exists(INDEX_FILE):
+    entries = all_index_entries()
+    if not entries:
         return []
-    with open(INDEX_FILE, encoding="utf-8") as f:
-        entries = [e.strip() for e in f.read().split("=" * 40) if e.strip()]
     ql = (q or "").lower()
     latin = [t for t in re.findall(r"[a-z0-9@._-]+", ql) if len(t) > 1]
     terms = latin + re.findall(r"[\u4e00-\u9fff]", ql)
@@ -919,6 +918,14 @@ def format_index_entry(entry):
     return "\n".join(out)
 
 
+@st.cache_data(ttl=600)
+def _all_full_entries():
+    if not os.path.exists(FULL_FILE):
+        return []
+    with open(FULL_FILE, encoding="utf-8") as f:
+        return [e.strip() for e in f.read().split("=" * 40) if e.strip()]
+
+
 def get_detail_for_entry(entry_text):
     """俾晒成個內容 (Flora 決定唔使解鎖): 用索引條目標題喺全文檔搵返嗰條,
     成條俾晒; 訓練 PDF 嗰條俾抽出文字頭 3000 字。"""
@@ -927,8 +934,7 @@ def get_detail_for_entry(entry_text):
             return f.read()[:3000] + "\n\n…（詳細內容在 Drive 原件，呢度先顯示頭 3000 字）"
     if os.path.exists(FULL_FILE):
         title = entry_text.splitlines()[0].strip() if entry_text.strip() else ""
-        with open(FULL_FILE, encoding="utf-8") as f:
-            full_entries = [e.strip() for e in f.read().split("=" * 40) if e.strip()]
+        full_entries = _all_full_entries()
         for e in full_entries:
             if title and title in e:
                 return e
@@ -1212,7 +1218,15 @@ if _show(1):
             for _nm in _agg_tables:
                 _df = load_dept_df(_nm)
                 _agg_data[_nm] = _df.to_dict("records") if _df is not None else []
-            _agg_ans = answer_query(q_input, _agg_data)
+            _agg_cache = st.session_state.setdefault("_agg_answer_cache", {})
+            _agg_key = (q_input, sum(_WS_VERSION.values()))
+            _t0 = _time.perf_counter()
+            if _agg_key in _agg_cache:
+                _agg_ans = _agg_cache[_agg_key]
+            else:
+                _agg_ans = answer_query(q_input, _agg_data)
+                _agg_cache[_agg_key] = _agg_ans
+            _log_action("查詢計時", f"數字 {int((_time.perf_counter()-_t0)*1000)}ms")
             if _agg_ans:
                 st.markdown("**回答**")
                 st.markdown(_agg_ans)
@@ -1256,11 +1270,26 @@ if _show(1):
         if q_input not in (_qa_resolved.get("input_key"), _qa_resolved.get("question")):
             st.session_state.pop("qa_resolved", None)
     if q:
+        _t_q0 = _time.perf_counter()
         conf_contexts = confidential_contexts()
-        index_hits = search_index_entries(search_q)
+        _scope_docs = (_qa_resolved.get("scope_docs")
+                       if q != q_input else None)
+        # 平行檢索: 索引元數據同知識 FTS 同時查, 唔串行等
+        from concurrent.futures import ThreadPoolExecutor as _TPE
+        with _TPE(max_workers=2) as _ex:
+            _f_idx = _ex.submit(search_index_entries, search_q)
+            _f_res = _ex.submit(search, search_q,
+                                tuple(allowed_levels()), 20, DB_PATH,
+                                _scope_docs)
+            index_hits = _f_idx.result()
+            _parallel_results = _f_res.result()
         # 顯示頭 5 個, 但送去 AI 嗰陣送頭 10 個 — 答案有時喺第 8、9 段,
         # 淨係送頭 5 段 AI 就會話搵唔到 (例如「幾時交圖」嘅日期喺第 8 段)
-        results = search(search_q, allowed_levels=tuple(allowed_levels()), top_n=20)
+        results = _parallel_results
+        _log_action("查詢計時",
+                    f"檢索 {int((_time.perf_counter()-_t_q0)*1000)}ms"
+                    f" 信心{assess_confidence(results)}"
+                    f" 範圍{'收窄' if _scope_docs else '全庫'}")
         order_matches = search_orders_for_query(search_q) if _show(3) else pd.DataFrame()
         if not order_matches.empty:
             st.markdown("**訂單資料** [data/sample_orders.xlsx]")
@@ -1292,10 +1321,59 @@ if _show(1):
             display_df(st, _m, use_container_width=True)
         if not results and order_matches.empty and not _ws_hits:
             st.info("找不到資料，請嘗試使用關鍵字，或先於「增加知識」頁匯入資料。")
+
+        # 兩段式: 索引收窄範圍先。信心低 + 多個候選實體/文件嗰陣, 先俾用戶
+        # 揀邊個範圍, 揀完先針對嗰個範圍查來源內容, 唔全庫估一個答。
+        # 候選只嚟自用戶有權限嘅 results (allowed_levels 已過濾) 同 Shared 索引,
+        # 唔會洩露冇權限嘅文件名。
+        _scope_gate = False
+        _conf_level = assess_confidence(results)
+        _enum_q = any(k in search_q for k in ("全部", "所有", "逐項", "列出", "list all", "every"))
+        if q == q_input and not _enum_q and _conf_level == "low":
+            _cands = []
+            for _r in results:
+                _dn = doc_display_name(_r["doc"])
+                if _dn not in _cands:
+                    _cands.append(_dn)
+            for _h in index_hits:
+                _t = (_h["entry"].splitlines() or [""])[0].strip()
+                if _t and _t not in _cands:
+                    _cands.append(_t)
+            _cands = [c for c in _cands if c.lower() not in search_q.lower()][:6]
+            if len(_cands) >= 2:
+                _scope_gate = True
+                st.markdown("**你問緊邊一個？揀咗我先針對嗰個範圍查，答得快啲準啲。**")
+                _qid2 = hashlib.md5(q.encode("utf-8")).hexdigest()[:8]
+                for _i, _cand in enumerate(_cands, 1):
+                    if st.button(f"{_i}. {_cand}", key=f"scope_{_qid2}_{_i}"):
+                        _docs = [r["doc"] for r in results
+                                 if doc_display_name(r["doc"]) == _cand]
+                        st.session_state["qa_pending"] = {
+                            "question": q, "choices": _cands}
+                        st.session_state["qa_resolved"] = {
+                            "input_key": q_input, "question": q,
+                            "choice": _cand,
+                            "effective": build_effective_question(q, _cand),
+                            "search_q": f"{q} {_cand}",
+                            "scope_docs": _docs or None}
+                        st.rerun()
+        # 揀咗範圍但來源入面冇問緊嘅資料: 明講冇, 唔攞第二個實體嘅資料答。
+        _scoped_choice = (_qa_resolved.get("choice") if q != q_input else None)
+        if _scoped_choice and not results and not index_hits:
+            _scope_gate = True
+            st.info(f"「{_scoped_choice}」嘅資料入面冇你問緊嘅內容，"
+                    "我唔會攞其他展會/文件嘅資料代替。")
+            if st.button("查其他展會/文件", key="scope_other"):
+                st.session_state.pop("qa_resolved", None)
+                st.session_state.pop("qa_pending", None)
+                st.rerun()
+            st.caption("或者去「增加知識」頁上載補充文件，入庫後再問。")
         # AI 問答: Enter 就直接用 AI 答, 唔使再撳掣。答案 cache 住,
         # 同一條問題 rerun 唔會重問 (慳免費額度); 撳「再問一次」先重新問。
         st.markdown(T("ai_answer"))
-        if not get_api_key():
+        if _scope_gate:
+            st.caption("揀咗範圍先作答，唔會估。")
+        elif not get_api_key():
             st.caption("未設定 API key。去 Streamlit Settings > Secrets 加 OPENROUTER_API_KEY, 就可以用 AI 答。")
         else:
             # 後台摘要 memory 排最前: AI 先睇每份大文件嘅重點摘要,
@@ -1333,11 +1411,22 @@ if _show(1):
             # Confidential: 只送對中段落 (WhatsApp 逐項問題送多啲)
             _conf = sorted((c for c in conf_contexts if _rel(c) > 0),
                            key=_rel, reverse=True)
-            contexts += _conf[:20 if _enum else 6]
+            contexts += _conf[:8 if _enum else 4]
             # 細檔案/摘要: 只送對中嘅, 摘要有原文就唔重複
-            small_files = []
+            _sf_sig = None
             try:
-                for fn in sorted(os.listdir("knowledge_docs")):
+                _sf_sig = tuple(sorted(
+                    (fn, os.path.getmtime(os.path.join("knowledge_docs", fn)))
+                    for fn in os.listdir("knowledge_docs")))
+            except Exception:
+                pass
+            _sf_cache = st.session_state.setdefault("_small_files_cache", {})
+            if _sf_sig and _sf_sig in _sf_cache:
+                small_files = _sf_cache[_sf_sig]
+            else:
+                small_files = []
+            try:
+                for fn in ([] if small_files else sorted(os.listdir("knowledge_docs"))):
                     if fn in ("2nd_Brain_Master_Index.txt", "2nd_Brain_Master_Full.txt",
                               "Raw_Space_Contractor_Training.txt",
                               "Raw_Space_Screenshot_Supplement.txt"):
@@ -1348,6 +1437,9 @@ if _show(1):
                             small_files.append({"doc": fn, "text": f.read()})
             except Exception:
                 pass
+            if _sf_sig and small_files:
+                _sf_cache.clear()
+                _sf_cache[_sf_sig] = small_files
             _ctx_docs = {c["doc"] for c in contexts}
             for c in sorted((c for c in small_files if _rel(c) > 0),
                             key=_rel, reverse=True):
@@ -1357,9 +1449,9 @@ if _show(1):
                         c["doc"].replace("_Summary.txt", "") in _orig_docs:
                     continue
                 contexts.append(c)
-                if len(contexts) >= 12:
+                if len(contexts) >= 8:
                     break
-            contexts = contexts[:12]
+            contexts = contexts[:8]
             _resolved_ctx = st.session_state.get("qa_resolved") or {}
             if q != q_input and _resolved_ctx.get("choice"):
                 # 揀咗邊個, 提到嗰個名嘅段落排先 (全部照送, 唔減完整性),
@@ -1377,9 +1469,24 @@ if _show(1):
                 cache = st.session_state.setdefault("ai_answer_cache", {})
                 if st.button(T("ask_again"), key=f"ai_reask_{q}"):
                     cache.pop(q + "|" + _lang + "|" + str(sum(_WS_VERSION.values())), None)
+                _streamed = False
                 if q + "|" + _lang + "|" + str(sum(_WS_VERSION.values())) not in cache:
-                    with st.spinner(T("thinking")):
+                    _t_llm = _time.perf_counter()
+                    # 串流: 逐段出字, 唔使等成段答案生成先見到嘢
+                    try:
+                        _ans = st.write_stream(ask_llm_stream(
+                            q, contexts, lang_override=LANGUAGES.get(_lang)))
+                        _streamed = True
+                        _err = None
+                        if isinstance(_ans, str) and _ans.startswith("⚠"):
+                            _err, _ans = _ans, None
+                            _streamed = False
+                    except Exception:
                         _ans, _err = ask_llm(q, contexts, lang_override=LANGUAGES.get(_lang))
+                    _log_action("查詢計時",
+                                f"模型 {int((_time.perf_counter()-_t_llm)*1000)}ms"
+                                f" 段數{len(contexts)}")
+                    if True:
                         _res_retry = st.session_state.get("qa_resolved") or {}
                         if (not _err and q != q_input and _res_retry.get("choice")
                                 and is_incomplete_answer(_ans, _res_retry.get("question", ""), _res_retry["choice"])):
@@ -1428,8 +1535,23 @@ if _show(1):
                                     st.rerun()
                             else:
                                 st.caption("如需更改，可輸入其他編號，或重新輸入原問題。")
-                        st.markdown(strip_clarification_marker(answer))
+                        if not _streamed:
+                            st.markdown(strip_clarification_marker(answer))
                         show_cited_page_images(answer, results, search_q)
+                        # 「答錯咗」回饋: 入問題報告, 之後入測試集做回歸
+                        if not _demo_mode() and st.button(
+                                "答錯咗，報告俾管理員跟進",
+                                key=f"wrong_{hashlib.md5(q.encode()).hexdigest()[:8]}"):
+                            from problem_reports import (make_report as _mk,
+                                                         append_report as _ap)
+                            _row, _e = _mk(_current_email(), "查詢",
+                                           f"查詢答錯回報｜問題：{q_input}｜"
+                                           f"答案：{str(answer)[:300]}")
+                            _rows, _ok = _load_problem_reports()
+                            if _ok and _save_problem_reports(_ap(_rows, _row)):
+                                st.success("已記錄，會加入測試集跟進，唔該。")
+                            else:
+                                st.warning("記錄失敗，請用左邊「報告問題」。")
     st.caption(T("enter_hint"))
 
 if _show(2):
