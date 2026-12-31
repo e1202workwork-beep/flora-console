@@ -411,6 +411,8 @@ def _demo_mode():
 # 每下都打一次 Apps Script (幾秒), 成頁灰住等。儲存即更新快取, 唔會讀舊。
 _WS_CACHE = {}
 _WS_TTL = 600
+_WS_VERSION = {}  # 表名 -> 版本號, save 即 bump, session 比對失效
+_WS_SAVED_AT = {}
 
 def _drive_worksheet(action, name, csv_text=None):
     if _demo_mode():
@@ -434,6 +436,8 @@ def _drive_worksheet(action, name, csv_text=None):
             _WS_CACHE[name] = (_time.time(), dict(_res))
         elif action == "save_worksheet" and isinstance(_res, dict) and _res.get("ok"):
             _WS_CACHE[name] = (_time.time(), {"ok": True, "csv": csv_text or ""})
+            _WS_VERSION[name] = _WS_VERSION.get(name, 0) + 1
+            _WS_SAVED_AT[name] = _time.time()
         return _res
     except Exception:
         return None
@@ -507,7 +511,12 @@ def load_dept_df(dept):
     """拎某部門工作頁 DataFrame: session 有用 session, 冇就由 Drive 載入。"""
     key = f"dept_{dept}"
     if key in st.session_state:
-        return st.session_state[key]
+        _age = _time.time() - st.session_state.get(f"_dept_ts_{dept}", 0)
+        _ver_ok = st.session_state.get(f"_dept_ver_{dept}", -1) == _WS_VERSION.get(dept, 0)
+        if _age < 300 and _ver_ok:
+            return st.session_state[key]
+        # 版本變咗或者超過5分鐘: 失效, 重新由 Drive/process快取載入
+        st.session_state.pop(key, None)
     drive = _drive_worksheet("get_worksheet", dept)
     if drive and drive.get("csv"):
         import io as _io_ld
@@ -515,6 +524,8 @@ def load_dept_df(dept):
             pd.read_csv(_io_ld.StringIO(drive["csv"]), dtype=str).fillna(""))
     else:
         st.session_state[key] = ensure_workbench(pd.DataFrame([{}]))
+    st.session_state[f"_dept_ts_{dept}"] = _time.time()
+    st.session_state[f"_dept_ver_{dept}"] = _WS_VERSION.get(dept, 0)
     return st.session_state[key]
 
 
@@ -1177,6 +1188,17 @@ if _show(1):
     st.subheader(T("search"))
     st.caption(T("scope").format(levels=allowed_levels()))
     q_input = st.text_input(T("question"), key="knowledge_query")
+    _asof = max(_WS_SAVED_AT.values()) if _WS_SAVED_AT else None
+    _c1, _c2 = st.columns([4, 1])
+    _c1.caption("資料截至：" + (__import__("datetime").datetime.fromtimestamp(_asof).strftime("%H:%M:%S") if _asof else "登入後載入版本")
+                + "（開單後自動失效舊快取；跨用戶最多5分鐘）")
+    if _c2.button("刷新資料", key="query_refresh"):
+        for _k in [k for k in list(st.session_state.keys())
+                   if k.startswith(("dept_", "_dept_ts_", "_dept_ver_")) or k == "ai_answer_cache"]:
+            st.session_state.pop(_k, None)
+        _WS_CACHE.clear()
+        fetch_knowledge_from_drive.clear()
+        st.rerun()
     # 數字問題確定性計算: 所有 CSV 表直接計, 唔經 AI (模型唔可用都答到)。
     # 按問題拎需要嘅表, 跟部門權限; 示範沙盒用合成數據。
     if q_input:
@@ -1249,7 +1271,11 @@ if _show(1):
             st.caption("詳細篩選、出件請去查詢訂單頁。")
             st.divider()
         _ws_hits=[]
+        _ws_dept = {"Sales": "Sales", "Sales棺材": "Sales", "CRM": "Sales", "Finance": "Finance"}
         for _name in ("Sales","Sales棺材","CRM","Finance"):
+            if not (_is_admin or _demo_mode() or _dept_perm(_ws_dept[_name]) != "無"
+                    or (_name in ("Sales", "Sales棺材") and _perm("查詢訂單") != "無")):
+                continue  # 冇部門權限唔載入唔顯示, 唔靠提示詞
             if f"dept_{_name}" not in st.session_state:
                 _dr=_drive_worksheet("get_worksheet", _name)
                 if _dr and _dr.get("csv"):
@@ -1350,8 +1376,8 @@ if _show(1):
             else:
                 cache = st.session_state.setdefault("ai_answer_cache", {})
                 if st.button(T("ask_again"), key=f"ai_reask_{q}"):
-                    cache.pop(q + "|" + _lang, None)
-                if q + "|" + _lang not in cache:
+                    cache.pop(q + "|" + _lang + "|" + str(sum(_WS_VERSION.values())), None)
+                if q + "|" + _lang + "|" + str(sum(_WS_VERSION.values())) not in cache:
                     with st.spinner(T("thinking")):
                         _ans, _err = ask_llm(q, contexts, lang_override=LANGUAGES.get(_lang))
                         _res_retry = st.session_state.get("qa_resolved") or {}
@@ -1367,8 +1393,8 @@ if _show(1):
                                 _ans = _ans2
                             else:
                                 _ans = not_found_message(_res_retry.get("question", ""), _res_retry["choice"])
-                        cache[q + "|" + _lang] = (_ans, _err)
-                answer, err = cache[q + "|" + _lang]
+                        cache[q + "|" + _lang + "|" + str(sum(_WS_VERSION.values()))] = (_ans, _err)
+                answer, err = cache[q + "|" + _lang + "|" + str(sum(_WS_VERSION.values()))]
                 if err:
                     st.warning(err)
                 else:

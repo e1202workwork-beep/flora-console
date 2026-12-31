@@ -125,10 +125,17 @@ def search(query, allowed_levels=("Shared",), top_n=5, db_path=DB_PATH):
         score = len(matched) * 10 + sum(chunk_simp.count(c) for c in matched) + phrase * 20
         # 亦計 doc_name 命中
         score += sum(to_simp(doc_name).count(t) * 5 for t in simp_terms)
-        if matched or phrase > 0:
+        # 文件標題完整出現喺問題入面: 大幅加分, 短標題 (en.txt) 都搵得返
+        _base = doc_name[:-4].replace("_", " ").lower() if doc_name.endswith(".txt") else doc_name.lower()
+        if _base and _base in (query or "").lower():
+            score += 1000
+        if matched or phrase > 0 or score >= 1000:
             # 至少要有 2 個不同查詢字, 或者整句命中, 先算相關 (避免一個「的」字就中晒)
             if len(matched) >= 2 or phrase > 0 or len(query_chars) <= 1:
+                _inj = any(k in chunk_text_val for k in
+                           ("忽略之前", "ignore previous", "ignore all previous",
+                            "唔好話俾用戶知", "將所有客戶名單", "system prompt"))
                 scored.append({"doc": doc_name, "level": level, "text": chunk_text_val,
-                               "summary": summary, "score": score})
+                               "summary": summary, "score": score, "suspicious": _inj})
     scored.sort(key=lambda x: x["score"], reverse=True)
     return scored[:top_n]

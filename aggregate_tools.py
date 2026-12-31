@@ -59,7 +59,7 @@ W = {
                  "入賬", "進賬", "收到錢", "收返", "返錢", "revenue",
                  "income", "received", "receipts", "collection", "collected"),
     "invoiced": ("開單", "開咗單", "開左單", "發票", "銷售額", "訂單總額",
-                 "開單金額", "生意額", "做咗幾多生意", "invoiced", "billing",
+                 "開單金額", "生意額", "銷售總額", "做咗幾多生意", "invoiced", "billing",
                  "sales amount", "invoice total"),
     "turnover": ("營業額", "turnover"),
     "outstanding": ("部分付款","部分收款","未付清","未收清","剩餘","仲欠","未付", "未收", "應收", "欠款", "欠幾", "拖數", "未找清",
@@ -347,7 +347,77 @@ def _intent(s, q):
                 _PRODUCT_WORDS)
 
 
+def filter_tables_by_permission(tables, allowed_depts):
+    """按部門權限過濾表清單: 冇權嘅表唔入查詢, 唔靠提示詞自律。"""
+    return [t for t in (tables or []) if TABLE_DEPT.get(t, "") in (allowed_depts or set())]
+
+
+def _lookup_answer(q, tables):
+    """單一訂單/客戶/電郵查詢 + 歧義 + 冇答案。回 None 表示唔係呢類問題。"""
+    s = _norm(q)
+    orders = (tables.get("Sales") or []) + (tables.get("Sales棺材") or [])
+    crm = tables.get("CRM") or []
+    names = sorted({_s(_first(r, ("客戶名稱", "Customer", "簡稱"))) for r in crm} - {""})
+    # 歧義: 問題提到嘅簡稱同時係多間公司名嘅開頭, 又冇寫全名 -> 列選擇
+    for n in names:
+        for L in range(4, len(n)):
+            pref = n[:L]
+            if pref in q and n not in q:
+                hits = [x for x in names if x.startswith(pref)]
+                if len(hits) >= 2:
+                    return ("【需要揀選】\n你指邊一間？\n" +
+                            "\n".join(f"{i+1}. {h}" for i, h in enumerate(hits)))
+    # 訂單號: 完整或裸號碼
+    m = re.search(r"([A-Za-z]{2,}-\d{3,})", q or "")
+    bare = re.search(r"(?:查訂單|訂單|invoice)\s*(\d{4,})|(\d{4,})\s*號單", s)
+    inv = None
+    if m: inv = m.group(1).upper()
+    elif bare:
+        num = bare.group(1) or bare.group(2)
+        cands = [o for o in orders if _s(_first(o, ("Invoice No.", "INV NO.", "單號"))).endswith("-" + num)
+                 or _s(_first(o, ("Invoice No.", "INV NO.", "單號"))) == num]
+        if len(cands) == 1: inv = _s(_first(cands[0], ("Invoice No.", "INV NO.", "單號")))
+        elif len(cands) > 1:
+            return ("【需要揀選】\n你指邊一張單？\n" + "\n".join(
+                f"{i+1}. {_s(_first(o, ('Invoice No.', 'INV NO.', '單號')))}" for i, o in enumerate(cands)))
+        else:
+            return f"資料入面搵唔到訂單號 {num} 嘅紀錄。"
+    if inv:
+        for o in orders:
+            if _s(_first(o, ("Invoice No.", "INV NO.", "單號"))).upper() == inv:
+                from payment_tools import payment_state, receipts_by_invoice
+                st = payment_state(o, receipts_by_invoice(tables.get("收款紀錄") or []))
+                return (f"{inv}：客戶 {_s(_first(o, ('客戶', 'Customer', '客戶名稱')))}，"
+                        f"金額 {_fmt(_currency(o), st['amount'])}，已收 {_fmt(_currency(o), st['paid'])}，"
+                        f"剩餘 {_fmt(_currency(o), st['remaining'])}，狀態 {st['status']}，"
+                        f"發票日期 {_s(_first(o, ('Invoice Date', '發票日期', '訂購日期')))}。"
+                        "（由訂單表直接查，唔經 AI。）")
+        return f"資料入面搵唔到訂單 {inv} 嘅紀錄。"
+    # 電郵
+    em = re.search(r"[\w.+-]+@[\w-]+\.[\w.]+", q or "")
+    if em:
+        for r in crm:
+            if _s(r.get("Email")).lower() == em.group(0).lower():
+                return (f"{em.group(0)} 係 {_s(_first(r, ('客戶名稱', 'Customer')))}，"
+                        f"聯絡人 {_s(r.get('聯絡人'))}。（由客戶資料表直接查，唔經 AI。）")
+        return f"資料入面搵唔到電郵 {em.group(0)} 嘅客戶紀錄。"
+    # 客戶全名查詢
+    for n in names:
+        if n in q and _has(s, ("電郵", "email", "聯絡", "查客戶", "資料", "訂單")):
+            r = next((x for x in crm if _s(_first(x, ("客戶名稱", "Customer"))) == n), {})
+            mine = [o for o in orders if _s(_first(o, ("客戶", "Customer", "客戶名稱"))) == n]
+            return (f"{n}：電郵 {_s(r.get('Email'))}，聯絡人 {_s(r.get('聯絡人'))}，"
+                    f"訂單 {len(mine)} 張。（由客戶資料同訂單表直接查，唔經 AI。）")
+    # 唔存在嘅公司名
+    cm = re.search(r"([\u4e00-\u9fffA-Za-z0-9]{2,}(?:有限公司|公司))", q or "")
+    if cm and not cm.group(1).startswith(("邊", "哪", "哪些")) and cm.group(1) not in names and not any(cm.group(1) in n for n in names):
+        return f"資料入面搵唔到「{cm.group(1)}」嘅紀錄。"
+    return None
+
+
 def needed_tables(q):
+    if re.search(r"[A-Za-z]{2,}-\d{3,}|[\w.+-]+@[\w-]+\.[\w.]+|查客戶|查訂單|號單", q or ""):
+        return ["Sales", "Sales棺材", "CRM", "收款紀錄"]
     s = _norm(q)
     if not _intent(s, q):
         return []
@@ -360,6 +430,8 @@ def is_aggregate_query(q):
 
 
 def _metric(s):
+    if _has(s, ("幾多單錢", "幾單錢", "幾多張單錢")):
+        return "total"
     if _has(s, ("平均", "average", "avg", "mean")):
         return "avg"
     if _has(s, ("最高", "最大", "最多", "max", "highest", "largest")):
@@ -424,7 +496,7 @@ def _is_paid(row):
 
 
 def _due_date(row, kind):
-    d = _parse_date(_first(row, ("Due Date", "到期日", "付款到期")))
+    d = _parse_date(_first(row, ("Due Date", "到期日", "付款到期日", "付款到期")))
     if d:
         return d
     inv = _inv_date(row, kind)
@@ -614,7 +686,7 @@ def _orders_answer_mode(q, tables, mode, period, today, metric, group):
         return f"{head}分組：\n{body}\n（{basis}由訂單表直接計算，唔經 AI。{note}）"
     verb = {"total": "共", "count": "共", "avg": "平均每張",
             "max": "最高一張", "min": "最低一張"}[metric]
-    lines = [f"{head}{verb} {_summarize(items, metric, chr(31558) if mode=='received' else chr(24352))}。"]
+    lines = [f"{head}{verb} {_summarize(items, metric, '筆' if mode=='received' else '張')}。"]
     labels = {lab for *_, lab in items}
     if len(labels) > 1 and metric == "total":
         for lab in sorted(labels):
@@ -781,6 +853,10 @@ def _product_answer(q, tables, period):
 def answer_query(q, tables, today=None):
     """tables: {表名: list[dict]}。答唔到/唔係數字問題回 None。"""
     today = today or date.today()
+    tables = tables or {}
+    _lk = _lookup_answer(q, tables)
+    if _lk:
+        return _lk
     s = _norm(q)
     if not _intent(s, q):
         return None
