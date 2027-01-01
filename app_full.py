@@ -15,46 +15,83 @@ import sqlite3
 import pandas as pd
 import streamlit as st
 
-from auth import check_session, logout, request_otp, verify_otp
-from capture import extract_text_from_upload, save_note
-from knowledge import DB_PATH, index_text, search
-try:
-    from knowledge import (agg_permission_ok, assess_confidence, classify_doc,
-                           doc_visible_to, entity_candidates, needs_two_stage,
-                           permission_refusal, scope_agg_tables, scope_options)
-except ImportError:  # 部署快取混舊版 knowledge 時唔好成個 app 冧
-    def assess_confidence(results):
-        return "low" if not results else "medium"
-    def classify_doc(doc_name, source=""):
-        return "其他"
-    def scope_options(allowed_depts):
-        return ["以上全部"] + list(allowed_depts or []) + ["展覽會", "其他"]
-    def scope_agg_tables(tables, scope, table_dept):
-        return list(tables or [])
-    def agg_permission_ok(tables, allowed_depts, table_dept):
-        return True
-    def permission_refusal(question, tables, allowed_depts, table_dept,
-                           privileged=False):
-        return None
-    def doc_visible_to(doc_name, allowed_depts, privileged=False):
-        return True
-    def entity_candidates(question, names, limit=6):
-        return []
-    def needs_two_stage(scope, question, candidates, confidence="medium"):
-        return confidence == "low" and len(candidates or []) >= 2
-from llm_qa import (ask_llm, build_effective_question, build_retry_question,
-                    build_retrieval_fallback, diagnose_llm_config,
-                    get_api_key, is_incomplete_answer, is_retrieval_fallback,
-                    not_found_message, parse_clarification,
-                    resolve_choice_input, ask_llm_stream,
-                    strip_clarification_marker)
-from drive_upload import upload_to_drive, drive_configured
-from date_widgets import clearable_date_input, strip_date_times
-from csv_safety import csv_download_bytes, unguard_df
-from browser_session import cookie_from_request, render_cookie_bridge
-from table_display import column_config as _table_column_config, display_df, ensure_columns, show_table
-from mail_merge import batch_merge, filter_orders, load_orders, parse_bulk_orders, row_to_context, validate_orders
-from action_log import append_record, count_cell_changes, make_record, read_records
+# 防混版: Streamlit 部署快取可能新 app_full 配舊模組, 缺新函式唔准成個 app 冧。
+# 所有頂層跨模組 import 經 _imp 拎, 拎唔到用後備, 功能降級唔好 ImportError。
+import importlib as _importlib
+def _imp(mod, name, fallback):
+    try:
+        return getattr(_importlib.import_module(mod), name)
+    except Exception:
+        return fallback
+def _stub_none(*a, **k):
+    return None
+def _stub_false(*a, **k):
+    return False
+def _stub_empty_list(*a, **k):
+    return []
+def _stub_empty_str(*a, **k):
+    return ""
+def _stub_identity(x=None, *a, **k):
+    return x
+
+check_session = _imp("auth", "check_session", _stub_none)
+logout = _imp("auth", "logout", _stub_none)
+request_otp = _imp("auth", "request_otp", _stub_false)
+verify_otp = _imp("auth", "verify_otp", _stub_false)
+extract_text_from_upload = _imp("capture", "extract_text_from_upload", _stub_empty_str)
+save_note = _imp("capture", "save_note", _stub_none)
+DB_PATH = _imp("knowledge", "DB_PATH", "knowledge.db")
+index_text = _imp("knowledge", "index_text", _stub_none)
+search = _imp("knowledge", "search", _stub_empty_list)
+assess_confidence = _imp("knowledge", "assess_confidence",
+                         lambda results: "low" if not results else "medium")
+classify_doc = _imp("knowledge", "classify_doc", lambda *a, **k: "其他")
+scope_options = _imp("knowledge", "scope_options",
+                     lambda allowed: ["以上全部"] + list(allowed or []) + ["展覽會", "其他"])
+scope_agg_tables = _imp("knowledge", "scope_agg_tables", lambda tables, *a, **k: list(tables or []))
+agg_permission_ok = _imp("knowledge", "agg_permission_ok", lambda *a, **k: True)
+permission_refusal = _imp("knowledge", "permission_refusal", _stub_none)
+doc_visible_to = _imp("knowledge", "doc_visible_to", lambda *a, **k: True)
+entity_candidates = _imp("knowledge", "entity_candidates", _stub_empty_list)
+needs_two_stage = _imp("knowledge", "needs_two_stage",
+                       lambda scope, q, c, confidence="medium": confidence == "low" and len(c or []) >= 2)
+ask_llm = _imp("llm_qa", "ask_llm", lambda *a, **k: "正在處理，請稍候再試。")
+build_effective_question = _imp("llm_qa", "build_effective_question", _stub_identity)
+build_retry_question = _imp("llm_qa", "build_retry_question", _stub_identity)
+build_retrieval_fallback = _imp("llm_qa", "build_retrieval_fallback", _stub_empty_str)
+diagnose_llm_config = _imp("llm_qa", "diagnose_llm_config", lambda *a, **k: {})
+get_api_key = _imp("llm_qa", "get_api_key", _stub_empty_str)
+is_incomplete_answer = _imp("llm_qa", "is_incomplete_answer", _stub_false)
+is_retrieval_fallback = _imp("llm_qa", "is_retrieval_fallback", _stub_false)
+not_found_message = _imp("llm_qa", "not_found_message", lambda *a, **k: "搵唔到相關資料。")
+parse_clarification = _imp("llm_qa", "parse_clarification", _stub_none)
+resolve_choice_input = _imp("llm_qa", "resolve_choice_input", _stub_none)
+ask_llm_stream = _imp("llm_qa", "ask_llm_stream", lambda *a, **k: iter(()))
+strip_clarification_marker = _imp("llm_qa", "strip_clarification_marker", _stub_identity)
+upload_to_drive = _imp("drive_upload", "upload_to_drive", _stub_none)
+drive_configured = _imp("drive_upload", "drive_configured", _stub_false)
+clearable_date_input = _imp("date_widgets", "clearable_date_input",
+                            lambda label, value=None, **k: st.date_input(label, value=value, **{kk: vv for kk, vv in k.items() if kk in ("key", "min_value", "max_value", "help")}))
+strip_date_times = _imp("date_widgets", "strip_date_times", _stub_identity)
+csv_download_bytes = _imp("csv_safety", "csv_download_bytes",
+                          lambda df, *a, **k: df.to_csv(index=False).encode("utf-8-sig"))
+unguard_df = _imp("csv_safety", "unguard_df", _stub_identity)
+cookie_from_request = _imp("browser_session", "cookie_from_request", _stub_none)
+render_cookie_bridge = _imp("browser_session", "render_cookie_bridge", _stub_none)
+_table_column_config = _imp("table_display", "column_config", lambda *a, **k: {})
+display_df = _imp("table_display", "display_df", _stub_identity)
+ensure_columns = _imp("table_display", "ensure_columns", _stub_identity)
+show_table = _imp("table_display", "show_table", lambda df, *a, **k: st.dataframe(df))
+batch_merge = _imp("mail_merge", "batch_merge", _stub_none)
+filter_orders = _imp("mail_merge", "filter_orders", _stub_identity)
+load_orders = _imp("mail_merge", "load_orders", _stub_none)
+parse_bulk_orders = _imp("mail_merge", "parse_bulk_orders", _stub_empty_list)
+row_to_context = _imp("mail_merge", "row_to_context", lambda *a, **k: {})
+validate_orders = _imp("mail_merge", "validate_orders", _stub_empty_list)
+append_record = _imp("action_log", "append_record", _stub_none)
+count_cell_changes = _imp("action_log", "count_cell_changes", lambda *a, **k: 0)
+make_record = _imp("action_log", "make_record", lambda *a, **k: {})
+read_records = _imp("action_log", "read_records", _stub_empty_list)
 import hashlib
 import math
 import time as _time
@@ -248,9 +285,21 @@ def upsert_saved(saved, current):
                           ignore_index=True)
     return ensure_workbench(saved), added, updated, blank
 
-from sales_docs import (BOX_PRICE, COVER_PRICE, MIRROR_PRICE, SIZE_PRICE, STYLE_PRICE, casket_invoice_html, casket_production_html, casket_total,
-                        fill_invoice_template, service_delivery_html, service_invoice_html, workbook_to_pdf)
-from crm_tools import CRM_COLS, apply_customer, customer_options
+BOX_PRICE = _imp("sales_docs", "BOX_PRICE", 0)
+COVER_PRICE = _imp("sales_docs", "COVER_PRICE", 0)
+MIRROR_PRICE = _imp("sales_docs", "MIRROR_PRICE", 0)
+SIZE_PRICE = _imp("sales_docs", "SIZE_PRICE", {})
+STYLE_PRICE = _imp("sales_docs", "STYLE_PRICE", {})
+casket_invoice_html = _imp("sales_docs", "casket_invoice_html", _stub_empty_str)
+casket_production_html = _imp("sales_docs", "casket_production_html", _stub_empty_str)
+casket_total = _imp("sales_docs", "casket_total", lambda *a, **k: 0)
+fill_invoice_template = _imp("sales_docs", "fill_invoice_template", _stub_none)
+service_delivery_html = _imp("sales_docs", "service_delivery_html", _stub_empty_str)
+service_invoice_html = _imp("sales_docs", "service_invoice_html", _stub_empty_str)
+workbook_to_pdf = _imp("sales_docs", "workbook_to_pdf", _stub_none)
+CRM_COLS = _imp("crm_tools", "CRM_COLS", [])
+apply_customer = _imp("crm_tools", "apply_customer", _stub_identity)
+customer_options = _imp("crm_tools", "customer_options", _stub_empty_list)
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 SAMPLE_EXCEL = os.path.join(BASE, "data", "sample_orders.xlsx")
@@ -258,7 +307,8 @@ SAMPLE_TEMPLATE = os.path.join(BASE, "templates", "order_template.docx")
 KNOWLEDGE_DOCS_DIR = os.path.join(BASE, "knowledge_docs")
 
 st.set_page_config(page_title="全企工作台 AllDesk", layout="wide")
-from i18n import LANGUAGES, STRINGS
+LANGUAGES = _imp("i18n", "LANGUAGES", {"繁體中文": "zh-Hant"})
+STRINGS = _imp("i18n", "STRINGS", {})
 _col_title, _col_lang = st.columns([5, 1])
 with _col_lang:
     _lang = st.selectbox("Language / 語言", list(LANGUAGES.keys()),
@@ -1160,7 +1210,8 @@ def _labels_text(text):
     from org_tools import apply_labels_text as _alt
     return _alt(text, _DEPT_LABELS)
 # 公司 Package: 未買 add-on 部門非 admin 隱藏; 未設定過全部開, 唔影響現有用戶
-from package_settings import normalize as _pkg_norm, dept_allowed as _pkg_dept_allowed
+_pkg_norm = _imp("package_settings", "normalize", _stub_identity)
+_pkg_dept_allowed = _imp("package_settings", "dept_allowed", lambda *a, **k: True)
 if "company_package" not in st.session_state:
     _pkg = None
     try:
