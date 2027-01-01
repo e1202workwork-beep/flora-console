@@ -305,9 +305,14 @@ def render_inbound(ctx):
                            {"老闆批核": "已批核",
                             "批核人/日期": f"{ctx['email']()} {today()}"},
                            "入貨老闆批核", refresh_inbound)
+                _reason = st.text_input("不批核理由（通知申請人）", key="in_boss_reason")
                 if c2.button("不批核", key="in_boss_no"):
-                    _apply(ctx, name, df, idx, {"老闆批核": "不批核"},
-                           "入貨老闆不批核", refresh_inbound)
+                    if not _reason.strip():
+                        st.error("請填寫不批核理由，申請人先知點改再交。")
+                    else:
+                        _apply(ctx, name, df, idx,
+                               {"老闆批核": "不批核", "批核理由": _reason.strip()},
+                               "入貨老闆不批核", refresh_inbound)
             else:
                 st.caption("等老闆（管理員帳戶）批核，先可以落 PO。")
         elif status == "待落PO" and proc_edit:
@@ -784,8 +789,8 @@ def _amt(row, *cols):
 
 
 def sidebar_alerts(ctx):
-    """登入後 sidebar 跨部門提醒：每筆列明類型/金額/申請人/日期，
-    撳落去跳去相關頁面嗰筆紀錄處理。"""
+    """登入後 sidebar 跨部門提醒 (第一批 alert 補齊 + 催辦):
+    只俾有權處理嘅人, 撳入去嗰筆紀錄, 處理完狀態變咗自動消失。"""
     st = ctx["st"]
     try:
         onboard = _rows(load_sheet(ctx, "HR入職"))
@@ -793,83 +798,18 @@ def sidebar_alerts(ctx):
         inbound = _rows(load_sheet(ctx, "Procurement入貨"))
     except Exception:
         return
-    my_depts = _my_depts(ctx)
-    groups = []  # (標題, [(詳情文字, dept, sub_key, sub_value, sheet, row)])
-    mine = [r for r in onboard_alerts(onboard) if s(r.get("部門")) in my_depts]
-    if mine and not ctx["admin"]:
-        groups.append((f"🔔 HR入職待確認 Access Right：{len(mine)} 位", [
-            (f"入職｜{s(r.get('員工姓名'))}（{s(r.get('部門'))} {s(r.get('職位'))}）"
-             f"｜到位 {s(r.get('到位日期')) or '未定'}"
-             f"｜Head {s(r.get('部門Head')) or '—'}",
-             "HR", "hr_page", "入職流程", "HR入職", r) for r in mine]))
-    if ctx["dept_perm"]("Admin") != "無" or ctx["admin"]:
-        exp = contract_alerts(contracts)
-        if exp:
-            groups.append((f"🔔 Admin合約到期：{len(exp)} 張", [
-                (f"合約到期｜{s(r.get('合約編號'))} {s(r.get('事項/合約名稱'))}"
-                 f"｜{s(r.get('供應商'))}｜{_amt(r, '應付金額', 'Quotation金額') or '金額未定'}"
-                 f"｜負責人 {s(r.get('負責人')) or '—'}｜到期 {s(r.get('到期日'))}",
-                 "Admin", "admin_page", "合約管理", "Admin合約", r) for r in exp]))
-        admin_tasks = [r for r in onboard
-                       if onboard_status(r).startswith("待Admin")]
-        if admin_tasks:
-            groups.append((f"🔔 新員工到位待 Admin 安排：{len(admin_tasks)} 位", [
-                (f"到位安排｜{s(r.get('員工姓名'))}（{s(r.get('部門'))} {s(r.get('職位'))}）"
-                 f"｜到位 {s(r.get('到位日期')) or '未定'}",
-                 "Admin", "admin_page", "新員工到位安排", "HR入職", r)
-                for r in admin_tasks]))
-    if ctx["dept_perm"]("Procurement") != "無" or ctx["admin"]:
-        quotes = [r for r in contracts
-                  if contract_status(r) == "待Procurement拎Quotation"]
-        if quotes:
-            groups.append((f"🔔 合約 Quotation 待拎報價：{len(quotes)} 項", [
-                (f"Quotation｜{s(r.get('合約編號'))} {s(r.get('事項/合約名稱'))}"
-                 f"｜{s(r.get('供應商'))}｜負責人 {s(r.get('負責人')) or '—'}"
-                 f"｜到期 {s(r.get('到期日')) or '未定'}",
-                 "Procurement", "proc_page", "合約Quotation", "Admin合約", r)
-                for r in quotes]))
-    if ctx["dept_perm"]("Finance") != "無" or ctx["admin"]:
-        pays = payable_rows(inbound, contracts)
-        if pays:
-            src = {s(r.get("Transaction ID")): r for r in inbound + contracts}
-            groups.append((f"🔔 Finance待付款：{len(pays)} 筆", [
-                (f"待付款（{p['來源']}）｜{p['編號']} {p['項目']}｜{p['對象']}"
-                 f"｜{p['貨幣']} {p['應付金額']}｜{p['付款方式']}"
-                 f"｜到期 {p['付款到期/里程碑'] or '—'}",
-                 "Finance", "fin_page", "待付款", "Finance待付款",
-                 src.get(p["_tx"], {"Transaction ID": p["_tx"]}))
-                for p in pays]))
-    if ctx["admin"]:
-        boss_in = [r for r in inbound if inbound_status(r) == "待老闆批核"]
-        boss_pay = [r for r in inbound if inbound_status(r) == "待老闆批核付款"]
-        boss_con = [r for r in contracts if contract_status(r) == "待老闆Approval"]
-        items = [
-            (f"入貨申請批核｜{s(r.get('申請編號'))} {s(r.get('項目'))}"
-             f"｜{s(r.get('供應商'))}｜{s(r.get('貨幣')) or 'HKD'} "
-             f"{fmt(inbound_amounts(r)[0]) if inbound_amounts(r)[0] else '金額未定'}"
-             f"｜申請人 {s(r.get('申請人')) or '—'}（{s(r.get('申請部門'))}）"
-             f"｜申請日期 {s(r.get('申請日期')) or '—'}",
-             "Procurement", "proc_page", "入貨流程", "Procurement入貨", r)
-            for r in boss_in] + [
-            (f"入貨付款批核｜{s(r.get('申請編號'))} {s(r.get('項目'))}"
-             f"｜{s(r.get('供應商'))}｜應付 {_amt(r, '應付金額', 'Invoice金額') or '金額未定'}"
-             f"｜申請人 {s(r.get('申請人')) or '—'}（{s(r.get('申請部門'))}）"
-             f"｜收貨 {s(r.get('收貨日期')) or '—'}",
-             "Procurement", "proc_page", "入貨流程", "Procurement入貨", r)
-            for r in boss_pay] + [
-            (f"合約批核｜{s(r.get('合約編號'))} {s(r.get('事項/合約名稱'))}"
-             f"｜{s(r.get('供應商')) or s(r.get('Quotation供應商'))}"
-             f"｜{_amt(r, '應付金額', 'Quotation金額') or '金額未定'}"
-             f"｜負責人 {s(r.get('負責人')) or '—'}｜到期 {s(r.get('到期日')) or '—'}",
-             "Admin", "admin_page", "合約管理", "Admin合約", r)
-            for r in boss_con]
-        if items:
-            groups.append((f"🔔 待老闆批核：{len(items)} 筆（撳入去批核）", items))
-    for gi, (title, items) in enumerate(groups):
-        st.sidebar.warning(title)
-        for ii, (detail, dept, sub_key, sub_value, sheet, row) in enumerate(items):
+    from workflow_tools import build_alerts
+    try:
+        email = ctx["email"]() or ""
+    except Exception:
+        email = ""
+    groups = build_alerts(inbound, onboard, contracts, _my_depts(ctx),
+                          admin=ctx["admin"], email=email)
+    for gi, g in enumerate(groups):
+        st.sidebar.warning(g["title"])
+        for ii, it in enumerate(g["items"]):
             st.sidebar.button(
-                f"👉 {detail}", key=f"wf_alert_{gi}_{ii}",
-                use_container_width=True,
-                help="撳入去處理呢筆",
-                on_click=_jump(ctx, dept, sub_key, sub_value, sheet, row))
+                f"👉 {it['detail']}", key=f"wf_alert_{gi}_{ii}",
+                use_container_width=True, help="撳入去處理呢筆",
+                on_click=_jump(ctx, it["dept"], it["sub_key"],
+                               it["sub_value"], it["sheet"], it["row"]))
