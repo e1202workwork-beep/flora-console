@@ -1089,6 +1089,14 @@ if "company_package" not in st.session_state:
         _pkg = None
     st.session_state["company_package"] = _pkg_norm(_pkg)
 _company_package = st.session_state["company_package"]
+def _pkg_has(_feat):
+    try:
+        from package_settings import has_feature as _hf
+        return _hf(_company_package, _feat)
+    except Exception:
+        return True
+def _pkg_locked(_feat_label, _tier):
+    st.info(f"🔒 {_feat_label}係 {_tier} 或以上版本功能。你而家嘅版本未包，升級即刻解鎖，數據原地不動。左邊欄「Package 同申請升級」可以申請。")
 
 # Package 徽章加申請升級 (標題位置一眼知用緊邊個 package)
 try:
@@ -1098,9 +1106,13 @@ try:
     if _is_admin or st.session_state.get("session_token"):
         with st.sidebar.expander("📦 Package 同申請升級"):
             st.markdown(_badge_html(_company_package), unsafe_allow_html=True)
+            from package_settings import TIER_SUMMARY as _TS, comparison_rows as _cmp_rows, NOT_INCLUDED_NOTE as _NIN
             for _pn in _ALL_PKGS:
-                st.markdown(_badge_html({"package": _pn, "configured": True, "addons": {}}),
-                            unsafe_allow_html=True)
+                st.markdown(_badge_html({"package": _pn, "configured": True, "addons": {}})
+                            + " " + _TS[_pn], unsafe_allow_html=True)
+            with st.expander("功能對比表（逐項）"):
+                st.dataframe(pd.DataFrame(_cmp_rows()), hide_index=True, use_container_width=True)
+                st.caption(_NIN + " 全部按公司月費，唔按人頭。")
             _up_target = st.selectbox("想升級去", _ALL_PKGS, key="upgrade_target")
             _up_addons = st.multiselect("Add-on", ["Procurement", "HR", "Admin", "Plus"],
                                         key="upgrade_addons")
@@ -1152,7 +1164,7 @@ def _wf_ctx():
             "demo": _demo_mode, "load_dept": load_dept_df,
             "attachment": _drive_attachment,
             "att_downloads": _attachment_downloads}
-if _logged_in_alerts := (_is_admin or bool(st.session_state.get("session_token"))):
+if (_logged_in_alerts := (_is_admin or bool(st.session_state.get("session_token")))) and _pkg_has("station_alerts"):
     try:
         from workflow_ui import sidebar_alerts as _wf_alerts
         _wf_alerts(_wf_ctx())
@@ -1160,7 +1172,7 @@ if _logged_in_alerts := (_is_admin or bool(st.session_state.get("session_token")
         pass
     # 每日待處理電郵摘要: 登入後更新快照 (內容有變先寫 Drive),
     # Apps Script 定時觸發器到設定時間先寄; 未部署 Code.gs 之前唔會寄。
-    if not _demo_mode() and not st.session_state.get("_digest_refreshed"):
+    if _pkg_has("daily_digest") and not _demo_mode() and not st.session_state.get("_digest_refreshed"):
         st.session_state["_digest_refreshed"] = True
         try:
             from access_settings import load_settings as _dg_ls, \
@@ -1303,10 +1315,14 @@ if _show(1):
                      [("Sales","dept_sales"),("Marketing","dept_marketing"),
                       ("Finance","dept_finance"),("Procurement","dept_procurement"),
                       ("HR","dept_hr"),("Admin","dept_admin")]}
-    _q_scope = st.radio("1. 揀查詢範圍（查閱索引）", _scope_opts,
-                        horizontal=True, key="query_scope",
-                        format_func=lambda s: ("全部" if s == "以上全部"
-                                               else _scope_labels.get(s, s)))
+    if _pkg_has("scope_selector") or _demo_mode():
+        _q_scope = st.radio("1. 揀查詢範圍（查閱索引）", _scope_opts,
+                            horizontal=True, key="query_scope",
+                            format_func=lambda s: ("全部" if s == "以上全部"
+                                                   else _scope_labels.get(s, s)))
+    else:
+        _q_scope = "以上全部"
+        st.caption("1. 查詢範圍：全部一齊查（Free 版；Standard 或以上可以揀部門/展覽會範圍）")
     q_input = st.text_input("2. " + T("question"), key="knowledge_query")
     if q_input and _DEPT_LABELS:
         # 查詢問法新舊部門名都認: 自訂名換返內部 ID 俾引擎, 顯示照舊
@@ -2317,7 +2333,7 @@ if _show(7):
         _show_depts = [_dept_view]
         if _dept_view == "Finance":
             _fin_opts = ((["待確認收款","待付款","錄入報表"] if _demo_mode() else ["交易的附件上傳","待確認收款","待付款","錄入報表"]) if _dept_perm("Finance") != "無" else []) + \
-                        (["做賬"] if _perm("做賬") != "無" else [])
+                        (["做賬"] if _perm("做賬") != "無" and (_pkg_has("bookkeeping") or _demo_mode()) else [])
             if st.session_state.get("fin_page") not in _fin_opts:
                 st.session_state["fin_page"] = _fin_opts[0] if _fin_opts else "錄入報表"
             st.radio("財務工作台", _fin_opts, horizontal=True, key="fin_page")
@@ -3816,19 +3832,22 @@ if _show(5):
             st.caption("未有紀錄")
         st.divider()
         # 上載質量待處理清單 (admin only): 重複/版本/亂碼建議, 刪除要人批准
-        st.markdown("### 📋 上載質量待處理")
-        try:
-            from quality_tools import list_pending as _q_pending
-            _q_rows = _q_pending()
-            if _q_rows:
-                st.caption(f"共 {len(_q_rows)} 份文件有質量問題。系統只俾建議，"
-                           "刪除／覆蓋／搬移要管理員逐項批准，唔會自動做。")
-                display_df(st, pd.DataFrame(_q_rows),
-                           use_container_width=True, hide_index=True)
-            else:
-                st.caption("未有質量問題文件。")
-        except Exception as _qe:
-            st.warning(f"質量清單未能載入：{_qe}")
+        if _pkg_has("quality_check"):
+            st.markdown("### 📋 上載質量待處理")
+            try:
+                from quality_tools import list_pending as _q_pending
+                _q_rows = _q_pending()
+                if _q_rows:
+                    st.caption(f"共 {len(_q_rows)} 份文件有質量問題。系統只俾建議，"
+                               "刪除／覆蓋／搬移要管理員逐項批准，唔會自動做。")
+                    display_df(st, pd.DataFrame(_q_rows),
+                               use_container_width=True, hide_index=True)
+                else:
+                    st.caption("未有質量問題文件。")
+            except Exception as _qe:
+                st.warning(f"質量清單未能載入：{_qe}")
+        else:
+            _pkg_locked("文件質量檢查", "Growth")
         st.divider()
         # 問題報告 (admin only, 呢頁本身已限 admin)
         from problem_reports import STATUSES as _pr_statuses, update_status as _pr_update, pending_count as _pr_pending
@@ -3987,43 +4006,46 @@ if _show(5):
             st.caption(f"升級申請區載入失敗：{_ua_e}")
         st.divider()
         # 每日待處理電郵摘要 (admin 開關/時間/測試/紀錄)
-        st.markdown("### 📧 每日待處理電郵提醒")
-        try:
-            from access_settings import load_reserved as _dg_lr2, \
-                save_reserved as _dg_sr2
-            from digest_tools import get_config as _dg_cfg2, \
-                send_test_email as _dg_test, RESERVED_KEY as _DG_KEY2
-            _dg_r = dict(_dg_lr2().get(_DG_KEY2) or {})
-            _dg_c = _dg_cfg2(_dg_r)
-            _dg_on = st.checkbox("開啟每日電郵提醒（每人每日最多一封，冇待處理唔寄）",
-                                 value=_dg_c["enabled"], key="digest_enabled")
-            _dg_cols = st.columns(2)
-            _dg_hour = _dg_cols[0].number_input(
-                "寄出時間（香港時間，時）", 0, 23, _dg_c["hour"], key="digest_hour")
-            _dg_min = _dg_cols[1].number_input(
-                "分", 0, 59, _dg_c["minute"], key="digest_minute")
-            st.caption("摘要由 AllDesk 按每人權限計，只寄本人、唔 Cc、金額唔入電郵。"
-                       "實際寄出要 Apps Script 定時觸發器（Code.gs 更新後喺 Apps Script "
-                       "執行一次 setupDigestTrigger）；未部署之前唔會寄，站內提醒照舊。")
-            if st.button("儲存電郵提醒設定", key="digest_save"):
-                _dg_r["config"] = {"enabled": bool(_dg_on),
-                                   "hour": int(_dg_hour), "minute": int(_dg_min)}
-                _ok_dg, _err_dg = _dg_sr2(_DG_KEY2, _dg_r)
-                st.success("已儲存。") if _ok_dg else st.error(f"儲存失敗: {_err_dg}")
-            if st.button("寄測試電郵俾我自己", key="digest_test"):
-                _ok_t, _err_t = _dg_test(_current_email() or "")
-                st.success("測試電郵已寄，請查收件箱。") if _ok_t else \
-                    st.error(f"未寄出: {_err_t}")
-            _dg_log = (_dg_r.get("log") or [])[-10:]
-            if _dg_log:
-                st.caption("最近寄送紀錄：")
-                for _e in reversed(_dg_log):
-                    st.caption(f"・{_e.get('date', '')} {_e.get('email', '')} "
-                               f"{_e.get('status', '')} {_e.get('detail', '')}")
-            else:
-                st.caption("未有寄送紀錄（觸發器未部署或者未到寄出時間）。")
-        except Exception as _dge:
-            st.warning(f"電郵提醒設定未能載入：{_dge}")
+        if _pkg_has("daily_digest"):
+            st.markdown("### 📧 每日待處理電郵提醒")
+            try:
+                from access_settings import load_reserved as _dg_lr2, \
+                    save_reserved as _dg_sr2
+                from digest_tools import get_config as _dg_cfg2, \
+                    send_test_email as _dg_test, RESERVED_KEY as _DG_KEY2
+                _dg_r = dict(_dg_lr2().get(_DG_KEY2) or {})
+                _dg_c = _dg_cfg2(_dg_r)
+                _dg_on = st.checkbox("開啟每日電郵提醒（每人每日最多一封，冇待處理唔寄）",
+                                     value=_dg_c["enabled"], key="digest_enabled")
+                _dg_cols = st.columns(2)
+                _dg_hour = _dg_cols[0].number_input(
+                    "寄出時間（香港時間，時）", 0, 23, _dg_c["hour"], key="digest_hour")
+                _dg_min = _dg_cols[1].number_input(
+                    "分", 0, 59, _dg_c["minute"], key="digest_minute")
+                st.caption("摘要由 AllDesk 按每人權限計，只寄本人、唔 Cc、金額唔入電郵。"
+                           "實際寄出要 Apps Script 定時觸發器（Code.gs 更新後喺 Apps Script "
+                           "執行一次 setupDigestTrigger）；未部署之前唔會寄，站內提醒照舊。")
+                if st.button("儲存電郵提醒設定", key="digest_save"):
+                    _dg_r["config"] = {"enabled": bool(_dg_on),
+                                       "hour": int(_dg_hour), "minute": int(_dg_min)}
+                    _ok_dg, _err_dg = _dg_sr2(_DG_KEY2, _dg_r)
+                    st.success("已儲存。") if _ok_dg else st.error(f"儲存失敗: {_err_dg}")
+                if st.button("寄測試電郵俾我自己", key="digest_test"):
+                    _ok_t, _err_t = _dg_test(_current_email() or "")
+                    st.success("測試電郵已寄，請查收件箱。") if _ok_t else \
+                        st.error(f"未寄出: {_err_t}")
+                _dg_log = (_dg_r.get("log") or [])[-10:]
+                if _dg_log:
+                    st.caption("最近寄送紀錄：")
+                    for _e in reversed(_dg_log):
+                        st.caption(f"・{_e.get('date', '')} {_e.get('email', '')} "
+                                   f"{_e.get('status', '')} {_e.get('detail', '')}")
+                else:
+                    st.caption("未有寄送紀錄（觸發器未部署或者未到寄出時間）。")
+            except Exception as _dge:
+                st.warning(f"電郵提醒設定未能載入：{_dge}")
+        else:
+            _pkg_locked("每日電郵摘要", "Growth")
         st.divider()
         from access_settings import load_settings, save_settings
         settings = load_settings()  # 唔好每下 rerun force 去 Drive 拎 (成頁灰); 60秒快取, 自己儲存即更新
@@ -4083,337 +4105,415 @@ if _show(5):
         st.divider()
         # ---- 30 人公司組織架構: 角色模板/批量入職/離職交接/權限矩陣 ----
         st.markdown("### 🏢 組織架構（30 人基準）")
-        try:
-            from org_tools import (ROLE_TEMPLATES as _ORG_TPL,
-                                   apply_template as _org_apply,
-                                   bulk_add as _org_bulk,
-                                   offboard as _org_off,
-                                   permission_matrix as _org_matrix,
-                                   review_due as _org_review_due)
-            from access_settings import load_reserved as _org_lr, \
-                save_reserved as _org_sr
-            _org_res = dict(_org_lr().get("_org") or {})
-            _matrix = _org_matrix(settings)
-            st.caption(f"權限矩陣：共 {len(_matrix)} 人。"
-                       "「⚠已微調」= 套咗模板之後逐人改過，套新模板唔會自動覆蓋。")
-            if _matrix:
-                _mdf = pd.DataFrame(_matrix).rename(
-                    columns={d: _dl(d) for d in
-                             ("Sales","Marketing","Finance","Procurement",
-                              "HR","Admin")})
-                _mdf["模板"] = _mdf["模板"].map(lambda x: _labels_text(x))
-                st.dataframe(_mdf, hide_index=True, use_container_width=True)
-            if _org_review_due(_org_res.get("last_review")):
-                st.warning("季度權限覆核到期：請檢查上面矩陣，確認每人權限仍然啱。")
-            if st.button("標記今季已覆核權限", key="org_review_done"):
-                import datetime as _dt_org
-                _org_res["last_review"] = _dt_org.date.today().isoformat()
-                _ok_r, _err_r = _org_sr("_org", _org_res)
-                st.success("已記錄覆核日期。") if _ok_r else \
-                    st.error(f"儲存失敗: {_err_r}")
-            st.markdown("**批量入職**（每行：email,姓名,部門,職位；部門/職位可留空）")
-            _bulk_text = st.text_area(
-                "員工清單", key="org_bulk_text", height=120,
-                placeholder="may@company.com,May Chan,Sales,Sales Executive")
-            _bulk_tpl = st.selectbox("套用角色模板", list(_ORG_TPL),
-                                     key="org_bulk_tpl",
-                                     format_func=lambda t: _labels_text(t))
-            if st.button("批量加入並建立入職清單", key="org_bulk_go"):
-                _ns, _added, _skip, _inv, _rows = _org_bulk(
-                    settings, _bulk_text, _bulk_tpl)
-                if _added:
-                    _ok_b, _err_b = save_settings(_ns)
-                    if _ok_b and _rows:
-                        # 入職清單入 HR入職表, 接現有 Head/HR/Admin alert
-                        import io as _io_org
-                        from workflow_tools import ONBOARD_COLS as _OC
-                        _cur = _drive_worksheet("get_worksheet", "HR入職")
-                        _df = (pd.read_csv(_io_org.StringIO(_cur["csv"]),
-                                           dtype=str).fillna("")
-                               if _cur and _cur.get("csv")
-                               else pd.DataFrame(columns=_OC))
-                        for _c in _OC:
-                            if _c not in _df.columns:
-                                _df[_c] = ""
-                        _df = pd.concat([_df, pd.DataFrame(_rows)],
-                                        ignore_index=True)
-                        _drive_worksheet("save_worksheet", "HR入職",
-                                         _df.to_csv(index=False))
-                    _log_action("批量入職", f"模板 {_bulk_tpl} 新增 {len(_added)} 人")
-                    if _ok_b:
-                        st.success(f"已加入 {len(_added)} 人（模板：{_bulk_tpl}），"
-                                   "入職清單已建立，HR/Admin 會收到提醒。")
-                        st.rerun()
+        if _pkg_has("org_chart"):
+            try:
+                from org_tools import (ROLE_TEMPLATES as _ORG_TPL,
+                                       apply_template as _org_apply,
+                                       bulk_add as _org_bulk,
+                                       offboard as _org_off,
+                                       permission_matrix as _org_matrix,
+                                       review_due as _org_review_due)
+                from access_settings import load_reserved as _org_lr, \
+                    save_reserved as _org_sr
+                _org_res = dict(_org_lr().get("_org") or {})
+                _matrix = _org_matrix(settings)
+                st.caption(f"權限矩陣：共 {len(_matrix)} 人。"
+                           "「⚠已微調」= 套咗模板之後逐人改過，套新模板唔會自動覆蓋。")
+                if _matrix:
+                    _mdf = pd.DataFrame(_matrix).rename(
+                        columns={d: _dl(d) for d in
+                                 ("Sales","Marketing","Finance","Procurement",
+                                  "HR","Admin")})
+                    _mdf["模板"] = _mdf["模板"].map(lambda x: _labels_text(x))
+                    st.dataframe(_mdf, hide_index=True, use_container_width=True)
+                if _org_review_due(_org_res.get("last_review")):
+                    st.warning("季度權限覆核到期：請檢查上面矩陣，確認每人權限仍然啱。")
+                if st.button("標記今季已覆核權限", key="org_review_done"):
+                    import datetime as _dt_org
+                    _org_res["last_review"] = _dt_org.date.today().isoformat()
+                    _ok_r, _err_r = _org_sr("_org", _org_res)
+                    st.success("已記錄覆核日期。") if _ok_r else \
+                        st.error(f"儲存失敗: {_err_r}")
+                st.markdown("**批量入職**（每行：email,姓名,部門,職位；部門/職位可留空）")
+                _bulk_text = st.text_area(
+                    "員工清單", key="org_bulk_text", height=120,
+                    placeholder="may@company.com,May Chan,Sales,Sales Executive")
+                _bulk_tpl = st.selectbox("套用角色模板", list(_ORG_TPL),
+                                         key="org_bulk_tpl",
+                                         format_func=lambda t: _labels_text(t))
+                if st.button("批量加入並建立入職清單", key="org_bulk_go"):
+                    _ns, _added, _skip, _inv, _rows = _org_bulk(
+                        settings, _bulk_text, _bulk_tpl)
+                    if _added:
+                        _ok_b, _err_b = save_settings(_ns)
+                        if _ok_b and _rows:
+                            # 入職清單入 HR入職表, 接現有 Head/HR/Admin alert
+                            import io as _io_org
+                            from workflow_tools import ONBOARD_COLS as _OC
+                            _cur = _drive_worksheet("get_worksheet", "HR入職")
+                            _df = (pd.read_csv(_io_org.StringIO(_cur["csv"]),
+                                               dtype=str).fillna("")
+                                   if _cur and _cur.get("csv")
+                                   else pd.DataFrame(columns=_OC))
+                            for _c in _OC:
+                                if _c not in _df.columns:
+                                    _df[_c] = ""
+                            _df = pd.concat([_df, pd.DataFrame(_rows)],
+                                            ignore_index=True)
+                            _drive_worksheet("save_worksheet", "HR入職",
+                                             _df.to_csv(index=False))
+                        _log_action("批量入職", f"模板 {_bulk_tpl} 新增 {len(_added)} 人")
+                        if _ok_b:
+                            st.success(f"已加入 {len(_added)} 人（模板：{_bulk_tpl}），"
+                                       "入職清單已建立，HR/Admin 會收到提醒。")
+                            st.rerun()
+                        else:
+                            st.error(f"儲存失敗: {_err_b}")
+                    if _skip:
+                        st.warning(f"已存在唔覆蓋：{', '.join(_skip)}")
+                    if _inv:
+                        st.warning(f"格式唔啱跳過：{'; '.join(_inv)}")
+                    if not _added and not _skip and not _inv:
+                        st.info("未輸入員工清單。")
+                st.markdown("**套用角色模板到現有員工**")
+                _tpl_user = st.selectbox("員工", sorted(settings),
+                                         key="org_tpl_user")
+                _tpl_name = st.selectbox("角色模板", list(_ORG_TPL),
+                                         key="org_tpl_name",
+                                         format_func=lambda t: _labels_text(t))
+                _tpl_force = st.checkbox(
+                    "強制覆蓋（呢位員工已微調過權限先需要剔）", key="org_tpl_force")
+                if st.button("套用模板", key="org_tpl_go"):
+                    _ns2, _status = _org_apply(settings, _tpl_user, _tpl_name,
+                                               force=_tpl_force)
+                    if _status == "applied":
+                        _ok_a, _err_a = save_settings(_ns2)
+                        _log_action("套用角色模板", f"{_tpl_user} -> {_tpl_name}")
+                        if _ok_a:
+                            st.success(f"已套用「{_tpl_name}」俾 {_tpl_user}。")
+                            st.rerun()
+                        else:
+                            st.error(f"儲存失敗: {_err_a}")
+                    elif _status == "skipped_customised":
+                        st.warning("呢位員工權限已微調過，唔自動覆蓋。"
+                                   "確認要覆蓋請剔「強制覆蓋」再㩒。")
+                    elif _status == "protected_admin":
+                        st.warning("強制管理員帳戶唔可以套非管理員模板降級。")
                     else:
-                        st.error(f"儲存失敗: {_err_b}")
-                if _skip:
-                    st.warning(f"已存在唔覆蓋：{', '.join(_skip)}")
-                if _inv:
-                    st.warning(f"格式唔啱跳過：{'; '.join(_inv)}")
-                if not _added and not _skip and not _inv:
-                    st.info("未輸入員工清單。")
-            st.markdown("**套用角色模板到現有員工**")
-            _tpl_user = st.selectbox("員工", sorted(settings),
-                                     key="org_tpl_user")
-            _tpl_name = st.selectbox("角色模板", list(_ORG_TPL),
-                                     key="org_tpl_name",
-                                     format_func=lambda t: _labels_text(t))
-            _tpl_force = st.checkbox(
-                "強制覆蓋（呢位員工已微調過權限先需要剔）", key="org_tpl_force")
-            if st.button("套用模板", key="org_tpl_go"):
-                _ns2, _status = _org_apply(settings, _tpl_user, _tpl_name,
-                                           force=_tpl_force)
-                if _status == "applied":
-                    _ok_a, _err_a = save_settings(_ns2)
-                    _log_action("套用角色模板", f"{_tpl_user} -> {_tpl_name}")
-                    if _ok_a:
-                        st.success(f"已套用「{_tpl_name}」俾 {_tpl_user}。")
-                        st.rerun()
+                        st.error("模板唔存在。")
+                st.markdown("**離職交接**（即撤銷權限，唔刪任何數據）")
+                _off_user = st.selectbox(
+                    "離職員工",
+                    [e for e in sorted(settings)
+                     if settings[e].get("status") != "已離職"],
+                    key="org_off_user")
+                _off_succ = st.selectbox(
+                    "接手人", ["（未指定）"] + sorted(settings),
+                    key="org_off_succ")
+                if st.button("標記離職並撤銷權限", key="org_off_go"):
+                    import io as _io_off
+                    _sheets = {}
+                    for _sn in ("Procurement入貨", "HR入職", "Admin合約"):
+                        _w = _drive_worksheet("get_worksheet", _sn)
+                        _sheets[_sn] = (
+                            pd.read_csv(_io_off.StringIO(_w["csv"]),
+                                        dtype=str).fillna("").to_dict("records")
+                            if _w and _w.get("csv") else [])
+                    _ns3, _check = _org_off(
+                        settings, _off_user,
+                        successor="" if _off_succ == "（未指定）" else _off_succ,
+                        sheets=_sheets)
+                    if _check.get("error"):
+                        st.error(_check["error"])
                     else:
-                        st.error(f"儲存失敗: {_err_a}")
-                elif _status == "skipped_customised":
-                    st.warning("呢位員工權限已微調過，唔自動覆蓋。"
-                               "確認要覆蓋請剔「強制覆蓋」再㩒。")
-                elif _status == "protected_admin":
-                    st.warning("強制管理員帳戶唔可以套非管理員模板降級。")
-                else:
-                    st.error("模板唔存在。")
-            st.markdown("**離職交接**（即撤銷權限，唔刪任何數據）")
-            _off_user = st.selectbox(
-                "離職員工",
-                [e for e in sorted(settings)
-                 if settings[e].get("status") != "已離職"],
-                key="org_off_user")
-            _off_succ = st.selectbox(
-                "接手人", ["（未指定）"] + sorted(settings),
-                key="org_off_succ")
-            if st.button("標記離職並撤銷權限", key="org_off_go"):
-                import io as _io_off
-                _sheets = {}
-                for _sn in ("Procurement入貨", "HR入職", "Admin合約"):
-                    _w = _drive_worksheet("get_worksheet", _sn)
-                    _sheets[_sn] = (
-                        pd.read_csv(_io_off.StringIO(_w["csv"]),
-                                    dtype=str).fillna("").to_dict("records")
-                        if _w and _w.get("csv") else [])
-                _ns3, _check = _org_off(
-                    settings, _off_user,
-                    successor="" if _off_succ == "（未指定）" else _off_succ,
-                    sheets=_sheets)
-                if _check.get("error"):
-                    st.error(_check["error"])
-                else:
-                    _ok_o, _err_o = save_settings(_ns3)
-                    if _ok_o:
-                        _org_res.setdefault("offboards", []).append(_check)
-                        _org_sr("_org", _org_res)
-                        _log_action("離職撤權",
-                                    f"{_off_user} 接手 {_check['successor'] or '未指定'}"
-                                    f" 未完成 {len(_check['pending'])} 項")
-                        st.success("權限已撤銷。交接清單：")
-                        for _it in _check["items"]:
-                            st.caption(f"・{_it}")
-                        for _p in _check["pending"]:
-                            st.caption(f"・待交接 {_p['表']} {_p['編號/名稱']}"
-                                       f"（{_p['狀態']}）")
-                        st.rerun()
+                        _ok_o, _err_o = save_settings(_ns3)
+                        if _ok_o:
+                            _org_res.setdefault("offboards", []).append(_check)
+                            _org_sr("_org", _org_res)
+                            _log_action("離職撤權",
+                                        f"{_off_user} 接手 {_check['successor'] or '未指定'}"
+                                        f" 未完成 {len(_check['pending'])} 項")
+                            st.success("權限已撤銷。交接清單：")
+                            for _it in _check["items"]:
+                                st.caption(f"・{_it}")
+                            for _p in _check["pending"]:
+                                st.caption(f"・待交接 {_p['表']} {_p['編號/名稱']}"
+                                           f"（{_p['狀態']}）")
+                            st.rerun()
+                        else:
+                            st.error(f"儲存失敗: {_err_o}")
+                for _i, _ob in enumerate(_org_res.get("offboards") or []):
+                    if not _ob.get("confirmed"):
+                        st.caption(f"待確認交接：{_ob.get('email')} → "
+                                   f"{_ob.get('successor') or '未指定'}"
+                                   f"（{_ob.get('date')}，未完成 "
+                                   f"{len(_ob.get('pending') or [])} 項）")
+                        if st.button(f"確認 {_ob.get('email')} 交接完成",
+                                     key=f"org_off_confirm_{_i}"):
+                            _ob["confirmed"] = True
+                            _org_sr("_org", _org_res)
+                            _log_action("離職交接確認", str(_ob.get("email")))
+                            st.rerun()
+                # ---- Org Chart 編輯器 + 部門改名 ----
+                from org_tools import (default_org as _org_default,
+                                       add_department as _org_add_dept,
+                                       add_position as _org_add_pos,
+                                       set_reports_to as _org_set_rep,
+                                       assign_employee as _org_assign,
+                                       add_employee as _org_add_emp,
+                                       org_tree_text as _org_tree,
+                                       draft_from_pdf_bytes as _org_pdf,
+                                       confirm_draft as _org_confirm,
+                                       validate_dept_labels as _org_val_labels,
+                                       apply_labels_text as _org_labels_text,
+                                       DEPTS as _ORG_DEPTS, LEVELS as _ORG_LEVELS)
+                _chart = _org_res.get("chart") or _org_default()
+                st.markdown("**部門顯示名稱**（改名適應公司語言，內部 ID 同權限唔變）")
+                _label_inputs = {}
+                _lc = st.columns(3)
+                for _i, _d in enumerate(_ORG_DEPTS):
+                    _label_inputs[_d] = _lc[_i % 3].text_input(
+                        f"{_d} 顯示名稱", value=_DEPT_LABELS.get(_d, _d),
+                        key=f"org_label_{_d}")
+                if st.button("儲存部門名稱", key="org_labels_save"):
+                    _new_labels = {d: v.strip() for d, v in _label_inputs.items()
+                                   if v.strip() and v.strip() != d}
+                    _err_l = _org_val_labels(_new_labels)
+                    if _err_l:
+                        st.error(_err_l)
                     else:
-                        st.error(f"儲存失敗: {_err_o}")
-            for _i, _ob in enumerate(_org_res.get("offboards") or []):
-                if not _ob.get("confirmed"):
-                    st.caption(f"待確認交接：{_ob.get('email')} → "
-                               f"{_ob.get('successor') or '未指定'}"
-                               f"（{_ob.get('date')}，未完成 "
-                               f"{len(_ob.get('pending') or [])} 項）")
-                    if st.button(f"確認 {_ob.get('email')} 交接完成",
-                                 key=f"org_off_confirm_{_i}"):
-                        _ob["confirmed"] = True
-                        _org_sr("_org", _org_res)
-                        _log_action("離職交接確認", str(_ob.get("email")))
-                        st.rerun()
-            # ---- Org Chart 編輯器 + 部門改名 ----
-            from org_tools import (default_org as _org_default,
-                                   add_department as _org_add_dept,
-                                   add_position as _org_add_pos,
-                                   set_reports_to as _org_set_rep,
-                                   assign_employee as _org_assign,
-                                   add_employee as _org_add_emp,
-                                   org_tree_text as _org_tree,
-                                   draft_from_pdf_bytes as _org_pdf,
-                                   confirm_draft as _org_confirm,
-                                   validate_dept_labels as _org_val_labels,
-                                   apply_labels_text as _org_labels_text,
-                                   DEPTS as _ORG_DEPTS, LEVELS as _ORG_LEVELS)
-            _chart = _org_res.get("chart") or _org_default()
-            st.markdown("**部門顯示名稱**（改名適應公司語言，內部 ID 同權限唔變）")
-            _label_inputs = {}
-            _lc = st.columns(3)
-            for _i, _d in enumerate(_ORG_DEPTS):
-                _label_inputs[_d] = _lc[_i % 3].text_input(
-                    f"{_d} 顯示名稱", value=_DEPT_LABELS.get(_d, _d),
-                    key=f"org_label_{_d}")
-            if st.button("儲存部門名稱", key="org_labels_save"):
-                _new_labels = {d: v.strip() for d, v in _label_inputs.items()
-                               if v.strip() and v.strip() != d}
-                _err_l = _org_val_labels(_new_labels)
-                if _err_l:
-                    st.error(_err_l)
-                else:
-                    _org_res["dept_labels"] = _new_labels
-                    _ok_l, _err_l2 = _org_sr("_org", _org_res)
-                    _log_action("部門改名", str(_new_labels))
-                    if _ok_l:
-                        st.success("部門名稱已儲存，全系統跟住變。")
-                        st.rerun()
+                        _org_res["dept_labels"] = _new_labels
+                        _ok_l, _err_l2 = _org_sr("_org", _org_res)
+                        _log_action("部門改名", str(_new_labels))
+                        if _ok_l:
+                            st.success("部門名稱已儲存，全系統跟住變。")
+                            st.rerun()
+                        else:
+                            st.error(f"儲存失敗: {_err_l2}")
+                st.markdown("**Org Chart**（權限跟部門加層級，轉部門/升職改呢度即更新）")
+                st.code(_org_labels_text(_chart and _org_tree(_chart, settings),
+                                         _DEPT_LABELS))
+                _oc1, _oc2 = st.columns(2)
+                _new_dept = _oc1.text_input("新增部門名稱", key="org_new_dept",
+                                            placeholder="例如 營運部")
+                _new_dept_sys = _oc2.selectbox("映射系統部門", _ORG_DEPTS,
+                                               key="org_new_dept_sys",
+                                               format_func=lambda d: _dl(d))
+                if st.button("新增部門", key="org_add_dept_go"):
+                    _chart, _err_d = _org_add_dept(_chart, _new_dept,
+                                                   _new_dept_sys)
+                    if _err_d:
+                        st.error(_err_d)
                     else:
-                        st.error(f"儲存失敗: {_err_l2}")
-            st.markdown("**Org Chart**（權限跟部門加層級，轉部門/升職改呢度即更新）")
-            st.code(_org_labels_text(_chart and _org_tree(_chart, settings),
-                                     _DEPT_LABELS))
-            _oc1, _oc2 = st.columns(2)
-            _new_dept = _oc1.text_input("新增部門名稱", key="org_new_dept",
-                                        placeholder="例如 營運部")
-            _new_dept_sys = _oc2.selectbox("映射系統部門", _ORG_DEPTS,
-                                           key="org_new_dept_sys",
-                                           format_func=lambda d: _dl(d))
-            if st.button("新增部門", key="org_add_dept_go"):
-                _chart, _err_d = _org_add_dept(_chart, _new_dept,
-                                               _new_dept_sys)
-                if _err_d:
-                    st.error(_err_d)
-                else:
-                    _org_res["chart"] = _chart
-                    _org_sr("_org", _org_res)
-                    st.success(f"部門「{_new_dept}」已加入。")
-                    st.rerun()
-            _pos_titles = {p["id"]: f"{p['title']}（{_dl(p['dept'])}・{p['level']}）"
-                           for p in _chart["positions"]}
-            _pc1, _pc2, _pc3 = st.columns(3)
-            _np_title = _pc1.text_input("新增職位", key="org_np_title",
-                                        placeholder="例如 高級營業主任")
-            _np_dept = _pc2.selectbox(
-                "職位部門", [d["name"] for d in _chart["departments"]],
-                key="org_np_dept", format_func=lambda d: _dl(d))
-            _np_level = _pc3.selectbox("層級", _ORG_LEVELS, key="org_np_level")
-            _np_rep = st.selectbox("匯報俾", list(_pos_titles),
-                                   key="org_np_rep",
-                                   format_func=lambda pid: _pos_titles[pid])
-            if st.button("新增職位", key="org_add_pos_go"):
-                _chart, _pos, _err_p = _org_add_pos(
-                    _chart, _np_title, _np_dept, _np_level, _np_rep)
-                if _err_p:
-                    st.error(_err_p)
-                else:
-                    _org_res["chart"] = _chart
-                    _org_sr("_org", _org_res)
-                    st.success(f"職位「{_np_title}」已加入。")
-                    st.rerun()
-            st.markdown("**員工放落職位 / 轉部門 / 升職**")
-            _as_user = st.selectbox("員工", sorted(settings), key="org_as_user")
-            _as_pos = st.selectbox("職位", list(_pos_titles), key="org_as_pos",
-                                   format_func=lambda pid: _pos_titles[pid])
-            _as_force = st.checkbox("強制覆蓋已微調權限", key="org_as_force")
-            if st.button("指派職位並更新權限", key="org_assign_go"):
-                _ns4, _st4 = _org_assign(settings, _chart, _as_user, _as_pos,
-                                         force=_as_force)
-                if _st4 == "applied":
-                    _ok4, _err4 = save_settings(_ns4)
-                    _log_action("Org Chart 指派", f"{_as_user} -> {_as_pos}")
-                    if _ok4:
-                        st.success("權限已跟 Org Chart 更新，舊部門權限已收回。")
-                        st.rerun()
-                    else:
-                        st.error(f"儲存失敗: {_err4}")
-                elif _st4 == "skipped_customised":
-                    st.warning("呢位員工權限已微調過，剔強制覆蓋先更新。")
-                else:
-                    st.error(f"指派失敗: {_st4}")
-            st.markdown("**新增員工**（揀部門、職位、層級，自動開權限）")
-            _ae1, _ae2 = st.columns(2)
-            _ae_email = _ae1.text_input("員工電郵", key="org_ae_email")
-            _ae_name = _ae2.text_input("姓名", key="org_ae_name")
-            _ae3, _ae4, _ae5 = st.columns(3)
-            _ae_dept = _ae3.selectbox(
-                "部門", [d["name"] for d in _chart["departments"]],
-                key="org_ae_dept", format_func=lambda d: _dl(d))
-            _ae_title = _ae4.text_input("職位", key="org_ae_title")
-            _ae_level = _ae5.selectbox("層級", _ORG_LEVELS, key="org_ae_level")
-            if st.button("新增員工並開權限", key="org_add_emp_go"):
-                _ns5, _chart, _row5, _err5 = _org_add_emp(
-                    settings, _chart, _ae_email, _ae_name, _ae_dept,
-                    _ae_title, _ae_level)
-                if _err5:
-                    st.error(_err5)
-                else:
-                    _ok5, _err5b = save_settings(_ns5)
-                    if _ok5:
                         _org_res["chart"] = _chart
                         _org_sr("_org", _org_res)
-                        import io as _io_ae
-                        from workflow_tools import ONBOARD_COLS as _OC2
-                        _cur2 = _drive_worksheet("get_worksheet", "HR入職")
-                        _df2 = (pd.read_csv(_io_ae.StringIO(_cur2["csv"]),
-                                            dtype=str).fillna("")
-                                if _cur2 and _cur2.get("csv")
-                                else pd.DataFrame(columns=_OC2))
-                        for _c2 in _OC2:
-                            if _c2 not in _df2.columns:
-                                _df2[_c2] = ""
-                        _df2 = pd.concat([_df2, pd.DataFrame([_row5])],
-                                         ignore_index=True)
-                        _drive_worksheet("save_worksheet", "HR入職",
-                                         _df2.to_csv(index=False))
-                        _log_action("新增員工", f"{_ae_email} {_ae_dept} {_ae_level}")
-                        st.success("員工已新增，權限已開，入職清單已建立。")
+                        st.success(f"部門「{_new_dept}」已加入。")
                         st.rerun()
+                _pos_titles = {p["id"]: f"{p['title']}（{_dl(p['dept'])}・{p['level']}）"
+                               for p in _chart["positions"]}
+                _pc1, _pc2, _pc3 = st.columns(3)
+                _np_title = _pc1.text_input("新增職位", key="org_np_title",
+                                            placeholder="例如 高級營業主任")
+                _np_dept = _pc2.selectbox(
+                    "職位部門", [d["name"] for d in _chart["departments"]],
+                    key="org_np_dept", format_func=lambda d: _dl(d))
+                _np_level = _pc3.selectbox("層級", _ORG_LEVELS, key="org_np_level")
+                _np_rep = st.selectbox("匯報俾", list(_pos_titles),
+                                       key="org_np_rep",
+                                       format_func=lambda pid: _pos_titles[pid])
+                if st.button("新增職位", key="org_add_pos_go"):
+                    _chart, _pos, _err_p = _org_add_pos(
+                        _chart, _np_title, _np_dept, _np_level, _np_rep)
+                    if _err_p:
+                        st.error(_err_p)
                     else:
-                        st.error(f"儲存失敗: {_err5b}")
-            st.markdown("**PDF Org Chart 匯入**（草稿，確認先生效，唔自動開權限）")
-            _pdf_up = st.file_uploader("上載 Org Chart PDF", type=["pdf"],
-                                       key="org_pdf_up")
-            if _pdf_up is not None and st.button("抽取草稿", key="org_pdf_go"):
-                _res_pdf = _org_pdf(_pdf_up.getvalue())
-                if _res_pdf["status"] != "draft":
-                    st.warning(_res_pdf.get("error", "抽取失敗"))
-                else:
-                    _org_res["draft"] = _res_pdf["draft"]
-                    _org_sr("_org", _org_res)
-                    st.success("草稿已生成，未生效。請檢查下面內容再確認。")
-                    st.rerun()
-            _draft = _org_res.get("draft")
-            if _draft:
-                st.caption(f"草稿：部門 {len(_draft.get('departments') or [])}、"
-                           f"職位 {len(_draft.get('positions') or [])}、"
-                           f"指派 {len(_draft.get('assignments') or [])}；"
-                           "未確認之前唔會開任何權限。")
-                for _dp in _draft.get("positions") or []:
-                    st.caption(f"・職位 {_dp.get('title')}（{_dp.get('dept')}・"
-                               f"{_dp.get('level')}）")
-                for _da in _draft.get("assignments") or []:
-                    st.caption(f"・指派 {_da.get('email')} → "
-                               f"{_da.get('position_title')}")
-                for _du in _draft.get("uncertain") or []:
-                    st.warning(f"抽唔準要人改：{_du}")
-                if st.button("確認草稿並生效", key="org_draft_confirm"):
-                    _ns6, _chart, _applied, _skipped6 = _org_confirm(
-                        settings, _chart, _draft)
-                    _ok6, _err6 = save_settings(_ns6)
-                    if _ok6:
                         _org_res["chart"] = _chart
+                        _org_sr("_org", _org_res)
+                        st.success(f"職位「{_np_title}」已加入。")
+                        st.rerun()
+                st.markdown("**員工放落職位 / 轉部門 / 升職**")
+                _as_user = st.selectbox("員工", sorted(settings), key="org_as_user")
+                _as_pos = st.selectbox("職位", list(_pos_titles), key="org_as_pos",
+                                       format_func=lambda pid: _pos_titles[pid])
+                _as_force = st.checkbox("強制覆蓋已微調權限", key="org_as_force")
+                if st.button("指派職位並更新權限", key="org_assign_go"):
+                    _ns4, _st4 = _org_assign(settings, _chart, _as_user, _as_pos,
+                                             force=_as_force)
+                    if _st4 == "applied":
+                        _ok4, _err4 = save_settings(_ns4)
+                        _log_action("Org Chart 指派", f"{_as_user} -> {_as_pos}")
+                        if _ok4:
+                            st.success("權限已跟 Org Chart 更新，舊部門權限已收回。")
+                            st.rerun()
+                        else:
+                            st.error(f"儲存失敗: {_err4}")
+                    elif _st4 == "skipped_customised":
+                        st.warning("呢位員工權限已微調過，剔強制覆蓋先更新。")
+                    else:
+                        st.error(f"指派失敗: {_st4}")
+                st.markdown("**新增員工**（揀部門、職位、層級，自動開權限）")
+                _ae1, _ae2 = st.columns(2)
+                _ae_email = _ae1.text_input("員工電郵", key="org_ae_email")
+                _ae_name = _ae2.text_input("姓名", key="org_ae_name")
+                _ae3, _ae4, _ae5 = st.columns(3)
+                _ae_dept = _ae3.selectbox(
+                    "部門", [d["name"] for d in _chart["departments"]],
+                    key="org_ae_dept", format_func=lambda d: _dl(d))
+                _ae_title = _ae4.text_input("職位", key="org_ae_title")
+                _ae_level = _ae5.selectbox("層級", _ORG_LEVELS, key="org_ae_level")
+                if st.button("新增員工並開權限", key="org_add_emp_go"):
+                    _ns5, _chart, _row5, _err5 = _org_add_emp(
+                        settings, _chart, _ae_email, _ae_name, _ae_dept,
+                        _ae_title, _ae_level)
+                    if _err5:
+                        st.error(_err5)
+                    else:
+                        _ok5, _err5b = save_settings(_ns5)
+                        if _ok5:
+                            _org_res["chart"] = _chart
+                            _org_sr("_org", _org_res)
+                            import io as _io_ae
+                            from workflow_tools import ONBOARD_COLS as _OC2
+                            _cur2 = _drive_worksheet("get_worksheet", "HR入職")
+                            _df2 = (pd.read_csv(_io_ae.StringIO(_cur2["csv"]),
+                                                dtype=str).fillna("")
+                                    if _cur2 and _cur2.get("csv")
+                                    else pd.DataFrame(columns=_OC2))
+                            for _c2 in _OC2:
+                                if _c2 not in _df2.columns:
+                                    _df2[_c2] = ""
+                            _df2 = pd.concat([_df2, pd.DataFrame([_row5])],
+                                             ignore_index=True)
+                            _drive_worksheet("save_worksheet", "HR入職",
+                                             _df2.to_csv(index=False))
+                            _log_action("新增員工", f"{_ae_email} {_ae_dept} {_ae_level}")
+                            st.success("員工已新增，權限已開，入職清單已建立。")
+                            st.rerun()
+                        else:
+                            st.error(f"儲存失敗: {_err5b}")
+                st.markdown("**PDF Org Chart 匯入**（草稿，確認先生效，唔自動開權限）")
+                _pdf_up = st.file_uploader("上載 Org Chart PDF", type=["pdf"],
+                                           key="org_pdf_up")
+                if _pdf_up is not None and st.button("抽取草稿", key="org_pdf_go"):
+                    _res_pdf = _org_pdf(_pdf_up.getvalue())
+                    if _res_pdf["status"] != "draft":
+                        st.warning(_res_pdf.get("error", "抽取失敗"))
+                    else:
+                        _org_res["draft"] = _res_pdf["draft"]
+                        _org_sr("_org", _org_res)
+                        st.success("草稿已生成，未生效。請檢查下面內容再確認。")
+                        st.rerun()
+                _draft = _org_res.get("draft")
+                if _draft:
+                    st.caption(f"草稿：部門 {len(_draft.get('departments') or [])}、"
+                               f"職位 {len(_draft.get('positions') or [])}、"
+                               f"指派 {len(_draft.get('assignments') or [])}；"
+                               "未確認之前唔會開任何權限。")
+                    for _dp in _draft.get("positions") or []:
+                        st.caption(f"・職位 {_dp.get('title')}（{_dp.get('dept')}・"
+                                   f"{_dp.get('level')}）")
+                    for _da in _draft.get("assignments") or []:
+                        st.caption(f"・指派 {_da.get('email')} → "
+                                   f"{_da.get('position_title')}")
+                    for _du in _draft.get("uncertain") or []:
+                        st.warning(f"抽唔準要人改：{_du}")
+                    if st.button("確認草稿並生效", key="org_draft_confirm"):
+                        _ns6, _chart, _applied, _skipped6 = _org_confirm(
+                            settings, _chart, _draft)
+                        _ok6, _err6 = save_settings(_ns6)
+                        if _ok6:
+                            _org_res["chart"] = _chart
+                            _org_res.pop("draft", None)
+                            _org_sr("_org", _org_res)
+                            _log_action("PDF Org Chart 確認",
+                                        f"指派 {len(_applied)} 跳過 {len(_skipped6)}")
+                            st.success(f"草稿已生效：{len(_applied)} 人已指派職位開權限。")
+                            st.rerun()
+                        else:
+                            st.error(f"儲存失敗: {_err6}")
+                    if st.button("棄置草稿", key="org_draft_drop"):
                         _org_res.pop("draft", None)
                         _org_sr("_org", _org_res)
-                        _log_action("PDF Org Chart 確認",
-                                    f"指派 {len(_applied)} 跳過 {len(_skipped6)}")
-                        st.success(f"草稿已生效：{len(_applied)} 人已指派職位開權限。")
                         st.rerun()
+            except Exception as _org_e:
+                st.warning(f"組織架構功能未能載入：{_org_e}")
+        elif _pkg_has("role_templates"):
+            st.caption("Standard 版：角色模板可用。Org Chart、批量入職、離職清單、部門改名、權限矩陣係 Growth 或以上。")
+            try:
+                from org_tools import ROLE_TEMPLATES as _RT, apply_template as _rt_apply
+                _rt_user = st.selectbox("員工", sorted(settings), key="std_tpl_user")
+                _rt_name = st.selectbox("角色模板", list(_RT), key="std_tpl_name")
+                _rt_force = st.checkbox("強制覆蓋已微調權限", key="std_tpl_force")
+                if st.button("套用模板", key="std_tpl_go"):
+                    _ns3, _st3 = _rt_apply(settings, _rt_user, _rt_name, force=_rt_force)
+                    if _st3 == "applied":
+                        _ok3, _e3 = save_settings(_ns3)
+                        st.success("已套用模板。") if _ok3 else st.error(f"儲存失敗: {_e3}")
+                    elif _st3 == "skipped_customised":
+                        st.warning("已微調過，唔自動覆蓋；剔強制覆蓋先套用。")
                     else:
-                        st.error(f"儲存失敗: {_err6}")
-                if st.button("棄置草稿", key="org_draft_drop"):
-                    _org_res.pop("draft", None)
-                    _org_sr("_org", _org_res)
-                    st.rerun()
-        except Exception as _org_e:
-            st.warning(f"組織架構功能未能載入：{_org_e}")
+                        st.warning(_st3)
+            except Exception as _rt_e:
+                st.warning(f"角色模板未能載入：{_rt_e}")
+        else:
+            _pkg_locked("組織架構（角色模板/Org Chart/批量入職/離職清單）", "Standard")
+
+        st.divider()
+        st.markdown("### ✅ 批核流程圖")
+        if _pkg_has("approval_flow"):
+            try:
+                from approval_tools import (REQUEST_TYPES as _APR_TYPES,
+                    flow_html as _apr_html, flow_text as _apr_text,
+                    rules_for as _apr_rules, set_rule as _apr_set,
+                    eligible_approvers as _apr_elig,
+                    suggest_approver as _apr_suggest,
+                    vacation_map as _apr_vac)
+                from org_tools import default_org as _apr_default_org
+                from access_settings import load_reserved as _apr_lr
+                _apr_org = dict(_apr_lr().get("_org") or {}).get("chart") or _apr_default_org()
+                _apr_c1, _apr_c2, _apr_c3 = st.columns(3)
+                _apr_applicant = _apr_c1.selectbox("模擬申請人", sorted(settings), key="apr_applicant")
+                _apr_type = _apr_c2.selectbox("申請類型", _APR_TYPES, key="apr_type")
+                _apr_amt = _apr_c3.number_input("金額 HK$", 0.0, value=20000.0, key="apr_amt")
+                _apr_leave = sorted(_apr_vac(settings))
+                if _apr_leave:
+                    st.caption("放假中：" + ", ".join(_apr_leave) + "（default approver 會自動轉委派/上一層）")
+                _apr_def, _apr_note, _ = _apr_suggest(settings, _apr_org, _apr_applicant, _apr_type, _apr_amt)
+                st.markdown(_apr_html(settings, _apr_org, _apr_applicant, _apr_type, _apr_amt),
+                            unsafe_allow_html=True)
+                st.caption(_apr_text(settings, _apr_org, _apr_applicant, _apr_type, _apr_amt))
+                st.caption(f"Default approver：{_apr_def or '冇'}"
+                           + (f"（{_apr_note}）" if _apr_note else "")
+                           + "。提交前後（未批之前）可改 approver，要填原因，通知新舊 approver，催辦由更改日起重新計；已批核要撤回重交。")
+                _apr_elig_list = _apr_elig(settings, _apr_org, _apr_applicant)
+                st.caption("合資格 approver：" + (", ".join(_apr_elig_list) or "冇"))
+                _apr_r = _apr_rules(_apr_org, _apr_type)
+                st.caption(f"門檻：經理批到 HK${_apr_r['manager_up_to']:,.0f}，"
+                           f"Head 批到 HK${_apr_r['head_up_to']:,.0f}，之上老闆；催辦 {_apr_r['chase_days']} 日。")
+                if _pkg_has("approval_thresholds"):
+                    st.markdown("**自訂門檻（Pro）**")
+                    _apr_nc1, _apr_nc2, _apr_nc3 = st.columns(3)
+                    _apr_nm = _apr_nc1.number_input("經理門檻", 0.0, value=float(_apr_r["manager_up_to"]), key="apr_nm")
+                    _apr_nh = _apr_nc2.number_input("Head 門檻", 0.0, value=float(_apr_r["head_up_to"]), key="apr_nh")
+                    _apr_nch = _apr_nc3.number_input("催辦日數", 1, 30, int(_apr_r["chase_days"]), key="apr_nch")
+                    if st.button("儲存批核門檻", key="apr_save_rule"):
+                        from access_settings import save_reserved as _apr_sr
+                        _apr_res = dict(_apr_lr().get("_org") or {})
+                        _new_chart, _apr_err = _apr_set(_apr_org, _apr_type, _apr_nm, _apr_nh, _apr_nch)
+                        if _apr_err:
+                            st.error(_apr_err)
+                        else:
+                            _apr_res["chart"] = _new_chart
+                            _ok_apr, _e_apr = _apr_sr("_org", _apr_res)
+                            st.success("已儲存，流程圖即刻跟新門檻。") if _ok_apr else st.error(f"儲存失敗: {_e_apr}")
+                            st.rerun()
+                else:
+                    st.caption("自訂逐類門檻/委派係 Pro 功能；Growth 用預設門檻。")
+            except Exception as _apr_e:
+                st.warning(f"批核流程圖未能載入：{_apr_e}")
+        else:
+            _pkg_locked("批核流程圖+模擬申請", "Growth")
+            st.caption("基本批核（申請→經理→老闆、default approver、未批可改人要填原因）各版本都有。")
         st.divider()
         st.markdown("### ➕ 新增 / 刪除 email")
         new_email = st.text_input("新增電郵地址（預設授權 orders 及 contracts，whatsapp 須另行勾選）",

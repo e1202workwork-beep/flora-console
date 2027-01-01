@@ -11,6 +11,7 @@
 """
 import math
 import re
+import re as _re
 from collections import defaultdict
 from datetime import date, datetime, timedelta
 
@@ -36,7 +37,9 @@ _S2T = str.maketrans({
 })
 
 
-_POLITE_PREFIX = ("唔該晒", "唔該", "請問", "幫我計下", "幫我查下", "幫我",
+_POLITE_PREFIX = ("唔該晒", "唔該", "請問", "幫我計下", "幫我查下", "幫手計下",
+                  "幫手計", "幫手查下", "幫手查", "幫手", "幫我", "我想知",
+                  "我想問下", "我想問", "想問",
                   "麻煩你", "麻煩", "想知", "想問下", "check下", "查一查",
                   "查下", "勞煩", "查")
 
@@ -385,6 +388,13 @@ def _lookup_answer(q, tables):
     orders = (tables.get("Sales") or []) + (tables.get("Sales棺材") or [])
     crm = tables.get("CRM") or []
     names = sorted({_s(_first(r, ("客戶名稱", "Customer", "簡稱"))) for r in crm} - {""})
+    # 彙總數字問題唔好俾客戶資料查詢截走 (「查下X有限公司收入幾多」要計數);
+    # 但不存在公司要照講搵唔到, 唔可以跌去答全公司總數
+    if _has(s, ("開單幾多", "收入幾多", "未付幾多", "逾期未付", "部分付款",
+                "仲欠幾多", "開單幾錢", "收入幾錢")) \
+            and not _re.search(r"demo-?\d|inv[- ]?\d", s) \
+            and any(_norm(n) in s for n in names):
+        return None
     # 歧義: 問題提到嘅簡稱同時係多間公司名嘅開頭, 又冇寫全名 -> 列選擇
     # 已經寫咗任何一間全名就唔係歧義 (全名優先, 唔好俾其他相似名誤殺)
     if any(_norm(n) in s for n in names):
