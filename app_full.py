@@ -1192,7 +1192,8 @@ if (_logged_in_alerts := (_is_admin or bool(st.session_state.get("session_token"
                     _dg_ls(), _dg_rows(_dg_sheet(_ctx_dg, "Procurement入貨")),
                     _dg_rows(_dg_sheet(_ctx_dg, "HR入職")),
                     _dg_rows(_dg_sheet(_ctx_dg, "Admin合約")),
-                    quality_pending=_dg_quality, dept_labels=_DEPT_LABELS)
+                    quality_pending=_dg_quality, dept_labels=_DEPT_LABELS,
+                    stagger_window_minutes=_dg_cfg(_dg_reserved).get("stagger_window_minutes", 30))
                 if _snap["hash"] != (_dg_reserved.get("snapshot") or {}).get("hash"):
                     _dg_reserved["snapshot"] = _snap
                     _dg_sr(_DG_KEY, _dg_reserved)
@@ -1369,14 +1370,14 @@ if _show(1):
             for _nm in _agg_tables:
                 _df = load_dept_df(_nm)
                 _agg_data[_nm] = _df.to_dict("records") if _df is not None else []
-            _agg_cache = st.session_state.setdefault("_agg_answer_cache", {})
-            _agg_key = (q_input, sum(_WS_VERSION.values()))
+            # 全 app 共享快取, 鍵綁每張表版本+範圍+部門顯示名:
+            # 數據一改版本 bump, 舊答案即刻失效, 唔會答舊數。
+            from aggregate_tools import answer_query_cached
+            _agg_vkey = (tuple(sorted((_nm, _WS_VERSION.get(_nm, 0))
+                                      for _nm in _agg_tables)),
+                         _q_scope, tuple(sorted(_DEPT_LABELS.items())))
             _t0 = _time.perf_counter()
-            if _agg_key in _agg_cache:
-                _agg_ans = _agg_cache[_agg_key]
-            else:
-                _agg_ans = answer_query(q_input, _agg_data)
-                _agg_cache[_agg_key] = _agg_ans
+            _agg_ans = answer_query_cached(q_input, _agg_data, _agg_vkey)
             _log_action("查詢計時", f"數字 {int((_time.perf_counter()-_t0)*1000)}ms")
             if _agg_ans:
                 st.markdown("**回答**")
@@ -1650,8 +1651,9 @@ if _show(1):
                     _t_llm = _time.perf_counter()
                     # 串流: 逐段出字, 唔使等成段答案生成先見到嘢
                     try:
-                        _ans = st.write_stream(ask_llm_stream(
-                            q, contexts, lang_override=LANGUAGES.get(_lang)))
+                        with st.spinner("正在處理，請稍候…"):
+                            _ans = st.write_stream(ask_llm_stream(
+                                q, contexts, lang_override=LANGUAGES.get(_lang)))
                         _streamed = True
                         _err = None
                         if isinstance(_ans, str) and _ans.startswith("⚠"):
@@ -4017,17 +4019,25 @@ if _show(5):
                 _dg_c = _dg_cfg2(_dg_r)
                 _dg_on = st.checkbox("開啟每日電郵提醒（每人每日最多一封，冇待處理唔寄）",
                                      value=_dg_c["enabled"], key="digest_enabled")
-                _dg_cols = st.columns(2)
+                _dg_cols = st.columns(3)
                 _dg_hour = _dg_cols[0].number_input(
                     "寄出時間（香港時間，時）", 0, 23, _dg_c["hour"], key="digest_hour")
                 _dg_min = _dg_cols[1].number_input(
                     "分", 0, 59, _dg_c["minute"], key="digest_minute")
+                _dg_stagger = _dg_cols[2].number_input(
+                    "錯峰窗口（分鐘）", 0, 120,
+                    _dg_c.get("stagger_window_minutes", 30), key="digest_stagger",
+                    help="每位同事喺寄出時間起計窗口內分散寄出，避免同一時間集中寄送。")
+                st.caption(f"寄送安排：由 {_dg_hour:02d}:{_dg_min:02d} 起，"
+                           f"{int(_dg_stagger)} 分鐘窗口內逐位分散寄出，"
+                           "每人每日最多一封。")
                 st.caption("摘要由 AllDesk 按每人權限計，只寄本人、唔 Cc、金額唔入電郵。"
                            "實際寄出要 Apps Script 定時觸發器（Code.gs 更新後喺 Apps Script "
                            "執行一次 setupDigestTrigger）；未部署之前唔會寄，站內提醒照舊。")
                 if st.button("儲存電郵提醒設定", key="digest_save"):
                     _dg_r["config"] = {"enabled": bool(_dg_on),
-                                       "hour": int(_dg_hour), "minute": int(_dg_min)}
+                                       "hour": int(_dg_hour), "minute": int(_dg_min),
+                                       "stagger_window_minutes": int(_dg_stagger)}
                     _ok_dg, _err_dg = _dg_sr2(_DG_KEY2, _dg_r)
                     st.success("已儲存。") if _ok_dg else st.error(f"儲存失敗: {_err_dg}")
                 if st.button("寄測試電郵俾我自己", key="digest_test"):

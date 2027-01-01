@@ -12,7 +12,8 @@
 import math
 import re
 import re as _re
-from collections import defaultdict
+from collections import defaultdict, OrderedDict
+import threading
 from datetime import date, datetime, timedelta
 
 # 簡體 -> 繁體 (只列查詢關鍵字會用到嘅字)
@@ -1105,3 +1106,44 @@ def monthly_invoice_total(q, sales_rows, casket_rows, today=None):
     """舊介面保留。"""
     return answer_query(q, {"Sales": sales_rows, "Sales棺材": casket_rows},
                         today=today)
+
+
+# ---- 彙總查詢快取 (2027-01-01 優化) ----
+# 全 app 共享 (唔同 session 同一問題唔使重計), 鍵綁數據版本:
+# 呼叫方傳入 version_key (表版本+範圍+部門顯示名), 數據一改版本變,
+# 舊答案即刻唔會再命中, 唔會答舊數。LRU 上限防記憶體無限大。
+_AGG_CACHE = OrderedDict()
+_AGG_CACHE_LOCK = threading.Lock()
+_AGG_CACHE_MAX = 512
+_AGG_CACHE_STATS = {"hit": 0, "miss": 0}
+
+
+def answer_query_cached(q, tables, version_key, today=None):
+    """answer_query 快取版。version_key 必須能代表 tables 內容版本
+    (例如 tuple(sorted(表版本.items())) + 範圍); 版本唔同就重計。"""
+    today = today or date.today()
+    key = (_norm(q), version_key, today.isoformat())
+    with _AGG_CACHE_LOCK:
+        if key in _AGG_CACHE:
+            _AGG_CACHE.move_to_end(key)
+            _AGG_CACHE_STATS["hit"] += 1
+            return _AGG_CACHE[key]
+        _AGG_CACHE_STATS["miss"] += 1
+    ans = answer_query(q, tables, today=today)
+    with _AGG_CACHE_LOCK:
+        _AGG_CACHE[key] = ans
+        _AGG_CACHE.move_to_end(key)
+        while len(_AGG_CACHE) > _AGG_CACHE_MAX:
+            _AGG_CACHE.popitem(last=False)
+    return ans
+
+
+def agg_cache_stats():
+    with _AGG_CACHE_LOCK:
+        return dict(_AGG_CACHE_STATS, size=len(_AGG_CACHE))
+
+
+def agg_cache_clear():
+    with _AGG_CACHE_LOCK:
+        _AGG_CACHE.clear()
+        _AGG_CACHE_STATS.update(hit=0, miss=0)

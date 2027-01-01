@@ -10,6 +10,10 @@ API key 一定要放喺 Streamlit Secrets, 唔好放喺 repo。
 冇 key 嗰陣, 呢個模組唔會被呼叫, app 照常做關鍵字搜尋。
 """
 import os
+import threading
+
+# 同時處理上限: 保護服務穩定, 用戶只見「正在處理，請稍候」, 唔提排隊。
+_LLM_GATE = threading.BoundedSemaphore(2)
 
 SYSTEM_PROMPT = (
     "你係一個公司內部知識助手。回答語言要跟用戶問題嘅語言: "
@@ -250,7 +254,7 @@ def ask_llm(question, contexts, api_key=None, lang_override=None):
     if gemini_key:
         _a, _e = _ask_gemini(prompt, gemini_key)
         return (verify_citations(_a, contexts)[0] if _a else _a), _e
-    return None, "未設定 API key。免費做法: 去 openrouter.ai 攞個免費 key, 去 Streamlit Settings > Secrets 加 OPENROUTER_API_KEY 就可以用 AI 回答, 唔使俾錢。"
+    return None, "今次未能完成查詢，答案未生成。請聯絡管理員，或者用關鍵字搜尋睇返原文。"
 
 
 # OpenRouter 免費模型 (唔使俾錢): 逐個試, 有邊個用到就用邊個。
@@ -271,6 +275,25 @@ OPENROUTER_PROVIDER_PREFS = {"data_collection": "deny", "zdr": True}
 
 
 def _ask_openrouter(prompt, key):
+    if not _LLM_GATE.acquire(timeout=45):
+        return None, "今次未能完成查詢，答案未生成。請稍候再試一次。"
+    try:
+        return _ask_openrouter_inner(prompt, key)
+    finally:
+        _LLM_GATE.release()
+
+
+def _ask_openrouter_inner(prompt, key):
+    if not _LLM_GATE.acquire(timeout=45):
+        yield "⚠ 今次未能完成查詢，答案未生成。請稍候再試一次。"
+        return
+    try:
+        yield from _ask_llm_stream_inner(prompt)
+    finally:
+        _LLM_GATE.release()
+
+
+def _ask_llm_stream_inner(prompt):
     last_err = None
     for model in OPENROUTER_FREE_MODELS:
         answer, err = _ask_openai_compatible(
@@ -279,10 +302,10 @@ def _ask_openrouter(prompt, key):
         if answer:
             return answer, None
         last_err = err
-    return None, ("而家冇符合私隱要求（唔訓練／零保留）嘅免費 AI 模型可用，"
-                  "為保障公司資料，系統唔會改用會保留或訓練資料嘅模型。"
-                  "請稍後再試，或者用關鍵字搜尋睇返原文。"
-                  f"（技術錯誤: {last_err}）")
+    # 對客講法專業簡潔: 唔提額度/排隊/技術錯誤, 講明未完成+可重試。
+    # 私隱路由不變: 冇合規端點寧願唔答, 唔改用會保留/訓練資料嘅模型。
+    return None, ("今次未能完成查詢，答案未生成。請稍候再試一次，"
+                  "或者用關鍵字搜尋睇返原文。")
 
 
 def _ask_openai_compatible(prompt, key, base_url, model, label, extra_body=None):
@@ -367,8 +390,18 @@ def ask_llm_stream(question, contexts, api_key=None, lang_override=None):
     try:
         from openai import OpenAI
     except ImportError:
-        yield "⚠ 未安裝 openai, 請檢查 requirements.txt。"
+        yield "⚠ 今次未能完成查詢，答案未生成。請再試一次。"
         return
+    if not _LLM_GATE.acquire(timeout=45):
+        yield "⚠ 今次未能完成查詢，答案未生成。請稍候再試一次。"
+        return
+    try:
+        yield from _ask_llm_stream_inner(prompt)
+    finally:
+        _LLM_GATE.release()
+
+
+def _ask_llm_stream_inner(prompt):
     last_err = None
     for model in OPENROUTER_FREE_MODELS:
         yielded = False
@@ -391,7 +424,6 @@ def ask_llm_stream(question, contexts, api_key=None, lang_override=None):
         except Exception as e:
             last_err = str(e)
             if yielded:
-                yield "\n⚠ 答案中斷，請再問一次。"
+                yield "\n⚠ 今次未能完成查詢，答案未生成。請再試一次。"
                 return
-    yield ("⚠ 而家冇符合私隱要求（唔訓練／零保留）嘅免費 AI 模型可用，"
-           f"請稍後再試。（技術錯誤: {last_err}）")
+    yield "⚠ 今次未能完成查詢，答案未生成。請稍候再試一次，或者用關鍵字搜尋睇返原文。"

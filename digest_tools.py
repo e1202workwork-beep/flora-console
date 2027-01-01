@@ -17,7 +17,8 @@ import re
 import datetime
 
 APP_URL = "https://flora-console.streamlit.app/"
-DEFAULT_CONFIG = {"enabled": True, "hour": 8, "minute": 30}
+DEFAULT_CONFIG = {"enabled": True, "hour": 8, "minute": 30,
+                  "stagger_window_minutes": 30}
 RESERVED_KEY = "_digest"
 
 _AMOUNT_RE = re.compile(
@@ -90,16 +91,31 @@ def build_user_digest(email, settings, inbound, onboard, contracts,
     return {"subject": subject, "body": body, "count": count}
 
 
+def stagger_offset_minutes(email, on, window_minutes):
+    """錯峰: 按電郵+日期散佈喺窗口內, 同一人每日時間相近但唔同分鐘,
+    避免全公司同一時間寄爆配額/負荷。窗口 0 = 唔錯峰。"""
+    window = int(window_minutes or 0)
+    if window <= 0:
+        return 0
+    h = hashlib.sha256(f"{email.strip().lower()}|{on}".encode()).hexdigest()
+    return int(h[:8], 16) % (window + 1)
+
+
 def build_snapshot(settings, inbound, onboard, contracts,
-                   quality_pending=None, on=None, now=None, dept_labels=None):
-    """全公司快照: 只含已退訂以外、有待處理用戶嘅摘要。"""
+                   quality_pending=None, on=None, now=None, dept_labels=None,
+                   stagger_window_minutes=30):
+    """全公司快照: 只含已退訂以外、有待處理用戶嘅摘要。
+    每人附 offset_minutes, Apps Script 喺設定時間+offset 先寄 (錯峰)。"""
     digests = {}
+    _on = on or datetime.date.today()
     for email in sorted(settings):
         if not isinstance(settings.get(email), dict) or email.startswith("_"):
             continue
         d = build_user_digest(email, settings, inbound, onboard, contracts,
                               quality_pending=quality_pending, on=on, dept_labels=dept_labels)
         if d:
+            d["offset_minutes"] = stagger_offset_minutes(
+                email, _on.isoformat(), stagger_window_minutes)
             digests[email] = d
     now = now or datetime.datetime.now(datetime.timezone.utc)
     snap = {"generated_at": now.isoformat(), "digests": digests}
@@ -115,6 +131,8 @@ def get_config(reserved):
     cfg["hour"] = min(max(int(cfg.get("hour", 8)), 0), 23)
     cfg["minute"] = min(max(int(cfg.get("minute", 30)), 0), 59)
     cfg["enabled"] = bool(cfg.get("enabled", True))
+    cfg["stagger_window_minutes"] = min(
+        max(int(cfg.get("stagger_window_minutes", 30)), 0), 120)
     return cfg
 
 
