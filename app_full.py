@@ -293,6 +293,25 @@ def _dl_file(d):
 with _col_title:
     st.title(T("title"))
 
+
+def _legacy_docs_on():
+    try:
+        from company_config import legacy_knowledge_enabled
+        from access_settings import load_settings as _ls_leg
+        return legacy_knowledge_enabled(_ls_leg())
+    except Exception:
+        return False
+
+
+# 新公司未開通: 顯示指引, 唔指向任何人嘅資料夾/文件
+try:
+    from company_config import company_admin_email as _cae, SETUP_GUIDE as _sg
+    from access_settings import load_settings as _ls_setup
+    if not _cae() and not any(v.get("admin") for v in _ls_setup().values()):
+        st.warning(_sg)
+except Exception:
+    pass
+
 if "session_token" not in st.session_state:
     st.session_state.session_token = None
     st.session_state.email = None
@@ -354,6 +373,15 @@ def ensure_seed_knowledge():
     if st.session_state.get("seeded_knowledge"):
         return
     st.session_state.seeded_knowledge = True
+    # repo knowledge_docs/ 係 Eric 個人文件, 只入 Eric app;
+    # 新公司文件由自己 Drive 經 fetch_knowledge_from_drive 嚟。
+    try:
+        from company_config import legacy_knowledge_enabled
+        from access_settings import load_settings as _ls_gate
+        if not legacy_knowledge_enabled(_ls_gate()):
+            return
+    except Exception:
+        return
     try:
         if not os.path.isdir(KNOWLEDGE_DOCS_DIR):
             return
@@ -890,6 +918,13 @@ def search_index_entries(q):
 
 @st.cache_data(ttl=600)
 def all_index_entries():
+    try:
+        from company_config import legacy_knowledge_enabled
+        from access_settings import load_settings as _ls_idx
+        if not legacy_knowledge_enabled(_ls_idx()):
+            return []
+    except Exception:
+        return []
     if not os.path.exists(INDEX_FILE):
         return []
     with open(INDEX_FILE, encoding="utf-8") as f:
@@ -921,6 +956,13 @@ def format_index_entry(entry):
 
 @st.cache_data(ttl=600)
 def _all_full_entries():
+    try:
+        from company_config import legacy_knowledge_enabled
+        from access_settings import load_settings as _ls_full
+        if not legacy_knowledge_enabled(_ls_full()):
+            return []
+    except Exception:
+        return []
     if not os.path.exists(FULL_FILE):
         return []
     with open(FULL_FILE, encoding="utf-8") as f:
@@ -1601,7 +1643,7 @@ if _show(1):
             else:
                 small_files = []
             try:
-                for fn in ([] if small_files else sorted(os.listdir("knowledge_docs"))):
+                for fn in ([] if small_files or not _legacy_docs_on() else sorted(os.listdir("knowledge_docs"))):
                     if fn in ("2nd_Brain_Master_Index.txt", "2nd_Brain_Master_Full.txt",
                               "Raw_Space_Contractor_Training.txt",
                               "Raw_Space_Screenshot_Supplement.txt"):

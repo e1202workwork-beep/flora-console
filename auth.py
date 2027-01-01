@@ -29,8 +29,10 @@ def _whitelist():
         from access_settings import load_settings
         return {e: v.get("folders", []) for e, v in load_settings().items()}
     except Exception:
-        return {"e1202.workwork@gmail.com":
-                ["confidential/orders", "confidential/contracts", "confidential/whatsapp"]}
+        from company_config import company_admin_email
+        admin = company_admin_email()
+        return ({admin: ["confidential/orders", "confidential/contracts",
+                         "confidential/whatsapp"]} if admin else {})
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 AUDIT_LOG = os.path.join(BASE_DIR, "audit.log.jsonl")

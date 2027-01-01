@@ -96,7 +96,8 @@ def apply_template(settings, email, template_name, force=False):
         return settings, "unknown_template"
     settings = copy.deepcopy(settings or {})
     cur = settings.get(email) or {}
-    if email == "e1202.workwork@gmail.com" and not tpl["admin"]:
+    from company_config import protected_admin_email
+    if email and email == protected_admin_email(settings) and not tpl["admin"]:
         return settings, "protected_admin"
     if cur and is_customised(cur) and not force:
         return settings, "skipped_customised"
@@ -222,8 +223,9 @@ def offboard(settings, email, successor="", sheets=None, on=None):
     回 (settings, checklist): checklist 俾接手人/HR/老闆跟進, 確認交接先完成。"""
     email = (email or "").strip().lower()
     settings = copy.deepcopy(settings or {})
-    if email == "e1202.workwork@gmail.com":
-        return settings, {"error": "強制管理員帳戶唔可以離職撤權"}
+    from company_config import protected_admin_email
+    if email and email == protected_admin_email(settings):
+        return settings, {"error": "第一位管理員帳戶唔可以離職撤權"}
     if email not in settings:
         return settings, {"error": f"搵唔到 {email}"}
     on = on or datetime.date.today()

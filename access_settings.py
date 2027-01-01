@@ -4,14 +4,20 @@
 import os
 import time
 
-DEFAULT_SETTINGS = {
-    "e1202.workwork@gmail.com": {
-        "folders": ["confidential/orders", "confidential/contracts", "confidential/whatsapp"], "admin": True, "steps": [1,2,3], "dept": "全部"},
-    "e.workwork@gmail.com": {
-        "folders": ["confidential/orders", "confidential/contracts"], "admin": False, "steps": [1], "dept": "全部"},
-    "eric.see1202@gmail.com": {
-        "folders": ["confidential/orders", "confidential/contracts", "confidential/whatsapp"], "admin": False, "steps": [1,2,3], "dept": "全部"},
-}
+def _default_settings():
+    """空白新公司: 只認 COMPANY_ADMIN_EMAIL 指定嘅第一位管理員,
+    唔寫死任何人。未設定就冇預設帳戶 (顯示開通指引)。"""
+    from company_config import company_admin_email
+    admin = company_admin_email()
+    if not admin:
+        return {}
+    return {admin: {
+        "folders": ["confidential/orders", "confidential/contracts",
+                    "confidential/whatsapp"],
+        "admin": True, "steps": [1, 2, 3], "dept": "全部"}}
+
+
+DEFAULT_SETTINGS = {}  # 保留名稱兼容舊引用; 實際預設用 _default_settings()
 
 _cache = {"ts": 0, "data": None, "reserved": {}}
 # 保留鍵 (例如 _digest 每日電郵摘要設定/快照/紀錄) 同用戶權限存同一設定檔,
@@ -45,9 +51,10 @@ def load_settings(force=False):
                 data = payload["settings"]
         except Exception:
             data = None
+    _from_drive = bool(data)
     if not data:
         data = {k: {"folders": list(v["folders"]), "admin": v["admin"], "steps": v.get("steps",[1,2,3]), "dept": v.get("dept","全部")}
-                for k, v in DEFAULT_SETTINGS.items()}
+                for k, v in _default_settings().items()}
     # 保留鍵分開存, 唔當用戶
     reserved = {k: v for k, v in data.items()
                 if isinstance(k, str) and k.startswith("_")}
@@ -58,14 +65,19 @@ def load_settings(force=False):
             if isinstance(v, dict)}
     # 預設全權限帳戶唔可以俾 Drive 舊設定檔降回基本權限:
     # 舊設定檔存在時 DEFAULT_SETTINGS 原本完全唔會用, 喺度強制合併返。
-    for email, defaults in DEFAULT_SETTINGS.items():
-        if defaults.get("admin") and email == "e1202.workwork@gmail.com":
-            rights = data.setdefault(email, {})
-            rights["admin"] = True
-            rights["steps"] = [1, 2, 3]
-            rights["dept"] = "全部"
-            rights["folders"] = sorted(set(rights.get("folders", [])) |
-                                        set(defaults["folders"]))
+    # 第一位管理員保護: COMPANY_ADMIN_EMAIL 指定嗰位唔俾降級。
+    # 過渡: Eric 原有部署未加 secret, 但 Drive 設定檔入面佢本來係 admin,
+    # 認得係原有部署先保護; 新公司設定冇佢, 唔會俾佢任何權限。
+    from company_config import protected_admin_email
+    _protected = protected_admin_email(data if _from_drive else None)
+    if _protected:
+        rights = data.setdefault(_protected, {})
+        rights["admin"] = True
+        rights["steps"] = [1, 2, 3]
+        rights["dept"] = "全部"
+        rights["folders"] = sorted(set(rights.get("folders", [])) | {
+            "confidential/orders", "confidential/contracts",
+            "confidential/whatsapp"})
     for rights in data.values():
         if rights.get("admin"):
             rights["folders"] = sorted(set(rights.get("folders", [])) | {
