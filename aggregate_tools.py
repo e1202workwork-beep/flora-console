@@ -36,8 +36,21 @@ _S2T = str.maketrans({
 })
 
 
+_POLITE_PREFIX = ("唔該", "請問", "幫我計下", "幫我查下", "幫我", "麻煩你",
+                  "麻煩", "想知", "check下", "查一查", "唔該晒")
+
+
 def _norm(q):
-    return str(q or "").lower().translate(_S2T)
+    t = str(q or "").lower().translate(_S2T).strip()
+    # 禮貌前綴唔好黐住客戶名 (「唔該示範客戶31有限公司…」要認到全名)
+    changed = True
+    while changed:
+        changed = False
+        for p in _POLITE_PREFIX:
+            if t.startswith(p):
+                t = t[len(p):].lstrip(" ，,：:")
+                changed = True
+    return t
 
 
 def _has(s, words):
@@ -414,7 +427,9 @@ def _lookup_answer(q, tables):
                 return (f"{inv}：客戶 {_s(_first(o, ('客戶', 'Customer', '客戶名稱')))}，"
                         f"金額 {_fmt(_currency(o), st['amount'])}，已收 {_fmt(_currency(o), st['paid'])}，"
                         f"剩餘 {_fmt(_currency(o), st['remaining'])}，狀態 {st['status']}，"
-                        f"發票日期 {_s(_first(o, ('Invoice Date', '發票日期', '訂購日期')))}。"
+                        f"貨幣 {_currency(o)}，"
+                        f"發票日期 {_s(_first(o, ('Invoice Date', '發票日期', '訂購日期')))}，"
+                        f"到期日 {_s(_first(o, ('付款到期日', '到期日', 'Due Date')))}。"
                         "（由訂單表直接查，唔經 AI。）")
         return f"資料入面搵唔到訂單 {inv} 嘅紀錄。"
     # 電郵
@@ -444,7 +459,7 @@ def _lookup_answer(q, tables):
                     f"訂單 {len(mine)} 張" + (f"（{_lst}）" if _lst else "") +
                     "。（由客戶資料同訂單表直接查，唔經 AI。）")
     # 唔存在嘅公司名
-    cm = re.search(r"([\u4e00-\u9fffA-Za-z0-9]{2,}(?:有限公司|公司))", q or "")
+    cm = re.search(r"([\u4e00-\u9fffA-Za-z0-9]{2,}(?:有限公司|公司))", s)
     if cm and not cm.group(1).startswith(("邊", "哪", "哪些")) and _norm(cm.group(1)) not in [_norm(n) for n in names] and not any(_norm(cm.group(1)) in _norm(n) for n in names):
         return f"資料入面搵唔到「{cm.group(1)}」嘅紀錄。"
     return None

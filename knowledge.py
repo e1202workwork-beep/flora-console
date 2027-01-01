@@ -182,6 +182,18 @@ def search(query, allowed_levels=("Shared",), top_n=5, db_path=DB_PATH,
     _STOP = {"文件", "相关", "呢份", "这份", "讲咩", "内容", "资料", "边份",
              "边个", "点样", "系咩", "什么", "甚么", "请问", "帮我", "查下", "睇下"}
     simp_terms = [to_simp(t) for t in terms if to_simp(t) not in _STOP] or [to_simp(t) for t in terms]
+    # 實體子詞: 「查下展會000嘅開放時間」入面嘅「展會000」要做片語計分,
+    # 唔係成串詞先算命中, 唔係同分亂排揀錯展會。
+    for _pre, _num in re.findall(r"([\u4e00-\u9fff]+)(\d{2,})",
+                                 to_simp(query or "")):
+        for _L in (2, 3, 4):
+            if len(_pre) >= _L:
+                _sub = _pre[-_L:] + _num
+                if _sub not in simp_terms:
+                    simp_terms.append(_sub)
+    for _sub in re.findall(r"[A-Za-z]{2,}\d{2,}", to_simp(query or "")):
+        if _sub not in simp_terms:
+            simp_terms.append(_sub)
     _stop_chars = set("".join(_STOP))
     query_chars = []
     for c in simp_query:
