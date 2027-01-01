@@ -1214,6 +1214,27 @@ if (_logged_in_alerts := (_is_admin or bool(st.session_state.get("session_token"
         pass
     # 每日待處理電郵摘要: 登入後更新快照 (內容有變先寫 Drive),
     # Apps Script 定時觸發器到設定時間先寄; 未部署 Code.gs 之前唔會寄。
+    # 效能統計: 每 session 記一次登入+同時使用峰值, flush 彙總入 _perf
+    # (只記數字, 唔記問題內容/電郵; Streamlit 冇俾流量數字, 呢度自己量度)
+    if not _demo_mode() and not st.session_state.get("_perf_recorded"):
+        st.session_state["_perf_recorded"] = True
+        try:
+            import uuid as _uuid
+            from perf_tools import record as _pf_rec, touch_session as _pf_touch, \
+                flush_into as _pf_flush, RESERVED_KEY as _PF_KEY
+            from access_settings import load_reserved as _pf_lr, save_reserved as _pf_sr
+            st.session_state.setdefault("_perf_sid", _uuid.uuid4().hex)
+            _pf_rec("login")
+            _pf_touch(st.session_state["_perf_sid"])
+            try:
+                from aggregate_tools import agg_cache_stats as _pf_cs
+                _pf_cache = _pf_cs()
+            except Exception:
+                _pf_cache = None
+            _pf_sr(_PF_KEY, _pf_flush(dict(_pf_lr().get(_PF_KEY) or {}),
+                                       cache_stats=_pf_cache))
+        except Exception:
+            pass
     if _pkg_has("daily_digest") and not _demo_mode() and not st.session_state.get("_digest_refreshed"):
         st.session_state["_digest_refreshed"] = True
         try:
@@ -1421,6 +1442,11 @@ if _show(1):
             _t0 = _time.perf_counter()
             _agg_ans = answer_query_cached(q_input, _agg_data, _agg_vkey)
             _log_action("查詢計時", f"數字 {int((_time.perf_counter()-_t0)*1000)}ms")
+            try:
+                from perf_tools import record as _perf_rec
+                _perf_rec("numeric", ms=(_time.perf_counter()-_t0)*1000)
+            except Exception:
+                pass
             if _agg_ans:
                 st.markdown("**回答**")
                 st.markdown(_agg_ans)
@@ -1489,6 +1515,11 @@ if _show(1):
         # 顯示頭 5 個, 但送去 AI 嗰陣送頭 10 個 — 答案有時喺第 8、9 段,
         # 淨係送頭 5 段 AI 就會話搵唔到 (例如「幾時交圖」嘅日期喺第 8 段)
         results = _parallel_results
+        try:
+            from perf_tools import record as _perf_rec2
+            _perf_rec2("search", ms=(_time.perf_counter()-_t_q0)*1000)
+        except Exception:
+            pass
         _log_action("查詢計時",
                     f"檢索 {int((_time.perf_counter()-_t_q0)*1000)}ms"
                     f" 信心{assess_confidence(results)}"
@@ -1706,6 +1737,11 @@ if _show(1):
                     _log_action("查詢計時",
                                 f"模型 {int((_time.perf_counter()-_t_llm)*1000)}ms"
                                 f" 段數{len(contexts)}")
+                    try:
+                        from perf_tools import record as _perf_rec3
+                        _perf_rec3("ai", ok=not _err)
+                    except Exception:
+                        pass
                     if True:
                         _res_retry = st.session_state.get("qa_resolved") or {}
                         if (not _err and q != q_input and _res_retry.get("choice")
@@ -4098,6 +4134,67 @@ if _show(5):
                 st.warning(f"電郵提醒設定未能載入：{_dge}")
         else:
             _pkg_locked("每日電郵摘要", "Growth")
+        st.divider()
+        # 效能統計 (Eric 每日睇佔用/流量, 判斷開新 app/搬雲端)
+        st.markdown("### 📊 效能統計（每日流量同容量佔用）")
+        try:
+            from access_settings import load_reserved as _pf_lr2, save_reserved as _pf_sr2
+            from perf_tools import (flush_into as _pf_flush2,
+                capacity_report as _pf_report, RESERVED_KEY as _PF_KEY2)
+            try:
+                from aggregate_tools import agg_cache_stats as _pf_cs2
+                _pf_cache2 = _pf_cs2()
+            except Exception:
+                _pf_cache2 = None
+            _pf_store = _pf_flush2(dict(_pf_lr2().get(_PF_KEY2) or {}),
+                                   cache_stats=_pf_cache2)
+            _pf_sr2(_PF_KEY2, _pf_store)
+            _pf_mail = None
+            try:
+                import datetime as _pf_dt
+                _dg_log2 = ((_pf_lr2().get("_digest") or {}).get("log") or [])
+                _pf_today = _pf_dt.datetime.now(
+                    _pf_dt.timezone(_pf_dt.timedelta(hours=8))).date().isoformat()
+                _pf_mail = sum(1 for _e in _dg_log2
+                               if str(_e.get("date", "")).startswith(_pf_today)
+                               and _e.get("status") == "sent")
+            except Exception:
+                pass
+            _r = _pf_report(_pf_store, mail_recipients_today=_pf_mail)
+            _labels = {"ai_quota": "AI 每日額度", "sessions": "同時使用",
+                       "memory_est": "記憶體（估算）",
+                       "query_throughput": "查詢並行（估算下限）",
+                       "mail_quota": "寄件配額"}
+            _c = st.columns(4)
+            _c[0].metric("今日查詢", _r["today"]["queries"],
+                         f"尋日 {_r['yesterday']['queries']}")
+            _c[1].metric("過去 7 日查詢", _r["week"]["queries"])
+            _c[2].metric("今日 AI 呼叫", _r["today"]["ai_calls"],
+                         f"失敗 {_r['today']['ai_failures']}")
+            _c[3].metric("同時使用峰值（估算）", _r["today"]["sessions_peak"],
+                         f"登入 {_r['today']['logins']} 次")
+            _c2 = st.columns(4)
+            _c2[0].metric("平均查詢時間",
+                          f"{_r['today_avg_ms']}ms" if _r["today_avg_ms"] else "未有")
+            _c2[1].metric("快取命中率",
+                          f"{_r['cache_hit_rate_today']}%" if _r["cache_hit_rate_today"] is not None else "未有")
+            _c2[2].metric("今日錯誤", _r["today"]["errors"])
+            _c2[3].metric("最緊指標佔用", f"{_r['worst_pct']}%",
+                          _labels.get(_r["worst_key"], _r["worst_key"]))
+            for _k, _v in sorted(_r["pct"].items(), key=lambda x: -x[1]):
+                st.progress(min(_v, 100) / 100,
+                            text=f"{_labels.get(_k, _k)}：{_v}%")
+            (st.success if _r["level"] == "夠用" else
+             st.warning if _r["level"] == "留意" else st.error)(
+                f"{_r['level']} — {_r['advice']}")
+            st.caption("100% 定義：AI 免費每日 50 次、同時使用 50 人、記憶體保守 "
+                       "690MB（每 session 估 8MB）、查詢並行約 8/秒、寄件每日 100 人。"
+                       "Streamlit 本身冇俾流量/CPU/記憶體數字，以上係 app 自己量度"
+                       "（查詢/AI 次數同時間）加估算（記憶體/並行），唔係精確值。"
+                       "只記彙總數字，唔記問題內容同個人資料，保留 30 日。"
+                       "新客一律開新 app，唔塞入現有 app。")
+        except Exception as _pfe:
+            st.caption(f"效能統計未能載入：{_pfe}")
         st.divider()
         from access_settings import load_settings, save_settings
         settings = load_settings()  # 唔好每下 rerun force 去 Drive 拎 (成頁灰); 60秒快取, 自己儲存即更新
