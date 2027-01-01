@@ -1722,6 +1722,41 @@ if _show(2):
                         f"{level} | 成功 {_ok} 個: " + ", ".join(_n for _n, _ in _files[:20])
                         + (f" | 失敗: {', '.join(_fail)}" if _fail else ""))
             st.success(f"入庫完成: 成功 {_ok} 個" + (f", 失敗: {', '.join(_fail)}" if _fail else ""))
+            # 上載後質量檢查: 亂碼/重複/版本/分類/缺欄位, 只俾報告同建議,
+            # 刪除/覆蓋/搬移要人批准, 系統唔自動做。
+            try:
+                from quality_tools import (ai_restore_text as _ai_restore,
+                                           assess_document as _assess,
+                                           existing_docs as _existing,
+                                           store_report as _store_q)
+                _known = _existing(level=level)
+                for _name, _data in _files:
+                    class _F2:
+                        pass
+                    _f2 = _F2(); _f2.name = _name
+                    _f2.read = lambda d=_data: d
+                    _f2.getvalue = lambda d=_data: d
+                    _txt = extract_text_from_upload(_f2) or ""
+                    _rep = _assess(_name, _txt, level=level, existing=_known)
+                    _store_q(_rep)
+                    _known.append({"doc_name": _name, "hash": _rep["hash"]})
+                    _icon = {"green": "🟢", "yellow": "🟡", "red": "🔴"}[_rep["grade"]]
+                    st.markdown(f"{_icon} **{_name}**｜分類：{_rep['category']}"
+                                f"｜文字 {_rep['chars']} 字")
+                    for _iss in _rep["issues"]:
+                        st.warning(_iss)
+                    for _sug in _rep["suggestions"]:
+                        st.caption("建議：" + _sug)
+                    if _rep["needs_ai"] and _txt.strip():
+                        _restored, _note = _ai_restore(_name, _txt, level=level)
+                        st.caption(_note)
+                        if _restored:
+                            save_note(_name + "（AI還原）", _restored,
+                                      level=level, target=target)
+                            st.caption("AI 還原文字已入索引幫搜尋，原文保留，"
+                                       "答案引用來源，數字請對照原文。")
+            except Exception as _qe:
+                st.warning(f"質量檢查未能完成：{_qe}")
     audio = st.audio_input("語音錄音 (錄完自動轉文字)")
     if audio:
         if st.button("轉文字"):
@@ -3678,6 +3713,21 @@ if _show(5):
                                on_click=_log_action, args=("下載操作紀錄 CSV", _log_who))
         else:
             st.caption("未有紀錄")
+        st.divider()
+        # 上載質量待處理清單 (admin only): 重複/版本/亂碼建議, 刪除要人批准
+        st.markdown("### 📋 上載質量待處理")
+        try:
+            from quality_tools import list_pending as _q_pending
+            _q_rows = _q_pending()
+            if _q_rows:
+                st.caption(f"共 {len(_q_rows)} 份文件有質量問題。系統只俾建議，"
+                           "刪除／覆蓋／搬移要管理員逐項批准，唔會自動做。")
+                display_df(st, pd.DataFrame(_q_rows),
+                           use_container_width=True, hide_index=True)
+            else:
+                st.caption("未有質量問題文件。")
+        except Exception as _qe:
+            st.warning(f"質量清單未能載入：{_qe}")
         st.divider()
         # 問題報告 (admin only, 呢頁本身已限 admin)
         from problem_reports import STATUSES as _pr_statuses, update_status as _pr_update, pending_count as _pr_pending

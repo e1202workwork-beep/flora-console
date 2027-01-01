@@ -452,7 +452,7 @@ def _lookup_answer(q, tables):
                 return f"{n}：訂單 {len(mine)} 張（{_lst}）。（由客戶資料同訂單表直接查，唔經 AI。）"
     # 客戶全名查詢 (繁簡通用: 問題同公司名都 normalize 先比)
     for n in names:
-        if _norm(n) in s and _has(s, ("電郵", "email", "聯絡", "查客戶", "資料", "訂單", "订单")):
+        if _norm(n) in s and (_has(s, ("電郵", "email", "聯絡", "查客戶", "資料", "訂單", "订单")) or _has(q or "", ("查客戶", "查下", "查吓"))):
             r = next((x for x in crm if _s(_first(x, ("客戶名稱", "Customer"))) == n), {})
             mine = [o for o in orders if _s(_first(o, ("客戶", "Customer", "客戶名稱"))) == n]
             _lst = "、".join(_s(_first(o, ("Invoice No.", "單號"))) for o in mine)
