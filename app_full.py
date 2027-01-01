@@ -17,8 +17,16 @@ import streamlit as st
 
 from auth import check_session, logout, request_otp, verify_otp
 from capture import extract_text_from_upload, save_note
-from knowledge import (DB_PATH, assess_confidence, classify_doc, index_text,
-                       scope_options, search)
+from knowledge import DB_PATH, index_text, search
+try:
+    from knowledge import assess_confidence, classify_doc, scope_options
+except ImportError:  # 部署快取混舊版 knowledge 時唔好成個 app 冧
+    def assess_confidence(results):
+        return "low" if not results else "medium"
+    def classify_doc(doc_name, source=""):
+        return "其他"
+    def scope_options(allowed_depts):
+        return ["以上全部"] + list(allowed_depts or []) + ["展覽會", "其他"]
 from llm_qa import (ask_llm, build_effective_question, build_retry_question,
                     get_api_key, is_incomplete_answer, not_found_message,
                     parse_clarification, resolve_choice_input,
