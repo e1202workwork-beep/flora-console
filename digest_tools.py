@@ -49,10 +49,10 @@ def user_depts(settings, email):
 
 
 def build_user_digest(email, settings, inbound, onboard, contracts,
-                      quality_pending=None, on=None):
+                      quality_pending=None, on=None, dept_labels=None):
     """回傳 {subject, body, count} 或 None (冇待處理/已退訂)。"""
     rights = settings.get(email, {})
-    if rights.get("digest_opt_out"):
+    if rights.get("digest_opt_out") or rights.get("status") == "已離職":
         return None
     depts, admin = user_depts(settings, email)
     from workflow_tools import build_alerts
@@ -78,6 +78,9 @@ def build_user_digest(email, settings, inbound, onboard, contracts,
         lines.append("")
     if not count:
         return None
+    if dept_labels:
+        from org_tools import apply_labels_text as _alt
+        lines = [_alt(x, dept_labels) for x in lines]
     on = on or datetime.date.today()
     subject = f"AllDesk 待處理提醒（{on.isoformat()}）：共 {count} 項"
     body = ("以下係你今日要處理嘅事項，詳情同金額請登入 AllDesk 睇：\n\n"
@@ -88,14 +91,14 @@ def build_user_digest(email, settings, inbound, onboard, contracts,
 
 
 def build_snapshot(settings, inbound, onboard, contracts,
-                   quality_pending=None, on=None, now=None):
+                   quality_pending=None, on=None, now=None, dept_labels=None):
     """全公司快照: 只含已退訂以外、有待處理用戶嘅摘要。"""
     digests = {}
     for email in sorted(settings):
         if not isinstance(settings.get(email), dict) or email.startswith("_"):
             continue
         d = build_user_digest(email, settings, inbound, onboard, contracts,
-                              quality_pending=quality_pending, on=on)
+                              quality_pending=quality_pending, on=on, dept_labels=dept_labels)
         if d:
             digests[email] = d
     now = now or datetime.datetime.now(datetime.timezone.utc)

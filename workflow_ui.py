@@ -805,11 +805,13 @@ def sidebar_alerts(ctx):
         email = ""
     groups = build_alerts(inbound, onboard, contracts, _my_depts(ctx),
                           admin=ctx["admin"], email=email)
+    from org_tools import apply_labels_text as _alt
+    _labels = ctx.get("dept_labels") or {}
     for gi, g in enumerate(groups):
-        st.sidebar.warning(g["title"])
+        st.sidebar.warning(_alt(g["title"], _labels))
         for ii, it in enumerate(g["items"]):
             st.sidebar.button(
-                f"👉 {it['detail']}", key=f"wf_alert_{gi}_{ii}",
+                f"👉 {_alt(it['detail'], _labels)}", key=f"wf_alert_{gi}_{ii}",
                 use_container_width=True, help="撳入去處理呢筆",
                 on_click=_jump(ctx, it["dept"], it["sub_key"],
                                it["sub_value"], it["sheet"], it["row"]))
