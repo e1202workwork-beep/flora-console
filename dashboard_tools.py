@@ -2,9 +2,18 @@
 
 KPI 卡、近12月趨勢、應收賬齡、Top 客戶、逾期清單、支出分類、
 現金流、待辦提醒。全部由現有 CSV 表直接計, 唔經 AI。
-定義: 開單=發票日期金額; 已收款=付款日期金額; 支出=Finance 開支欄;
-逾期=未付且過付款到期日 (冇到期日按開單+30日)。
+定義（同查詢 aggregate_tools 一致）: 開單=發票總額按發票日期;
+收入/已收款=每筆收款按收款日期; 支出=Finance 開支欄按報表日期;
+逾期=未付清且過付款到期日（到期日欄有真日期用真日期，
+條款如「30日」按開單+30日，冇填都按開單+30日）;
+收款率=累計已收÷累計開單（全期，唔係本月）。
+訂單金額: Amt/總額（全形半形括號都認），空白就數量×單價，
+唔好列表/報表出 0 但剩餘金額又有數。
 """
+
+REPORT_BASIS = ("口徑：開單按發票日期計發票總額；已收款按每筆收款日期；"
+                "支出按 Finance 報表日期；收款率係累計已收÷累計開單；"
+                "逾期係未付清且過付款到期日（冇到期日按開單＋30日）。")
 import datetime
 import re
 from collections import defaultdict
@@ -44,36 +53,58 @@ def _rows(df):
     return df.to_dict("records")
 
 
+def _order_amount(row):
+    """訂單金額統一口徑: Amt/總額(全形半形)/金額/Total，
+    空白或 0 就數量×單價（同做賬 journals_from_orders 一致）。"""
+    from payment_tools import order_amount
+    amt = order_amount(row)
+    if not amt:
+        amt = round(num(row.get("Unit Price")) *
+                    (num(row.get("Qty")) or num(row.get("數量")) or 1), 2)
+    return amt
+
+
+def _due_date(row, inv):
+    """付款到期日: 欄位有真日期用真日期；條款「30日」/「Net 30」
+    按開單+日數；冇填按開單+30日。"""
+    for col in ("Payment due", "到期日", "付款到期日", "付款到期", "Due Date"):
+        d = _date(row.get(col))
+        if d:
+            return d
+    if not inv:
+        return None
+    terms = _s(row.get("Payment due")) or _s(row.get("付款到期"))
+    m = re.search(r"(\d+)\s*(?:日|days?|天)", terms, flags=re.I) \
+        or re.search(r"net\s*(\d+)", terms, flags=re.I)
+    return inv + datetime.timedelta(days=int(m.group(1)) if m else 30)
+
+
 def normalize_orders(sales_df, casket_df, receipts_df=None):
     """統一訂單清單: 客戶/單號/開單日/金額/狀態/付款日/已收/到期日。"""
     from payment_tools import payment_state, receipts_by_invoice
     rmap = receipts_by_invoice(_rows(receipts_df))
     out = []
     for r in _rows(sales_df):
-        _st = payment_state(r, rmap)
+        amt = _order_amount(r)
+        _st = payment_state({**r, "Amt": amt}, rmap)
         inv = _date(r.get("Invoice Date"))
-        due = None
-        terms = _s(r.get("Payment due"))
-        m = re.search(r"(\d+)\s*日", terms)
-        if inv:
-            due = inv + datetime.timedelta(days=int(m.group(1)) if m else 30)
         out.append({"客戶": _s(r.get("Customer")), "單號": _s(r.get("Invoice No.")),
-                    "開單日": inv, "金額": num(r.get("Amt")),
+                    "開單日": inv, "金額": amt,
                     "狀態": _st["status"], "付款日": _date(_st["latest_date"]),
                     "已收": _st["paid"], "剩餘": _st["remaining"],
-                    "收款明細": _st["receipts"], "到期日": due,
+                    "收款明細": _st["receipts"], "到期日": _due_date(r, inv),
                     "貨幣": _s(r.get("Currency")) or "HKD"})
     for r in _rows(casket_df):
         inv = _date(r.get("Date of INV")) or _date(r.get("訂購日期"))
-        _st = payment_state(r, rmap)
+        amt = _order_amount(r)
+        _st = payment_state({**r, "Amt": amt}, rmap)
         status = _st["status"]
-        amt = num(r.get("總額(自動)"))
         out.append({"客戶": _s(r.get("客戶")), "單號": _s(r.get("INV NO.")),
                     "開單日": inv, "金額": amt, "狀態": status,
                     "付款日": _date(_st["latest_date"]) or (inv if status == "已付" else None),
                     "已收": _st["paid"], "剩餘": _st["remaining"],
                     "收款明細": _st["receipts"],
-                    "到期日": inv + datetime.timedelta(days=30) if inv else None,
+                    "到期日": _due_date(r, inv),
                     "貨幣": "HKD"})
     return [o for o in out if o["單號"] or o["金額"]]
 
@@ -156,7 +187,7 @@ def build_dashboard(tables, today=None):
         ("未收款", sum(o["剩餘"] for o in unpaid), None, "HK$"),
         ("逾期金額", sum(o["剩餘"] for o in overdue), None, "HK$"),
         ("待付款", payable_total, None, "HK$"),
-        ("收款率", (total_received / total_invoiced * 100 if total_invoiced else 0), None, "%"),
+        ("收款率（累計）", (total_received / total_invoiced * 100 if total_invoiced else 0), None, "%"),
     ]
 
     # 近12月趨勢: 開單 / 已收款 / 支出 / 淨現金流
@@ -254,7 +285,8 @@ def build_dashboard(tables, today=None):
               for o in sorted([o for o in orders if o["開單日"]],
                               key=lambda x: x["開單日"], reverse=True)[:10]]
 
-    return {"kpis": kpis, "trend": trend, "aging": aging_rows,
+    return {"basis": REPORT_BASIS,
+            "kpis": kpis, "trend": trend, "aging": aging_rows,
             "top_customers": top_customers, "overdue": overdue_rows,
             "expenses": expense_rows, "status": status_rows,
             "alerts": alerts, "recent": recent, "payables": payables,

@@ -24,7 +24,8 @@ INBOUND_COLS = ["申請編號", "申請日期", "申請人", "申請部門", "�
                 "老闆批核", "批核人/日期", "批核理由", "PO編號", "PO日期",
                 "Supplier Invoice No.", "Invoice金額", "收貨部門", "收貨日期",
                 "收貨數量", "收貨狀態", "應付金額", "差額待下批", "改單方式",
-                "Revised/Credit Note No.", "部門Head批核", "老闆付款批核",
+                "Revised/Credit Note No.", "部門Head批核",
+                "部門Head批核人/日期", "老闆付款批核", "老闆付款批核人/日期",
                 "付款方式", "付款到期/里程碑", "付款日期", "流程狀態", "備註"]
 OUTBOUND_COLS = ["出貨編號", "Sales訂單/Invoice No.", "客戶", "項目", "數量",
                  "要求出貨日期", "備貨狀態", "出貨日期", "物流/送貨方式",
@@ -37,7 +38,8 @@ ONBOARD_COLS = ["員工姓名", "部門", "職位", "到位日期", "部門Head"
 CONTRACT_COLS = ["合約編號", "事項/合約名稱", "供應商", "類別", "開始日",
                  "到期日", "負責人", "續約決定", "需要Quotation",
                  "Quotation供應商", "Quotation金額", "Quotation日期",
-                 "Admin Review", "老闆Approval", "付款方式",
+                 "Admin Review", "Admin Review人/日期",
+                 "老闆Approval", "老闆Approval人/日期", "付款方式",
                  "付款到期/里程碑", "應付金額", "貨幣", "付款日期",
                  "流程狀態", "備註"]
 
@@ -203,6 +205,8 @@ def payable_rows(inbound, contracts):
                         "應付金額": fmt(num(r.get("應付金額"))),
                         "付款方式": s(r.get("付款方式")) or "即時",
                         "付款到期/里程碑": s(r.get("付款到期/里程碑")),
+                        "部門Head批核人/日期": s(r.get("部門Head批核人/日期")),
+                        "老闆付款批核人/日期": s(r.get("老闆付款批核人/日期")),
                         "_tx": s(r.get("Transaction ID"))})
     for r in contracts:
         if contract_status(r) == "待付款（Finance）":
@@ -214,6 +218,8 @@ def payable_rows(inbound, contracts):
                         "應付金額": fmt(num(r.get("應付金額")) or num(r.get("Quotation金額"))),
                         "付款方式": s(r.get("付款方式")) or "即時",
                         "付款到期/里程碑": s(r.get("付款到期/里程碑")),
+                        "Admin Review人/日期": s(r.get("Admin Review人/日期")),
+                        "老闆Approval人/日期": s(r.get("老闆Approval人/日期")),
                         "_tx": s(r.get("Transaction ID"))})
     return out
 

@@ -49,10 +49,14 @@ QUERY_SCOPES = ["以上全部"] + QUERY_DEPTS + ["展覽會", "其他"]
 _SCOPE_KEYWORDS = [
     ("展覽會", ("展覽", "展会", "展會", "exhibition", "expo", "trade fair",
                 "booth", "攤位", "展台", "ifa", "messe", "fair_")),
+    # 薪金/出糧歸 Finance (payroll 只俾 Finance, 見權限規則), 唔好跌入
+    # HR 或「其他」俾冇權限嘅人喺全部範圍搜到。
     ("Finance", ("finance", "財務", "财务", "invoice", "收款", "付款",
-                 "bank", "銀行", "银行", "做賬", "做账", "accounting")),
+                 "bank", "銀行", "银行", "做賬", "做账", "accounting",
+                 "薪金", "薪酬", "工資", "工资", "人工", "salary",
+                 "payroll", "出糧", "出粮")),
     ("HR", ("hr_", "hr/", "人力", "員工", "员工", "考勤", "假期",
-            "payroll", "出糧", "出粮", "mpf", "入職", "入职")),
+            "mpf", "強積金", "强积金", "入職", "入职")),
     ("Procurement", ("procurement", "採購", "采购", "入貨", "入货",
                      "出貨", "出货", "supplier", "供應商", "供应商")),
     ("Marketing", ("marketing", "市場推廣", "市场推广", "宣傳", "宣传",
@@ -78,6 +82,154 @@ def scope_options(allowed_depts):
     allowed = set(allowed_depts or [])
     return (["以上全部"] + [d for d in QUERY_DEPTS if d in allowed]
             + ["展覽會", "其他"])
+
+
+# ---- 查詢範圍 / 權限 / 兩段式 (純邏輯, app 同測試共用) -------------------
+# 訂單金額嘅真源跨部門: 訂單表 (Sales) + 收款紀錄 (Finance)。
+# 範圍只係揀「問邊個部門嘅事」, 唔可以斬走相依表再計數, 否則
+# Sales 範圍未付會冇扣部分收款 (計多), Finance 範圍冇訂單表回 0,
+# 同「以上全部」三個數唔一致。
+ORDER_TABLES = ("Sales", "Sales棺材", "收款紀錄")
+
+SALARY_KEYWORDS = ("薪金", "薪酬", "工資", "工资", "人工", "出糧", "出粮",
+                   "糧單", "粮单", "salary", "payroll", "強積金", "强积金",
+                   "mpf")
+
+
+def is_salary_question(question):
+    q = to_simp(question or "").lower()
+    return any(to_simp(k).lower() in q for k in SALARY_KEYWORDS)
+
+
+def is_salary_doc(doc_name, source=""):
+    hay = to_simp(f"{doc_name or ''} {source or ''}").lower()
+    return any(to_simp(k).lower() in hay for k in SALARY_KEYWORDS)
+
+
+def doc_visible_to(doc_name, allowed_depts, privileged=False):
+    """薪金/出糧文件只俾 Finance (或管理員/示範) 睇, 其他文件照舊。
+    全部範圍搜尋都要過呢關, 唔可以靠範圍選單隱藏就算。"""
+    if privileged or not is_salary_doc(doc_name):
+        return True
+    return "Finance" in set(allowed_depts or [])
+
+
+def scope_agg_tables(tables, scope, table_dept):
+    """數字問題喺指定範圍要用邊啲表。
+    範圍部門係問題涉及部門之一就保留成組相依表一齊計 (數先會同
+    「以上全部」一致); 範圍完全唔涉及就回空, 由 app 明講呢個範圍冇,
+    唔跌去其他範圍答。展覽會/其他冇數字表。"""
+    tables = list(tables or [])
+    if not tables or not scope or scope == "以上全部":
+        return tables
+    if scope not in QUERY_DEPTS:
+        return []
+    involved = {table_dept.get(t, "") for t in tables}
+    return tables if scope in involved else []
+
+
+def agg_permission_ok(tables, allowed_depts, table_dept):
+    """用戶有冇權用呢組表計數。訂單+收款紀錄係一組: 有 Sales 或
+    Finance 任一權限就計得 (應收賬係 Finance 事, 訂單付款狀態
+    Sales 本來就睇到), 唔好因為缺另一邊就跌去 AI 估數。"""
+    allowed = set(allowed_depts or [])
+    tables = list(tables or [])
+    for t in tables:
+        if t in ORDER_TABLES and allowed & {"Sales", "Finance"}:
+            continue
+        # CRM 喺訂單問題入面只係補客戶名嘅相依表, Finance 查應收
+        # 唔可以俾佢擋住; 單獨查客戶資料先至要 Sales 權限。
+        if t == "CRM" and any(x in ORDER_TABLES for x in tables) \
+                and allowed & {"Sales", "Finance"}:
+            continue
+        if table_dept.get(t, "") not in allowed:
+            return False
+    return True
+
+
+def permission_refusal(question, tables, allowed_depts, table_dept,
+                       privileged=False):
+    """權限唔夠嗰陣嘅明確拒絕句; 有權回 None。
+    拒絕要喺檢索/AI 之前發生: 唔送資料去模型, 亦唔好等 AI 失敗
+    先用「暫時不可用」含糊帶過, 用戶要知係權限問題。"""
+    if privileged:
+        return None
+    allowed = set(allowed_depts or [])
+    if is_salary_question(question) and "Finance" not in allowed:
+        return ("你冇權限查閱薪金／出糧資料，所以唔會提供呢方面嘅"
+                "數字或文件內容。如需查閱，請聯絡管理員開通 Finance 權限。")
+    if tables and not agg_permission_ok(tables, allowed, table_dept):
+        return ("你冇權限查閱呢條問題涉及嘅部門資料，所以唔會提供"
+                "數字或文件內容。如需查閱，請聯絡管理員開通權限。")
+    return None
+
+
+_CAND_SUFFIXES = ("_Summary", "_Screenshot_Supplement", "_Supplement",
+                  "_Full", " Summary")
+_CAND_STOP_TOKENS = {"the", "and", "for", "show", "expo", "fair",
+                     "exhibition", "global", "markets", "market",
+                     "summary", "txt", "pdf", "hong", "kong", "trade",
+                     "international", "centre", "center"}
+
+
+def entity_base_name(name):
+    """同一實體嘅摘要/補充檔歸返同一個候選名, 唔好俾用戶揀兩次同一樣。"""
+    base = str(name or "").strip()
+    if base.lower().endswith(".txt"):
+        base = base[:-4]
+    for suf in _CAND_SUFFIXES:
+        if base.endswith(suf):
+            base = base[: -len(suf)]
+    return base.strip(" _-")
+
+
+def _candidate_named_in_question(question, candidate):
+    q = (question or "").lower()
+    cand = (candidate or "").lower()
+    if cand and cand in q:
+        return True
+    tokens = [t for t in re.findall(r"[a-z]{2,}", cand)
+              if t not in _CAND_STOP_TOKENS]
+    # 問題寫咗候選嘅 distinctive 英文詞 (例如 IFA) 就算已指明;
+    # 中文候選要成串或者頭 4 字出現先算, 避免「展覽」呢類通用詞誤判。
+    if tokens and any(t in q for t in tokens):
+        return True
+    cn = re.sub(r"[^\u4e00-\u9fff]", "", candidate or "")
+    return len(cn) >= 4 and cn[:4] in (question or "")
+
+
+def entity_candidates(question, names, limit=6):
+    """兩段式候選實體: 去重 (摘要/補充檔合併)。
+    問題已經指明其中一個候選就回空清單 (唔使再揀, 直接答嗰個),
+    唔好剩低其他候選又逼用戶揀。"""
+    out, seen = [], set()
+    for name in names or []:
+        base = entity_base_name(name)
+        key = base.lower()
+        if not base or key in seen:
+            continue
+        seen.add(key)
+        if _candidate_named_in_question(question, base):
+            return []
+        out.append(base)
+        if len(out) >= limit:
+            break
+    return out
+
+
+def needs_two_stage(scope, question, candidates, confidence="medium"):
+    """係咪要先俾用戶揀實體先答。
+    展覽會資料範圍: 有兩個或以上候選展會而問題冇指明邊個, 一律
+    先揀 (唔靠信心分級, 信心高都唔可以估邊場); 其他範圍跟舊規則
+    信心低先揀。問全部/逐項列出就直接答晒, 唔使揀。"""
+    if len(candidates or []) < 2:
+        return False
+    if any(k in (question or "") for k in
+           ("全部", "所有", "逐項", "列出", "list all", "every")):
+        return False
+    if scope == "展覽會":
+        return True
+    return confidence == "low"
 
 
 def chunk_text(text, size=CHUNK_SIZE, overlap=CHUNK_OVERLAP):
@@ -183,6 +335,10 @@ def index_text(doc_name, text, level="Shared", source="manual", db_path=DB_PATH,
              to_simp(chunk).lower(), to_simp(doc_name).lower()))
     conn.commit()
     conn.close()
+    # 新入庫/更新即刻失效搜尋快取, 唔好等 mtime 變先搵到新內容。
+    _SEARCH_CACHE.clear()
+    _TITLE_DOCS.clear()
+    _ENSURED.clear()
     return len(chunk_text(text))
 
 
@@ -323,7 +479,9 @@ def search(query, allowed_levels=("Shared",), top_n=5, db_path=DB_PATH,
                     f" WHERE (chunks_fast MATCH ?{_union_sql})"
                     f" AND level IN ({placeholders}){_doc_sql}"
                     f" ORDER BY bm25(chunks_fast) LIMIT 1000)"
-                    f" ORDER BY _s DESC LIMIT 300",
+                    # 有範圍嗰陣候選要闊啲: 範圍過濾喺 Python 做,
+                    # 頭 300 名俾其他範圍佔晒會令範圍內文件入唔到候選。
+                    f" ORDER BY _s DESC LIMIT {1000 if scope else 300}",
                     _score_args + [_match] + _union_args
                     + list(allowed_levels) + _doc_args).fetchall()
     except sqlite3.Error:
@@ -338,7 +496,18 @@ def search(query, allowed_levels=("Shared",), top_n=5, db_path=DB_PATH,
         rows = conn.execute(sql, list(allowed_levels) + _doc_args).fetchall()
     conn.close()
     if scope and scope != "以上全部":
-        rows = [r for r in rows if classify_doc(r[0]) == scope]
+        # 入庫時存低嘅 category 優先 (檔名冇關鍵詞但來源分咗類嘅文件
+        # 都要入啱範圍); 舊文件冇 category 先用檔名推斷。
+        _cat = {}
+        try:
+            _c2 = sqlite3.connect(db_path)
+            _cat = {d: c for d, c in _c2.execute(
+                "SELECT doc_name, category FROM docs") if c}
+            _c2.close()
+        except sqlite3.Error:
+            _cat = {}
+        rows = [r for r in rows
+                if (_cat.get(r[0]) or classify_doc(r[0])) == scope]
     _phrase_terms = [t.lower() for t in simp_terms + extra_terms]
     _doc_simp_cache = {}
     scored = []

@@ -48,6 +48,26 @@ def line_amount(line):
     return round(num(line.get("Amt")), 2)
 
 
+def is_blank_line(line):
+    """空白明細行: 冇 item、冇真 description（空或佔位「其他」）、
+    冇單價、金額 0。呢啲行係表單加行/舊數據留低嘅空行，
+    唔可以當「其他 1 x 0.00」計入合計覆寫訂單金額。
+    有真 description 嘅 0 元行（免費項目）唔算空白，保留。"""
+    if not isinstance(line, dict):
+        return True
+    desc = clean(line.get("Description")) or clean(line.get("描述"))
+    item = clean(line.get("Item")) or clean(line.get("項目"))
+    if item or (desc and desc != "其他"):
+        return False
+    return not num(line.get("Unit Price")) and not line_amount(line)
+
+
+def meaningful_lines(lines):
+    """剔走空白行後 normalize，行號重排。"""
+    kept = [l for l in (lines or []) if not is_blank_line(l)]
+    return [normalize_line(l, i + 1) for i, l in enumerate(kept)]
+
+
 def normalize_line(line, idx=1):
     qty = num(line.get("Qty")) or 1
     price = num(line.get("Unit Price"))
@@ -98,8 +118,10 @@ def order_lines(order, lines_map=None):
     """回傳呢張單嘅明細 (normalized); 未有明細就舊單合成一行。"""
     tx = clean(order.get("Transaction ID"))
     rows = list((lines_map or {}).get(tx) or [])
-    if rows:
-        return [normalize_line(r, i + 1) for i, r in enumerate(rows)]
+    kept = meaningful_lines(rows)
+    if kept:
+        return kept
+    # 明細表只有空白行 = 未有真明細，用舊單金額合成一行，唔好出「其他 0.00」
     return [legacy_line(order)]
 
 
@@ -119,21 +141,25 @@ def collect_order_lines(order, line_rows=None, sibling_orders=None):
              if clean(r.get("訂單Transaction ID")) == tx and tx]
     siblings = [o for o in (sibling_orders or [])
                 if inv and clean(o.get("Invoice No.")) == inv]
+    # 空白明細行（其他/0.00 佔位）唔算真明細，先剔走再判斷來源，
+    # 唔係兩行空行會遮住舊單金額，合計變 0 覆寫 Amt。
+    by_tx = [r for r in by_tx if not is_blank_line(r)]
     if len(by_tx) > 1 or (by_tx and len(siblings) <= 1):
         by_tx.sort(key=lambda r: num(r.get("行號")) or 999)
-        return [normalize_line(r, i + 1) for i, r in enumerate(by_tx)], False
+        return meaningful_lines(by_tx), False
     if inv:
-        by_inv = [r for r in rows if clean(r.get("Invoice No.")) == inv]
+        by_inv = [r for r in rows if clean(r.get("Invoice No.")) == inv
+                  and not is_blank_line(r)]
         if len(by_inv) > len(by_tx):
             by_inv.sort(key=lambda r: (num(r.get("行號")) or 999,
                                        clean(r.get("訂單Transaction ID"))))
-            return ([normalize_line(r, i + 1) for i, r in enumerate(by_inv)],
-                    len(siblings) > 1)
+            return meaningful_lines(by_inv), len(siblings) > 1
     if len(siblings) > 1:
-        return ([normalize_line(legacy_line(o), i + 1)
-                 for i, o in enumerate(siblings)], True)
+        kept = meaningful_lines([legacy_line(o) for o in siblings])
+        if kept:
+            return kept, True
     if by_tx:
-        return [normalize_line(by_tx[0], 1)], False
+        return meaningful_lines(by_tx[:1]), False
     return [legacy_line(order)], False
 
 
@@ -144,8 +170,9 @@ def lines_total(lines):
 def apply_lines_to_order(order, lines):
     """明細合計寫返表頭快取: Amt=合計, Description/Qty/Unit Price=第一行
     (兼容舊查詢/CSV), General description 冇就用第一行。回傳新 dict。"""
-    lines = [normalize_line(l, i + 1) for i, l in enumerate(lines or [])] \
-        or [legacy_line(order)]
+    # 空白/佔位行唔計入合計；全部係空行就用舊單金額合成一行，
+    # 唔好用合計 0 覆寫表頭 Amt（用戶真係填咗免費項目 description 先尊重 0）。
+    lines = meaningful_lines(lines) or [legacy_line(order)]
     out = dict(order)
     total = lines_total(lines)
     out["Amt"] = fmt(total)
@@ -163,8 +190,8 @@ def line_rows_for_table(order, lines, source="手動輸入"):
     """明細寫入「訂單明細」表嘅行 (連表頭快取)。"""
     tx = clean(order.get("Transaction ID"))
     rows = []
-    for i, l in enumerate(lines or []):
-        n = normalize_line(l, i + 1)
+    for i, l in enumerate(meaningful_lines(lines)):
+        n = l
         rows.append({
             "訂單Transaction ID": tx,
             "Invoice No.": clean(order.get("Invoice No.")),
@@ -179,8 +206,8 @@ def line_rows_for_table(order, lines, source="手動輸入"):
 def expand_order_rows(order, lines):
     """Invoice/送貨單用: 表頭欄位 + 每行明細欄位, 一行一個 item。"""
     out = []
-    for i, l in enumerate(lines or []):
-        n = normalize_line(l, i + 1)
+    for i, l in enumerate(meaningful_lines(lines) or [legacy_line(order)]):
+        n = l
         row = dict(order)
         row.update({"Item": n.get("Item") or f"{i + 1}.",
                     "Description": n["Description"],
@@ -212,3 +239,45 @@ def product_sales(orders, line_rows, period_ok=None):
     for a in agg.values():
         a["orders"] = len(a.pop("invoices"))
     return agg
+
+
+# ---------- 刪除訂單（表頭 + 明細一齊刪，權限 + audit） ----------
+def can_delete_order(perm, is_admin=False):
+    """刪除訂單要部門「可編輯」或管理員；只讀/無權限唔俾刪。"""
+    return bool(is_admin) or clean(perm) == "可編輯"
+
+
+def delete_order_rows(orders, line_rows, tx):
+    """按 Transaction ID 刪一張訂單表頭同佢全部明細。
+    回傳 (kept_orders, kept_lines, deleted_order, deleted_lines)；
+    搵唔到 deleted_order=None，原表原樣回傳，唔會誤刪其他單。"""
+    tx = clean(tx)
+    orders = list(orders or [])
+    line_rows = list(line_rows or [])
+    deleted = next((o for o in orders
+                    if tx and clean(o.get("Transaction ID")) == tx), None)
+    if deleted is None:
+        return orders, line_rows, None, []
+    kept_orders = [o for o in orders
+                   if clean(o.get("Transaction ID")) != tx]
+    deleted_lines = [r for r in line_rows
+                     if clean(r.get("訂單Transaction ID")) == tx]
+    kept_lines = [r for r in line_rows
+                  if clean(r.get("訂單Transaction ID")) != tx]
+    return kept_orders, kept_lines, deleted, deleted_lines
+
+
+def delete_order_audit(dept, order, deleted_lines):
+    """audit 明細：邊張單、邊個客、幾多錢、刪咗幾多行明細。"""
+    order = order or {}
+    inv = clean(order.get("Invoice No.")) or clean(order.get("INV NO.")) \
+        or "（未填單號）"
+    cust = clean(order.get("Customer")) or clean(order.get("客戶")) or "（未填客戶）"
+    amt = num(order.get("Amt")) or num(order.get("總額(自動)")) \
+        or num(order.get("總額（自動）"))
+    if not amt and deleted_lines:
+        amt = lines_total(meaningful_lines(deleted_lines))
+    cur = clean(order.get("Currency")) or "HKD"
+    return (f"{dept} 刪除訂單 {inv}｜客戶 {cust}｜{cur} {fmt(amt)}"
+            f"｜明細 {len(deleted_lines or [])} 行"
+            f"｜Transaction ID {clean(order.get('Transaction ID'))}")

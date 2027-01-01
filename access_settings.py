@@ -35,6 +35,33 @@ def _secret(name):
     return (os.environ.get(name) or "").strip()
 
 
+def _parse_settings_payload(payload):
+    """Apps Script 回應可能係 dict、JSON 字串、空回應或截斷內容。
+    解析唔到一律回 None（用預設/快取），唔好俾 EOFError/JSON 錯誤
+    令 Admin 設定頁成頁爆。"""
+    import json as _json
+    if isinstance(payload, (bytes, str)):
+        text = payload.decode("utf-8", "ignore") if isinstance(payload, bytes) \
+            else payload
+        if not text.strip():
+            return None
+        try:
+            payload = _json.loads(text)
+        except Exception:
+            return None
+    if not isinstance(payload, dict) or not payload.get("ok"):
+        return None
+    settings = payload.get("settings")
+    if isinstance(settings, str):
+        if not settings.strip():
+            return None
+        try:
+            settings = _json.loads(settings)
+        except Exception:
+            return None
+    return settings if isinstance(settings, dict) and settings else None
+
+
 def load_settings(force=False):
     if not force and _cache["data"] is not None and time.time() - _cache["ts"] < 60:
         return _cache["data"]
@@ -45,12 +72,17 @@ def load_settings(force=False):
             import requests
             r = requests.post(url, json={"token": token, "action": "get_settings"},
                               timeout=20)
-            payload = r.json()
-            if payload.get("ok") and isinstance(payload.get("settings"), dict) \
-                    and payload["settings"]:
-                data = payload["settings"]
+            try:
+                payload = r.json()
+            except Exception:
+                payload = getattr(r, "text", "")
+            data = _parse_settings_payload(payload)
         except Exception:
             data = None
+    if data is None and _cache["data"] is not None:
+        # 讀取失敗（空/截斷回應等）用返上次成功快取，唔好跌去預設
+        # 令 Admin 以為權限冇晒、再儲存覆寫真設定。
+        return _cache["data"]
     _from_drive = bool(data)
     if not data:
         data = {k: {"folders": list(v["folders"]), "admin": v["admin"], "steps": v.get("steps",[1,2,3]), "dept": v.get("dept","全部")}
@@ -62,7 +94,16 @@ def load_settings(force=False):
             if not (isinstance(k, str) and k.startswith("_"))}
     # 電郵一律小寫, 避免 Eric.see1202@ 同 eric.see1202@ 當兩個帳戶
     data = {(k or "").strip().lower(): dict(v) for k, v in data.items()
-            if isinstance(v, dict)}
+            if isinstance(v, dict) and isinstance(k, str) and k.strip()}
+    for _rights in data.values():
+        # 舊/壞設定檔型別唔啱（folders 係字串、pages 係 list 等）先正規化，
+        # 唔好喺 Admin 頁逐人顯示嗰陣先爆。
+        if not isinstance(_rights.get("folders"), (list, tuple, set)):
+            _rights["folders"] = []
+        _rights["folders"] = [str(f) for f in _rights["folders"]]
+        for _k in ("pages", "dept_pages"):
+            if _k in _rights and not isinstance(_rights[_k], dict):
+                del _rights[_k]
     # 預設全權限帳戶唔可以俾 Drive 舊設定檔降回基本權限:
     # 舊設定檔存在時 DEFAULT_SETTINGS 原本完全唔會用, 喺度強制合併返。
     # 第一位管理員保護: COMPANY_ADMIN_EMAIL 指定嗰位唔俾降級。
@@ -108,6 +149,8 @@ def save_settings(settings, reserved=None):
     url, token = _secret("APPS_SCRIPT_UPLOAD_URL"), _secret("APPS_SCRIPT_UPLOAD_TOKEN")
     if not url or not token:
         return False, "未設定 Apps Script, 未能儲存"
+    if not isinstance(settings, dict):
+        return False, "設定格式唔啱，未儲存"
     if reserved is None:
         reserved = load_reserved()
     merged = dict(settings)
@@ -116,7 +159,12 @@ def save_settings(settings, reserved=None):
         import requests
         r = requests.post(url, json={"token": token, "action": "save_settings",
                                      "settings": merged}, timeout=30)
-        payload = r.json()
+        try:
+            payload = r.json()
+        except Exception:
+            return False, "儲存回應唔完整（空/截斷），未確認存入，請再試"
+        if not isinstance(payload, dict):
+            return False, "儲存回應唔完整（空/截斷），未確認存入，請再試"
         if payload.get("ok"):
             _cache.update(ts=time.time(), data=settings,
                           reserved=dict(reserved or {}))
@@ -156,6 +204,11 @@ PERM_NONE, PERM_READ, PERM_EDIT = "無", "只讀", "可編輯"
 
 def _migrate(rights):
     """舊 steps+dept 轉新 pages+dept_pages, 已有新格式就唔郁。"""
+    if not isinstance(rights, dict):
+        rights = {}
+    for _k in ("pages", "dept_pages"):
+        if _k in rights and not isinstance(rights[_k], dict):
+            del rights[_k]
     if rights.get("admin"):
         rights["pages"] = {pg: PERM_EDIT for pg in PAGES}
         rights["dept_pages"] = {d: PERM_EDIT for d in WORKBENCH_DEPTS}

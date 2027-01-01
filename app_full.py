@@ -19,7 +19,9 @@ from auth import check_session, logout, request_otp, verify_otp
 from capture import extract_text_from_upload, save_note
 from knowledge import DB_PATH, index_text, search
 try:
-    from knowledge import assess_confidence, classify_doc, scope_options
+    from knowledge import (agg_permission_ok, assess_confidence, classify_doc,
+                           doc_visible_to, entity_candidates, needs_two_stage,
+                           permission_refusal, scope_agg_tables, scope_options)
 except ImportError:  # 部署快取混舊版 knowledge 時唔好成個 app 冧
     def assess_confidence(results):
         return "low" if not results else "medium"
@@ -27,10 +29,25 @@ except ImportError:  # 部署快取混舊版 knowledge 時唔好成個 app 冧
         return "其他"
     def scope_options(allowed_depts):
         return ["以上全部"] + list(allowed_depts or []) + ["展覽會", "其他"]
+    def scope_agg_tables(tables, scope, table_dept):
+        return list(tables or [])
+    def agg_permission_ok(tables, allowed_depts, table_dept):
+        return True
+    def permission_refusal(question, tables, allowed_depts, table_dept,
+                           privileged=False):
+        return None
+    def doc_visible_to(doc_name, allowed_depts, privileged=False):
+        return True
+    def entity_candidates(question, names, limit=6):
+        return []
+    def needs_two_stage(scope, question, candidates, confidence="medium"):
+        return confidence == "low" and len(candidates or []) >= 2
 from llm_qa import (ask_llm, build_effective_question, build_retry_question,
-                    get_api_key, is_incomplete_answer, not_found_message,
-                    parse_clarification, resolve_choice_input,
-                    ask_llm_stream, strip_clarification_marker)
+                    build_retrieval_fallback, diagnose_llm_config,
+                    get_api_key, is_incomplete_answer, is_retrieval_fallback,
+                    not_found_message, parse_clarification,
+                    resolve_choice_input, ask_llm_stream,
+                    strip_clarification_marker)
 from drive_upload import upload_to_drive, drive_configured
 from date_widgets import clearable_date_input, strip_date_times
 from csv_safety import csv_download_bytes, unguard_df
@@ -447,15 +464,25 @@ def _demo_mode():
 # 都全頁 rerun, 所有分頁一齊重行; 冇快取的話 Admin 問題報告、訂單表等
 # 每下都打一次 Apps Script (幾秒), 成頁灰住等。儲存即更新快取, 唔會讀舊。
 _WS_CACHE = {}
-_WS_TTL = 600
+_WS_TTL = 300  # 同 session 表 5 分鐘失效一致, 跨用戶最多 5 分鐘見新數
 _WS_VERSION = {}  # 表名 -> 版本號, save 即 bump, session 比對失效
 _WS_SAVED_AT = {}
+
+def _bump_ws_version(name):
+    _WS_VERSION[name] = _WS_VERSION.get(name, 0) + 1
+    _WS_SAVED_AT[name] = _time.time()
+
 
 def _drive_worksheet(action, name, csv_text=None):
     if _demo_mode():
         from demo_data import demo_worksheet
         _store = st.session_state.setdefault("demo_store", {})
-        return demo_worksheet(action, name, store=_store, csv_text=csv_text)
+        _res = demo_worksheet(action, name, store=_store, csv_text=csv_text)
+        if action == "save_worksheet":
+            # 示範沙盒開新單都要 bump 版本, 否則查詢快取鍵不變,
+            # 未付總數會繼續答舊數。
+            _bump_ws_version(name)
+        return _res
     if action == "get_worksheet":
         _hit = _WS_CACHE.get(name)
         if _hit and _time.time() - _hit[0] < _WS_TTL:
@@ -470,13 +497,20 @@ def _drive_worksheet(action, name, csv_text=None):
         r=_rq.post(url,json=payload,timeout=60)
         _res = r.json()
         if action == "get_worksheet" and isinstance(_res, dict):
+            _old = _WS_CACHE.get(name)
+            if _old and (_old[1].get("csv") or "") != (_res.get("csv") or ""):
+                _bump_ws_version(name)  # 外部改咗表, 舊答案快取失效
             _WS_CACHE[name] = (_time.time(), dict(_res))
-        elif action == "save_worksheet" and isinstance(_res, dict) and _res.get("ok"):
-            _WS_CACHE[name] = (_time.time(), {"ok": True, "csv": csv_text or ""})
-            _WS_VERSION[name] = _WS_VERSION.get(name, 0) + 1
-            _WS_SAVED_AT[name] = _time.time()
+        elif action == "save_worksheet":
+            if isinstance(_res, dict) and _res.get("ok"):
+                _WS_CACHE[name] = (_time.time(), {"ok": True, "csv": csv_text or ""})
+            # 儲存成功與否都要 bump: session 表已經係新內容,
+            # 快取鍵唔變就會答返儲存前嘅舊數。
+            _bump_ws_version(name)
         return _res
     except Exception:
+        if action == "save_worksheet":
+            _bump_ws_version(name)
         return None
 
 _TPL_CACHE = {}
@@ -1387,6 +1421,7 @@ if _show(1):
                      [("Sales","dept_sales"),("Marketing","dept_marketing"),
                       ("Finance","dept_finance"),("Procurement","dept_procurement"),
                       ("HR","dept_hr"),("Admin","dept_admin")]}
+    _scope_labels["展覽會"] = "展覽會資料"  # 顯示名; 內部範圍值不變
     if _pkg_has("scope_selector") or _demo_mode():
         _q_scope = st.radio("1. 揀查詢範圍（查閱索引）", _scope_opts,
                             horizontal=True, key="query_scope",
@@ -1394,14 +1429,29 @@ if _show(1):
                                                    else _scope_labels.get(s, s)))
     else:
         _q_scope = "以上全部"
-        st.caption("1. 查詢範圍：全部一齊查（Free 版；Standard 或以上可以揀部門/展覽會範圍）")
-    q_input = st.text_input("2. " + T("question"), key="knowledge_query")
+        st.caption("1. 查詢範圍：全部一齊查（Free 版；Standard 或以上可以揀部門/展覽會資料範圍）")
+    # 查詢要用 form 提交先執行: 切換範圍只係改選擇, 唔自動重跑舊題
+    # (唔燒 AI 額度, 唔會突然換咗個答案); 撳「查詢」先用新範圍查。
+    with st.form("query_form"):
+        _q_text = st.text_input("2. " + T("question"), key="knowledge_query")
+        _q_submitted = st.form_submit_button("查詢", key="query_submit")
+    if _q_submitted:
+        st.session_state["query_submitted_state"] = {
+            "q": (_q_text or "").strip(), "scope": _q_scope}
+    _q_sub = st.session_state.get("query_submitted_state") or {}
+    q_input = _q_sub.get("q", "") if _q_sub.get("scope") == _q_scope else ""
+    if _q_sub.get("q") and _q_sub.get("scope") != _q_scope:
+        st.caption("查詢範圍已改，撳「查詢」先會用新範圍查，唔會自動重跑上一題。")
     if q_input and _DEPT_LABELS:
         # 查詢問法新舊部門名都認: 自訂名換返內部 ID 俾引擎, 顯示照舊
         for _d, _lab in _DEPT_LABELS.items():
             if _lab and _lab != _d and _lab in q_input:
                 q_input = q_input.replace(_lab, _d)
-    st.button("3. 查詢", key="query_submit")
+    # 真部門權限 (唔計查詢訂單/做賬呢類頁面權限): 薪金閘用呢個。
+    _real_depts = [d for d in ("Sales", "Marketing", "Finance",
+                               "Procurement", "HR", "Admin")
+                   if _dept_perm(d) != "無"]
+    _privileged = _is_admin or _demo_mode()
     if q_input:
         st.caption("今次查詢範圍："
                    + ("全部" if _q_scope == "以上全部"
@@ -1422,34 +1472,51 @@ if _show(1):
     if q_input:
         from aggregate_tools import needed_tables, answer_query, TABLE_DEPT
         _agg_tables = needed_tables(q_input)
+        # 權限閘喺檢索/AI 之前: 薪金只俾 Finance; 冇權嘅數字問題
+        # 明確拒絕, 唔跌去 AI 估、唔用「暫時不可用」含糊帶過。
+        _refusal = permission_refusal(q_input, _agg_tables, _real_depts,
+                                      TABLE_DEPT, privileged=_privileged)
+        if _refusal:
+            st.markdown("**回答**")
+            st.warning(_refusal)
+            q_input = ""
+            _agg_tables = []
         if _q_scope != "以上全部" and _agg_tables:
-            _in_scope = [t for t in _agg_tables
-                         if TABLE_DEPT.get(t, "") == _q_scope]
+            # 範圍保留成組相依表 (訂單+收款紀錄一齊計), 唔斬表:
+            # Sales 未付要扣部分收款, Finance 收入/未付要有訂單表,
+            # 數先同「以上全部」一致。
+            _in_scope = scope_agg_tables(_agg_tables, _q_scope, TABLE_DEPT)
             if not _in_scope:
                 st.info(f"「{_scope_labels.get(_q_scope, _q_scope)}」範圍冇呢條問題"
                         "嘅數據，我唔會跌去其他範圍答。")
                 if st.button("轉去「以上全部」再查", key="scope_to_all_num"):
                     st.session_state["query_scope"] = "以上全部"
+                    st.session_state["query_submitted_state"] = {
+                        "q": q_input, "scope": "以上全部"}
                     st.rerun()
                 q_input = ""
             _agg_tables = _in_scope
-        if _agg_tables and (_is_admin or _demo_mode() or all(
-                _dept_perm(TABLE_DEPT.get(_t, "")) != "無"
-                or (_t in ("Sales", "Sales棺材") and _perm("查詢訂單") != "無")
-                for _t in _agg_tables)):
+        _agg_allowed = list(_real_depts)
+        if _perm("查詢訂單") != "無" and "Sales" not in _agg_allowed:
+            _agg_allowed.append("Sales")
+        if _agg_tables and (_privileged or agg_permission_ok(
+                _agg_tables, _agg_allowed, TABLE_DEPT)):
             _agg_data = {}
             for _nm in _agg_tables:
                 _df = load_dept_df(_nm)
                 _agg_data[_nm] = _df.to_dict("records") if _df is not None else []
             # 全 app 共享快取, 鍵綁每張表版本+範圍+部門顯示名:
             # 數據一改版本 bump, 舊答案即刻失效, 唔會答舊數。
-            from aggregate_tools import answer_query_cached
+            from aggregate_tools import answer_query_cached, agg_cache_stats
             _agg_vkey = (tuple(sorted((_nm, _WS_VERSION.get(_nm, 0))
                                       for _nm in _agg_tables)),
                          _q_scope, tuple(sorted(_DEPT_LABELS.items())))
+            _hits_before = agg_cache_stats().get("hit", 0)
             _t0 = _time.perf_counter()
             _agg_ans = answer_query_cached(q_input, _agg_data, _agg_vkey)
-            _log_action("查詢計時", f"數字 {int((_time.perf_counter()-_t0)*1000)}ms")
+            _agg_ms = int((_time.perf_counter() - _t0) * 1000)
+            _agg_hit = agg_cache_stats().get("hit", 0) > _hits_before
+            _log_action("查詢計時", f"數字 {_agg_ms}ms")
             try:
                 from perf_tools import record as _perf_rec
                 _perf_rec("numeric", ms=(_time.perf_counter()-_t0)*1000)
@@ -1458,6 +1525,8 @@ if _show(1):
             if _agg_ans:
                 st.markdown("**回答**")
                 st.markdown(_agg_ans)
+                st.caption(f"耗時 {_agg_ms} ms · "
+                           + ("快取命中" if _agg_hit else "快取未命中（即時計算）"))
                 if st.session_state.get("_last_logged_query") != q_input:
                     st.session_state["_last_logged_query"] = q_input
                     _log_action("查詢", q_input)
@@ -1523,6 +1592,18 @@ if _show(1):
         # 顯示頭 5 個, 但送去 AI 嗰陣送頭 10 個 — 答案有時喺第 8、9 段,
         # 淨係送頭 5 段 AI 就會話搵唔到 (例如「幾時交圖」嘅日期喺第 8 段)
         results = _parallel_results
+        # 薪金/出糧文件只俾 Finance: 全部範圍都要過濾, 唔入顯示、
+        # 唔入候選選擇、唔送 AI。索引條目同 Confidential 段落一樣。
+        results = [r for r in results
+                   if doc_visible_to(r.get("doc", ""), _real_depts,
+                                     privileged=_privileged)]
+        index_hits = [h for h in index_hits
+                      if doc_visible_to(
+                          (h["entry"].splitlines() or [""])[0],
+                          _real_depts, privileged=_privileged)]
+        conf_contexts = [c for c in conf_contexts
+                         if doc_visible_to(c.get("doc", ""), _real_depts,
+                                           privileged=_privileged)]
         try:
             from perf_tools import record as _perf_rec2
             _perf_rec2("search", ms=(_time.perf_counter()-_t_q0)*1000)
@@ -1555,6 +1636,13 @@ if _show(1):
                     import io as _io2
                     st.session_state[f"dept_{_name}"]=pd.read_csv(_io2.StringIO(_dr["csv"]), dtype=str).fillna("")
         for _dk,_label in (("dept_Sales","銷售 — 其他產品 / 服務"),("dept_Sales棺材","銷售 — 棺材"),("dept_CRM","客戶資料"),("dept_Finance","財務")):
+            _sheet = _dk[len("dept_"):]
+            if _q_scope != "以上全部" and _ws_dept[_sheet] != _q_scope:
+                continue  # session 入面有舊表都唔可以跨範圍顯示
+            if not (_privileged or _dept_perm(_ws_dept[_sheet]) != "無"
+                    or (_sheet in ("Sales", "Sales棺材")
+                        and _perm("查詢訂單") != "無")):
+                continue
             _df=st.session_state.get(_dk)
             if _df is not None and len(_df):
                 _kw=search_q.lower().replace("有冇"," ").replace("any order"," ").replace("order"," ").split()[0].strip("?？")
@@ -1569,6 +1657,8 @@ if _show(1):
                         "相關資料，我唔會跌去其他範圍答。")
                 if st.button("轉去「以上全部」再查", key="scope_to_all"):
                     st.session_state["query_scope"] = "以上全部"
+                    st.session_state["query_submitted_state"] = {
+                        "q": q_input, "scope": "以上全部"}
                     st.rerun()
             else:
                 st.info("找不到資料，請嘗試使用關鍵字，或先於「增加知識」頁匯入資料。")
@@ -1579,26 +1669,24 @@ if _show(1):
         # 唔會洩露冇權限嘅文件名。
         _scope_gate = False
         _conf_level = assess_confidence(results)
-        _enum_q = any(k in search_q for k in ("全部", "所有", "逐項", "列出", "list all", "every"))
-        if q == q_input and not _enum_q and _conf_level == "low":
-            _cands = []
-            for _r in results:
-                _dn = doc_display_name(_r["doc"])
-                if _dn not in _cands:
-                    _cands.append(_dn)
-            for _h in index_hits:
-                _t = (_h["entry"].splitlines() or [""])[0].strip()
-                if _t and _t not in _cands:
-                    _cands.append(_t)
-            _cands = [c for c in _cands if c.lower() not in search_q.lower()][:6]
-            if len(_cands) >= 2:
+        if q == q_input:
+            # 展覽會資料範圍有兩個或以上候選展會而問題冇指明邊個,
+            # 一律先俾選擇 (唔靠信心分級, 之前信心唔低就跳過揀選,
+            # AI 再失敗就剩返原文片段); 其他範圍信心低先揀。
+            _cand_names = [doc_display_name(_r["doc"]) for _r in results]
+            _cand_names += [(_h["entry"].splitlines() or [""])[0].strip()
+                            for _h in index_hits]
+            _cands = entity_candidates(search_q, _cand_names)
+            if needs_two_stage(_q_scope, search_q, _cands, _conf_level):
                 _scope_gate = True
                 st.markdown("**你問緊邊一個？揀咗我先針對嗰個範圍查，答得快啲準啲。**")
                 _qid2 = hashlib.md5(q.encode("utf-8")).hexdigest()[:8]
                 for _i, _cand in enumerate(_cands, 1):
                     if st.button(f"{_i}. {_cand}", key=f"scope_{_qid2}_{_i}"):
                         _docs = [r["doc"] for r in results
-                                 if doc_display_name(r["doc"]) == _cand]
+                                 if doc_display_name(r["doc"]) == _cand
+                                 or doc_display_name(r["doc"]).startswith(
+                                     _cand + "_")]
                         st.session_state["qa_pending"] = {
                             "question": q, "choices": _cands}
                         st.session_state["qa_resolved"] = {
@@ -1624,8 +1712,6 @@ if _show(1):
         st.markdown(T("ai_answer"))
         if _scope_gate:
             st.caption("揀咗範圍先作答，唔會估。")
-        elif not get_api_key():
-            st.caption("未設定 API key。去 Streamlit Settings > Secrets 加 OPENROUTER_API_KEY, 就可以用 AI 答。")
         else:
             # 後台摘要 memory 排最前: AI 先睇每份大文件嘅重點摘要,
             # 之後先係關鍵字段落、全部索引條目同對中條目全文 (完整性唔減)。
@@ -1654,7 +1740,10 @@ if _show(1):
                          for r in _picked[:8]]
             # 索引: 只送對中條目 (逐項列出先送全部)
             if _enum:
-                _entries = all_index_entries()
+                _entries = [e for e in all_index_entries()
+                            if doc_visible_to((e.splitlines() or [""])[0],
+                                              _real_depts,
+                                              privileged=_privileged)]
                 if _q_scope != "以上全部":
                     _entries = [e for e in _entries
                                 if classify_doc((e.splitlines() or [""])[0])
@@ -1698,6 +1787,8 @@ if _show(1):
                 _sf_cache[_sf_sig] = small_files
             _ctx_docs = {c["doc"] for c in contexts}
             for c in sorted((c for c in small_files if _rel(c) > 0
+                             and doc_visible_to(c["doc"], _real_depts,
+                                                privileged=_privileged)
                              and (_q_scope == "以上全部"
                                   or classify_doc(c["doc"]) == _q_scope)),
                             key=_rel, reverse=True):
@@ -1724,48 +1815,102 @@ if _show(1):
             if not contexts and order_matches.empty:
                 st.info("沒有資料可供 AI 參考，請嘗試使用關鍵字。")
             else:
+                # 快取鍵綁每張表版本 (唔用 sum, 避免唔同組合撞鍵);
+                # 開新單/改表 bump 版本後舊 AI 答案即刻失效。
+                _ai_key = (q + "|" + _lang + "|" + _q_scope + "|"
+                           + repr(tuple(sorted(_WS_VERSION.items()))))
                 cache = st.session_state.setdefault("ai_answer_cache", {})
+                _fb_cache = st.session_state.setdefault("_ai_fallback_cache", {})
                 if st.button(T("ask_again"), key=f"ai_reask_{q}"):
-                    cache.pop(q + "|" + _lang + "|" + _q_scope + "|" + str(sum(_WS_VERSION.values())), None)
+                    cache.pop(_ai_key, None)
+                    _fb_cache.pop(_ai_key, None)
                 _streamed = False
-                if q + "|" + _lang + "|" + _q_scope + "|" + str(sum(_WS_VERSION.values())) not in cache:
+                _ai_hit = _ai_key in cache
+                _ai_ms = 0
+                _fb_hit = _fb_cache.get(_ai_key)
+                if not _ai_hit and _fb_hit and _time.time() - _fb_hit[0] < 300:
+                    # 5 分鐘內失敗過: 用返降級片段, 唔好每次 rerun
+                    # 都再打供應商燒免費額度; 撳「再問一次」先重試。
+                    answer, err = _fb_hit[1], None
+                    _ai_hit = True
+                elif not _ai_hit:
                     _t_llm = _time.perf_counter()
-                    # 串流: 逐段出字, 唔使等成段答案生成先見到嘢
-                    try:
-                        with st.spinner("正在處理，請稍候…"):
-                            _ans = st.write_stream(ask_llm_stream(
-                                q, contexts, lang_override=LANGUAGES.get(_lang)))
-                        _streamed = True
+                    if not get_api_key():
+                        # 冇 key 都要俾檢索原文片段, 唔好淨係一句設定提示。
+                        _ans = build_retrieval_fallback(
+                            q, contexts, lang_override=LANGUAGES.get(_lang))
                         _err = None
-                        if isinstance(_ans, str) and _ans.startswith("⚠"):
-                            _err, _ans = _ans, None
-                            _streamed = False
-                    except Exception:
-                        _ans, _err = ask_llm(q, contexts, lang_override=LANGUAGES.get(_lang))
+                        st.caption("未設定 API key。去 Streamlit Settings > Secrets "
+                                   "加 OPENROUTER_API_KEY, 就可以用 AI 答。")
+                    else:
+                        # 串流: 逐段出字, 唔使等成段答案生成先見到嘢
+                        try:
+                            with st.spinner("正在處理，請稍候…"):
+                                _ans = st.write_stream(ask_llm_stream(
+                                    q, contexts, lang_override=LANGUAGES.get(_lang)))
+                            _streamed = True
+                            _err = None
+                            if isinstance(_ans, str) and _ans.startswith("⚠"):
+                                _err, _ans = _ans, None
+                                _streamed = False
+                        except Exception:
+                            _ans, _err = ask_llm(q, contexts, lang_override=LANGUAGES.get(_lang))
+                    _ai_ms = int((_time.perf_counter() - _t_llm) * 1000)
                     _log_action("查詢計時",
-                                f"模型 {int((_time.perf_counter()-_t_llm)*1000)}ms"
-                                f" 段數{len(contexts)}")
+                                f"模型 {_ai_ms}ms 段數{len(contexts)}")
                     try:
                         from perf_tools import record as _perf_rec3
-                        _perf_rec3("ai", ok=not _err)
+                        _perf_rec3("ai", ok=not _err
+                                   and not is_retrieval_fallback(_ans))
                     except Exception:
                         pass
-                    if True:
-                        _res_retry = st.session_state.get("qa_resolved") or {}
-                        if (not _err and q != q_input and _res_retry.get("choice")
-                                and is_incomplete_answer(_ans, _res_retry.get("question", ""), _res_retry["choice"])):
-                            # 揀完淨係答個名/問日期冇日期: 重問一次, 都唔得就
-                            # 明確講搵唔到, 唔好俾個名加錯圖當答案。
-                            _ans2, _err2 = ask_llm(
-                                build_retry_question(_res_retry.get("question", ""), _res_retry["choice"]),
-                                contexts, lang_override=LANGUAGES.get(_lang))
-                            if not _err2 and not is_incomplete_answer(
-                                    _ans2, _res_retry.get("question", ""), _res_retry["choice"]):
-                                _ans = _ans2
-                            else:
-                                _ans = not_found_message(_res_retry.get("question", ""), _res_retry["choice"])
-                        cache[q + "|" + _lang + "|" + _q_scope + "|" + str(sum(_WS_VERSION.values()))] = (_ans, _err)
-                answer, err = cache[q + "|" + _lang + "|" + _q_scope + "|" + str(sum(_WS_VERSION.values()))]
+                    _res_retry = st.session_state.get("qa_resolved") or {}
+                    if (not _err and not is_retrieval_fallback(_ans)
+                            and q != q_input and _res_retry.get("choice")
+                            and is_incomplete_answer(_ans, _res_retry.get("question", ""), _res_retry["choice"])):
+                        # 揀完淨係答個名/問日期冇日期: 重問一次, 都唔得就
+                        # 明確講搵唔到, 唔好俾個名加錯圖當答案。
+                        # AI 已失敗降級就唔好再重問燒額度。
+                        _ans2, _err2 = ask_llm(
+                            build_retry_question(_res_retry.get("question", ""), _res_retry["choice"]),
+                            contexts, lang_override=LANGUAGES.get(_lang))
+                        if (not _err2 and not is_retrieval_fallback(_ans2)
+                                and not is_incomplete_answer(
+                                    _ans2, _res_retry.get("question", ""), _res_retry["choice"])):
+                            _ans = _ans2
+                        else:
+                            _ans = not_found_message(_res_retry.get("question", ""), _res_retry["choice"])
+                    # 失敗降級答案唔入快取: 供應商恢復/冷卻完之後,
+                    # 同一條問題要俾機會真 AI 答, 唔好永遠顯示舊片段。
+                    if not _err and not is_retrieval_fallback(_ans):
+                        cache[_ai_key] = (_ans, _err)
+                        _fb_cache.pop(_ai_key, None)
+                    elif is_retrieval_fallback(_ans):
+                        _fb_cache[_ai_key] = (_time.time(), _ans)
+                    answer, err = _ans, _err
+                else:
+                    answer, err = cache[_ai_key]
+                st.caption(f"耗時 {_ai_ms} ms · "
+                           + ("快取命中" if _ai_hit
+                              else "快取未命中（即時生成/檢索）"))
+                if _is_admin and is_retrieval_fallback(answer):
+                    _diag = diagnose_llm_config()
+                    _lf = _diag.get("last_failure") or {}
+                    st.caption(
+                        "管理員診斷：key "
+                        + ("已設定" if _diag["key_configured"] else "未設定")
+                        + ("（格式正常）" if _diag["key_format_ok"]
+                           else "（格式異常，檢查係咪貼錯 key）"
+                           if _diag["key_configured"] else "")
+                        + f"；模型 {', '.join(_diag['models'])}"
+                        + f"；零保留路由 {_diag['provider_prefs']}"
+                        + (f"；上次失敗 {_lf.get('category')}"
+                           f"（model={_lf.get('model')}, "
+                           f"status={_lf.get('status')}, "
+                           f"attempts={_lf.get('attempts')}, "
+                           f"{_lf.get('elapsed_ms')}ms）" if _lf else "")
+                        + (f"；冷卻中 {_diag['cooldown_remaining_s']}s"
+                           if _diag["cooldown_remaining_s"] else ""))
                 if err:
                     st.warning(err)
                 else:
@@ -2645,11 +2790,53 @@ if _show(7):
                     except Exception as _e:
                         st.error(str(_e))
             if _d == "Sales":
-                # 明細欄同項目名稱係必需欄: 選擇器/表格/表單同一套, 唔可以唔見
+                # 必需欄補齊（包 Payment due/Currency/Invoice Date 等）:
+                # 上載表缺欄嗰陣表單冇嗰格填，填咗都存唔入（到期日未保存）。
+                # 選擇器/表格/表單同一套欄位, 唔可以唔見。
                 st.session_state[_key] = ensure_workbench(ensure_columns(
                     st.session_state[_key],
-                    ["General description", "Item", "Description",
-                     "Unit Price", "Qty", "Amt", "項目名稱"]))
+                    _dept_pages["Sales"][1] + ["項目名稱"]))
+                # 列表金額唔好出 0: Amt 空白/0 但明細合計或數量×單價有數，
+                # 回填快取顯示（真源明細唔郁，儲存嗰陣一齊存返）。
+                _amt_zero = [i for i, r in enumerate(
+                    st.session_state[_key].to_dict("records"))
+                    if not _safe_num(r.get("Amt"))]
+                if _amt_zero:
+                    try:
+                        from order_lines import (lines_by_tx as _lmap_amt,
+                                                 lines_total as _lt_amt,
+                                                 meaningful_lines as _ml_amt)
+                        _lmap = _lmap_amt(lines_df().to_dict("records"))
+                    except Exception:
+                        _lmap = {}
+                    _df_amt = st.session_state[_key]
+                    for _i in _amt_zero:
+                        _r = _df_amt.iloc[_i].to_dict()
+                        _calc = _lt_amt(_ml_amt(
+                            _lmap.get(str(_r.get(TX_ID) or "").strip(), []))) \
+                            or round(_safe_num(_r.get("Qty")) *
+                                     _safe_num(_r.get("Unit Price")), 2)
+                        if _calc:
+                            _df_amt.iloc[_i, _df_amt.columns.get_loc("Amt")] = \
+                                f"{_calc:,.2f}"
+                    st.session_state[_key] = _df_amt
+            if _d == "Sales棺材":
+                st.session_state[_key] = ensure_workbench(ensure_columns(
+                    st.session_state[_key],
+                    _dept_pages["Sales棺材"][1] + ["項目名稱",
+                                                   "單價（自動）", "總額（自動）"]))
+                # 總額半形/全形括號欄同步，邊邊有數列表都唔出 0
+                _df_c = st.session_state[_key]
+                for _i, _r in enumerate(_df_c.to_dict("records")):
+                    _half = _safe_num(_r.get("總額(自動)"))
+                    _full = _safe_num(_r.get("總額（自動）"))
+                    if _half and not _full:
+                        _df_c.iloc[_i, _df_c.columns.get_loc("總額（自動）")] = \
+                            f"{_half:,.2f}"
+                    elif _full and not _half:
+                        _df_c.iloc[_i, _df_c.columns.get_loc("總額(自動)")] = \
+                            f"{_full:,.2f}"
+                st.session_state[_key] = _df_c
             if _d in ("Sales", "Sales棺材") and len(st.session_state[_key]):
                 from pivot_tools import enrich_payment as _enrich_wb
                 _enriched = _enrich_wb(st.session_state[_key],
@@ -2905,18 +3092,82 @@ if _show(7):
                     # 篩選後嘅位置要對返原表行號
                     _pos = int(_sel_rows[0])
                     st.session_state[f"clicked_row_{_d}"] = int(_visible_idx[_pos]) + 1 if _pos < len(_visible_idx) else _pos + 1
-            if _fin_report and _trash_clicked and st.session_state.get(f"clicked_row_{_d}"):
-                _del_idx = int(st.session_state[f"clicked_row_{_d}"]) - 1
-                if 0 <= _del_idx < len(st.session_state[_key]):
-                    _del_tx = str(st.session_state[_key].iloc[_del_idx].get(TX_ID, "") or "")
-                    st.session_state[_key] = ensure_workbench(
-                        st.session_state[_key].drop(st.session_state[_key].index[_del_idx]).reset_index(drop=True))
-                    _ = _drive_worksheet("save_worksheet", _d, st.session_state[_key].to_csv(index=False))
-                    if _d == "Sales" and _del_tx:
-                        delete_order_lines(_del_tx)
-                    _log_action(f"{_d} 刪除一行", f"第 {_del_idx + 1} 行")
-                    st.session_state.pop(f"clicked_row_{_d}", None)
-                    st.success("已刪除嗰一行"); st.rerun()
+            if _fin_report and _trash_clicked:
+                if not st.session_state.get(f"clicked_row_{_d}"):
+                    st.warning("先㩒表格揀一行，再撳刪除。")
+                else:
+                    _del_idx = int(st.session_state[f"clicked_row_{_d}"]) - 1
+                    if 0 <= _del_idx < len(st.session_state[_key]):
+                        st.session_state[f"pending_delete_{_d}"] = str(
+                            st.session_state[_key].iloc[_del_idx].get(TX_ID, "") or "")
+            # 刪除訂單/一行：兩步確認 + 權限再驗 + audit 連明細，唔一撳即刪
+            _pending_tx = st.session_state.get(f"pending_delete_{_d}")
+            if _fin_report and _pending_tx:
+                from order_lines import (can_delete_order as _can_del,
+                                         delete_order_audit as _del_audit,
+                                         delete_order_rows as _del_rows)
+                _del_match = [i for i, r in enumerate(
+                    st.session_state[_key].to_dict("records"))
+                    if str(r.get(TX_ID) or "").strip() == str(_pending_tx).strip()]
+                if not _del_match:
+                    st.session_state.pop(f"pending_delete_{_d}", None)
+                else:
+                    _del_row = st.session_state[_key].iloc[_del_match[0]].to_dict()
+                    _del_lines_n = 0
+                    if _d == "Sales":
+                        _del_lines_n = len([r for r in lines_df().to_dict("records")
+                                            if str(r.get("訂單Transaction ID") or "").strip()
+                                            == str(_pending_tx).strip()])
+                    _del_label = "訂單" if _d in ("Sales", "Sales棺材") else "一行"
+                    st.warning(
+                        f"確認刪除呢張{_del_label}？"
+                        + _del_audit(_d, _del_row, [{}] * _del_lines_n)
+                        + "。刪除後表頭同明細一齊刪，唔可以復原。")
+                    _dc1, _dc2, _dc3 = st.columns([2, 1, 1])
+                    _del_confirm = _dc1.checkbox(
+                        "我確認刪除，明白唔可以復原",
+                        key=f"del_confirm_{_d}_{_pending_tx}")
+                    if _dc2.button(f"確認刪除{_del_label}",
+                                   key=f"del_go_{_d}_{_pending_tx}",
+                                   disabled=not _del_confirm):
+                        if not _can_del(_dept_perm(_dept_view)
+                                        if _d in ("Sales", "Sales棺材") else
+                                        ("可編輯" if _can_edit_dept else "只讀"),
+                                        _is_admin):
+                            st.error("你冇呢個部門嘅可編輯權限，唔可以刪除訂單。")
+                        else:
+                            _kept, _kept_lines, _deleted, _deleted_lines = \
+                                _del_rows(st.session_state[_key].to_dict("records"),
+                                          lines_df().to_dict("records")
+                                          if _d == "Sales" else [],
+                                          _pending_tx)
+                            if _deleted is None:
+                                st.error("搵唔到呢張訂單，未刪除。")
+                            else:
+                                st.session_state[_key] = ensure_workbench(
+                                    pd.DataFrame(_kept,
+                                                 columns=st.session_state[_key].columns))
+                                _save_res = _drive_worksheet(
+                                    "save_worksheet", _d,
+                                    st.session_state[_key].to_csv(index=False))
+                                if _d == "Sales":
+                                    save_lines(pd.DataFrame(
+                                        _kept_lines,
+                                        columns=lines_df().columns))
+                                _log_action(f"{_d} 刪除{_del_label}",
+                                            _del_audit(_d, _deleted, _deleted_lines))
+                                st.session_state.pop(f"pending_delete_{_d}", None)
+                                st.session_state.pop(f"clicked_row_{_d}", None)
+                                if _save_res and _save_res.get("ok"):
+                                    st.success(f"已刪除{_del_label}（連明細 "
+                                               f"{len(_deleted_lines)} 行）")
+                                else:
+                                    st.warning("已喺畫面刪除，但未確認存入 Drive，"
+                                               "請再儲存一次。")
+                                st.rerun()
+                    if _dc3.button("取消刪除", key=f"del_cancel_{_d}_{_pending_tx}"):
+                        st.session_state.pop(f"pending_delete_{_d}", None)
+                        st.rerun()
             if _fin_report and _copy_clicked:
                 if not st.session_state.get(f"clicked_row_{_d}"):
                     st.warning("先㩒表格揀一行，再撳複製成行。")
@@ -3046,10 +3297,14 @@ if _show(7):
                             "Sales": ["Invoice Date","Customer","Sub","Attn","Tel","Email","Address","Address 2","Country","Delivery Attn","Delivery Address","Invoice No.","Delivery Note No.","PO No.","General description","Item","Description","Unit Price","Qty","Amt","Currency","Payment due","Paid date","Paid Amount","Status"],
                             "Sales棺材": ["訂購日期","客戶","Sub","聯絡人","電話","款式","箱形","尺寸","把手","瞻仰鏡架","名牌","襯布","棺材保護套","數量","單價(自動)","單價（自動）","總額(自動)","總額（自動）","先人名字","轉運站/送貨","中轉站","送貨地址","送貨日期","時間","提貨日期","Date of INV","INV NO.","生產單編號","Remarks","Paid"],
                         }.get(_d, [])
-                        _sel_cust = st.session_state.get(f"vedit_{_d}_{_vmode}_{_row_idx}_Customer") or st.session_state.get(f"vedit_{_d}_{_vmode}_{_row_idx}_客戶") or ""
+                        # widget key 綁 Transaction ID：排序/刪除後同一行號換咗
+                        # 另一張單，舊值（尤其到期日）唔會黐住新單儲存。
+                        _row_tx = "" if _vmode == "新增" or not len(_edited) else str(_edited.iloc[int(_row_idx)].get(TX_ID, "") or "")
+                        _vk_base = f"vedit_{_d}_{_vmode}_{_row_idx}_{_row_tx}"
+                        _sel_cust = st.session_state.get(f"{_vk_base}_Customer") or st.session_state.get(f"{_vk_base}_客戶") or ""
                         _stored_sub = "" if _vmode == "新增" or not len(_edited) or "Sub" not in _edited.columns else str(_edited.iloc[int(_row_idx)]["Sub"]).strip()
                         if _stored_sub in ("None","nan","NaT"): _stored_sub = ""
-                        _sel_sub = st.session_state.get(f"vedit_{_d}_{_vmode}_{_row_idx}_Sub") or _stored_sub
+                        _sel_sub = st.session_state.get(f"{_vk_base}_Sub") or _stored_sub
                         _crm_rows_v = st.session_state["dept_CRM"].to_dict("records") if "dept_CRM" in st.session_state else []
                         _crm_match = {}
                         for _r in _crm_rows_v:
@@ -3077,7 +3332,11 @@ if _show(7):
                         _grouped = {c for cols in _FIN_GROUPS.values() for c in cols}
                         _groups_done = set()
                         _crm_hide = set(st.session_state.get("crm_hide_cols", [])) if _d == "CRM" else set()
-                        for _c in [c for c in _edited.columns if c not in _crm_hide]:
+                        # 表單欄序跟 _ORDER（到期日等唔好跌去表尾搵唔到），其餘欄跟後
+                        _form_cols = [c for c in _ORDER if c in _edited.columns] + \
+                            [c for c in _edited.columns
+                             if c not in _ORDER and c not in _crm_hide]
+                        for _c in _form_cols:
                             _cur = "" if _vmode == "新增" or not len(_edited) else str(_edited.iloc[int(_row_idx)][_c])
                             if _autofill and _c in _field_src:
                                 _cur = str(_crm_match.get(_field_src[_c]) or "")
@@ -3086,7 +3345,7 @@ if _show(7):
                                 # 管理欄/結餘同表格同一套欄位顯示, 只讀唔改
                                 _vals[_c] = _cur
                                 st.text_input(_col_label(_c), value=_cur,
-                                              key=f"vedit_ro_{_d}_{_vmode}_{_row_idx}_{_c}",
+                                              key=f"vedit_ro_{_vk_base}_{_c}",
                                               disabled=True)
                                 continue
                             if _d == "Sales" and _c in ("Item", "Description", "Unit Price", "Qty", "Amt"):
@@ -3102,7 +3361,7 @@ if _show(7):
                                     if _vmode == "修改" else "未付"
                                 _vals[_c] = _derived
                                 st.text_input("付款狀態（自動）", value=_derived,
-                                              key=f"vedit_ro_{_d}_{_vmode}_{_row_idx}_{_c}",
+                                              key=f"vedit_ro_{_vk_base}_{_c}",
                                               disabled=True)
                                 continue
                             if _c in _grouped:
@@ -3126,7 +3385,7 @@ if _show(7):
                                                           key=f"fingroup_amt_{_vmode}_{_row_idx}_{_gname}_{_pick}")
                                     _vals[_pick] = _amt
                                 continue
-                            _vk = f"vedit_{_d}_{_vmode}_{_row_idx}_{_c}_{_sel_sub}" if _c in _field_src else f"vedit_{_d}_{_vmode}_{_row_idx}_{_c}"
+                            _vk = f"{_vk_base}_{_c}_{_sel_sub}" if _c in _field_src else f"{_vk_base}_{_c}"
                             if _c == "Sub" and _d in ("Sales","Sales棺材"):
                                 if st.session_state.get(_vk) not in _sub_opts:
                                     st.session_state[_vk] = _cur if _cur in _sub_opts else ""
@@ -3142,8 +3401,16 @@ if _show(7):
                                 _vals[_c] = st.selectbox(_col_label(_c), _opts, index=_opts.index(_cur) if _cur in _opts else 0, key=_vk)
                             elif any(k in str(_c).lower() for k in ("date","日期","due")):
                                 _dv = pd.to_datetime(_cur, errors="coerce")
-                                _picked = clearable_date_input(st, st, _col_label(_c), value=None if pd.isna(_dv) else _dv.date(), key=_vk)
-                                _vals[_c] = _picked.isoformat() if _picked else ""
+                                if _c == "Payment due" and _cur.strip() and pd.isna(_dv):
+                                    # 到期欄存緊條款文字（如「30日」）唔係日期:
+                                    # 用文字格原樣保留/編輯，唔好俾日期格解析唔到就清空未保存。
+                                    # 想改做真日期就直接打 YYYY-MM-DD。
+                                    _vals[_c] = st.text_input(
+                                        _col_label(_c) + "（日期或條款，如 30日）",
+                                        value=_cur, key=_vk + "_terms")
+                                else:
+                                    _picked = clearable_date_input(st, st, _col_label(_c), value=None if pd.isna(_dv) else _dv.date(), key=_vk)
+                                    _vals[_c] = _picked.isoformat() if _picked else ""
                             elif _d == "Sales棺材" and _c in ("單價(自動)","總額(自動)","單價（自動）","總額（自動）"):
                                 # 上載 CSV 欄名可能係全形括號, 半形/全形都要認, 唔係計價格會空白
                                 _u,_t,_w = casket_total(_vals)
@@ -3157,6 +3424,7 @@ if _show(7):
                         _merged_siblings = False
                         if _d == "Sales":
                             from order_lines import (collect_order_lines as _collect2,
+                                                     is_blank_line as _is_blank2,
                                                      lines_total as _lt2, normalize_line as _nl2)
                             st.markdown("**訂單明細（每行一個 description，自己價錢）**")
                             st.caption("自由打 description，填數量同單價，金額自動計；加行／刪行喺表入面做。訂單總額 = 明細合計，唔使再打 total。")
@@ -3189,10 +3457,10 @@ if _show(7):
                                     "Unit Price": st.column_config.NumberColumn("單價", min_value=0),
                                     "Amt": st.column_config.NumberColumn("金額（自動）"),
                                 }, disabled=(["Amt"] if _can_edit_dept else True))
+                            # 空白行/「其他 0.00」佔位行唔計入合計，唔好覆寫訂單金額
                             _line_records = [_nl2(r, i + 1) for i, r in enumerate(
                                 _edited_lines.fillna("").to_dict("records"))
-                                if str(r.get("Description") or "").strip()
-                                or _safe_num(r.get("Unit Price"))]
+                                if not _is_blank2(r)]
                             if not _line_records:
                                 _line_records = [_nl2({"Description": "其他", "Qty": 1,
                                                        "Unit Price": _safe_num(_vals.get("Amt"))}, 1)]
@@ -3235,6 +3503,14 @@ if _show(7):
                                         if k.startswith("lines_新增_")]:
                                 st.session_state.pop(_lk, None)
                             st.success("已儲存"); st.rerun()
+                        if _d in ("Sales", "Sales棺材") and _vmode == "修改" \
+                                and len(_edited) and _can_edit_dept:
+                            if st.button("🗑️ 刪除呢張訂單（連明細）",
+                                         key=f"vdel_{_d}_{_row_tx}"):
+                                st.session_state[f"pending_delete_{_d}"] = _row_tx
+                                st.rerun()
+                            st.caption("撳刪除後會喺上面表格下出確認面板，"
+                                       "剔確認先真刪，audit 會記錄單號/客戶/金額/明細行數。")
             if _d in ("Sales", "Sales棺材") and len(_edited):
                 st.markdown("**" + _ui("gen_docs") + "**")
                 _inv_key = "Invoice No." if _d == "Sales" else "INV NO."
@@ -3718,7 +3994,8 @@ if _show(6):
         _dash_tables = {t: load_dept_df(t) for t in _pv_tables}
         _dash = _build_dash(_dash_tables, _date_cls.today())
         st.caption(f"訂單 {_dash['order_count']} 張｜客戶 {_dash['customer_count']} 個｜"
-                   f"平均訂單 HK${_dash['avg_order']:,.0f}｜逾期 = 未付且過付款到期日（冇到期日按開單＋30日）")
+                   f"平均訂單 HK${_dash['avg_order']:,.0f}")
+        st.caption(_dash.get("basis", ""))
         for _row_start in (0, 4):
             _kcols = st.columns(4)
             for _kcol, (_klabel, _kval, _kdelta, _kunit) in zip(
@@ -4725,6 +5002,7 @@ try:
                 "pending_folder", "qa_pending", "qa_resolved",
                 "_last_logged_query", "_log_cache", "_log_cache_sig",
                 "ai_answer_cache", "orders_df", "company_package",
+                "query_submitted_state",
                 "_conf_indexed", "seeded_knowledge", "demo_store"):
             continue
         if _k.startswith(("dept_", "att_cache_", "attachments_", "drive_loaded_")):

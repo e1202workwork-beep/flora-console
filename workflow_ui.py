@@ -40,9 +40,33 @@ DATE_COLS = {"申請日期", "PO日期", "收貨日期", "付款日期", "要求
 READONLY_COLS = {"流程狀態", "申請金額", "應付金額", "差額待下批"}
 
 
+def _ensure_sheet_cols(ctx, name, df):
+    """補齊呢張表應有欄位（唔刪用戶自加欄）。
+    session 入面可能係舊版 schema / 上載取代後嘅子集表 / 其他頁
+    load_dept_df 先載入嘅表，缺衍生欄（申請金額/流程狀態等）嗰陣
+    直接 df.columns.get_loc(c) 會 KeyError，要喺用之前補返。"""
+    import pandas as _pd
+    if df is None or not isinstance(df, _pd.DataFrame):
+        df = _pd.DataFrame(columns=SHEETS.get(name, []))
+    df = df.loc[:, ~df.columns.duplicated()].copy()
+    for c in SHEETS.get(name, []):
+        if c not in df.columns:
+            df[c] = ""
+    return ctx["ensure"](df)
+
+
+def _set_cell(df, idx, col, value):
+    if col not in df.columns:
+        df[col] = ""
+    df.iloc[idx, df.columns.get_loc(col)] = value
+
+
 def load_sheet(ctx, name):
     st, pd = ctx["st"], ctx["pd"]
     key = f"dept_{name}"
+    if not isinstance(st.session_state.get(key), pd.DataFrame):
+        st.session_state.pop(key, None)
+        st.session_state.pop(f"drive_loaded_{name}", None)
     if key not in st.session_state or st.session_state.get(f"drive_loaded_{name}") is not True:
         st.session_state[f"drive_loaded_{name}"] = True
         drive = ctx["drive"]("get_worksheet", name)
@@ -51,10 +75,11 @@ def load_sheet(ctx, name):
             df = pd.read_csv(io.StringIO(drive["csv"]), dtype=str).fillna("")
         else:
             df = pd.DataFrame(columns=SHEETS[name])
-        for c in SHEETS[name]:
-            if c not in df.columns:
-                df[c] = ""
-        st.session_state[key] = ctx["ensure"](df)
+        st.session_state[key] = _ensure_sheet_cols(ctx, name, df)
+    else:
+        # 已載入都要再補欄：舊 session / 其他頁改過張表都唔可以缺欄爆 KeyError
+        st.session_state[key] = _ensure_sheet_cols(
+            ctx, name, st.session_state[key])
     return st.session_state[key]
 
 
@@ -145,29 +170,32 @@ def _edit_expander(ctx, name, df, idx, cols, can_edit, refresh=None):
     if idx is None or not can_edit:
         return
     with st.expander("修改詳情（垂直填寫，改完撳儲存）", expanded=False):
+        # widget key 綁 Transaction ID，唔淨係行號：排序/刪除後同一行號
+        # 換咗另一筆，舊 widget 值（尤其到期日）唔會黐住新嗰筆儲存。
+        _tx = s(df.iloc[idx].get("Transaction ID")) or str(idx)
         # 同表格同一套欄位: 管理欄都顯示（只讀）
         for c in ("No.", "Transaction ID", "Attachment"):
             if c in df.columns:
                 st.text_input(c, value=s(df.iloc[idx].get(c)),
-                              key=f"wf_edit_ro_{name}_{idx}_{c}", disabled=True)
+                              key=f"wf_edit_ro_{name}_{_tx}_{c}", disabled=True)
         vals = {}
         for c in cols:
             vals[c] = _field(ctx, c, s(df.iloc[idx].get(c)),
-                             f"wf_edit_{name}_{idx}_{c}")
+                             f"wf_edit_{name}_{_tx}_{c}")
         c1, c2 = st.columns(2)
-        if c1.button("儲存修改", key=f"wf_save_{name}_{idx}"):
+        if c1.button("儲存修改", key=f"wf_save_{name}_{_tx}"):
             for c, v in vals.items():
                 if c not in READONLY_COLS:
-                    df.iloc[idx, df.columns.get_loc(c)] = v
+                    _set_cell(df, idx, c, v)
             if refresh:
                 row = refresh(df.iloc[idx].to_dict())
                 for c in cols:
                     if c in row:
-                        df.iloc[idx, df.columns.get_loc(c)] = row[c]
+                        _set_cell(df, idx, c, row[c])
             save_sheet(ctx, name, df, f"{name} 修改一筆")
             st.success("已儲存")
             st.rerun()
-        if c2.button("📋 複製成行", key=f"wf_copy_{name}_{idx}"):
+        if c2.button("📋 複製成行", key=f"wf_copy_{name}_{_tx}"):
             copied, new_idx = ctx["duplicate"](df, idx)
             if new_idx >= 0:
                 save_sheet(ctx, name, copied, f"{name} 複製成行")
@@ -187,11 +215,19 @@ def _add_expander(ctx, name, df, cols, defaults, can_edit, refresh=None):
             vals[c] = _field(ctx, c, defaults.get(c, ""),
                              f"wf_add_{name}_{c}")
         if st.button("儲存新增", key=f"wf_addbtn_{name}"):
+            # defaults 入面唔喺表單欄嘅值（續約決定/需要Quotation/付款方式等）
+            # 都要存入，唔好靜靜雞唔見。
+            for _k, _v in (defaults or {}).items():
+                vals.setdefault(_k, _v)
             if refresh:
                 vals = refresh(vals)
             new = ctx["ensure"](pd.concat([df, pd.DataFrame([vals])],
                                            ignore_index=True))
             save_sheet(ctx, name, new, f"{name} 新增一筆")
+            # 清走新增表單 widget 值，下一筆唔好黐住上一筆嘅到期日等欄位
+            for _k in [k for k in list(st.session_state.keys())
+                       if k.startswith(f"wf_add_{name}_")]:
+                st.session_state.pop(_k, None)
             st.success("已新增")
             st.rerun()
 
@@ -224,12 +260,12 @@ def _apply(ctx, name, df, idx, updates, action, refresh=None):
     for c, v in updates.items():
         if c not in df.columns:
             df[c] = ""
-        df.iloc[idx, df.columns.get_loc(c)] = v
+        _set_cell(df, idx, c, v)
     if refresh:
         row = refresh(df.iloc[idx].to_dict())
         for c, v in row.items():
             if c in df.columns:
-                df.iloc[idx, df.columns.get_loc(c)] = v
+                _set_cell(df, idx, c, v)
     save_sheet(ctx, name, df, action)
     st.success(action + " — 已儲存")
     st.rerun()
@@ -263,7 +299,7 @@ def _attachments(ctx, name, df, idx, can_edit, label):
                     names = [n.strip() for n in
                              s(row.get("Attachment")).split(";") if n.strip()]
                     names += [f.name for f in fresh if f.name not in names]
-                    df.iloc[idx, df.columns.get_loc("Attachment")] = "; ".join(names)
+                    _set_cell(df, idx, "Attachment", "; ".join(names))
                     save_sheet(ctx, name, df, f"{name} 上載附件")
                     st.success("已上載附件，跟住呢一筆紀錄。")
                     st.rerun()
@@ -277,7 +313,7 @@ def render_inbound(ctx):
     for i, r in enumerate(df.to_dict("records")):
         row = refresh_inbound(dict(r))
         for c in ("申請金額", "應付金額", "差額待下批", "流程狀態"):
-            df.iloc[i, df.columns.get_loc(c)] = row.get(c, "")
+            _set_cell(df, i, c, row.get(c, ""))
     st.subheader("Procurement — 入貨流程")
     st.caption("申請 → 老闆批核 → PO → Supplier Invoice → 收貨確認（全部/部分）"
                "→ 部門 Head 批核 → 老闆批核付款 → Finance 待付款")
@@ -311,7 +347,8 @@ def render_inbound(ctx):
                         st.error("請填寫不批核理由，申請人先知點改再交。")
                     else:
                         _apply(ctx, name, df, idx,
-                               {"老闆批核": "不批核", "批核理由": _reason.strip()},
+                               {"老闆批核": "不批核", "批核理由": _reason.strip(),
+                                "批核人/日期": f"{ctx['email']()} {today()}"},
                                "入貨老闆不批核", refresh_inbound)
             else:
                 st.caption("等老闆（管理員帳戶）批核，先可以落 PO。")
@@ -379,7 +416,9 @@ def render_inbound(ctx):
                        + (f"，差額待下批 {diff}" if diff else ""))
             if recv_edit:
                 if st.button(f"{recv_dept} Head 批核找錢", key="in_head_ok"):
-                    _apply(ctx, name, df, idx, {"部門Head批核": "已批核"},
+                    _apply(ctx, name, df, idx,
+                           {"部門Head批核": "已批核",
+                            "部門Head批核人/日期": f"{ctx['email']()} {today()}"},
                            "入貨部門Head批核", refresh_inbound)
             else:
                 st.caption(f"等 {recv_dept} Head 批核。")
@@ -395,7 +434,9 @@ def render_inbound(ctx):
                                         value=s(row.get("付款到期/里程碑")))
                     if st.form_submit_button("老闆批核付款（去 Finance 待付款）"):
                         _apply(ctx, name, df, idx,
-                               {"老闆付款批核": "已批核", "付款方式": terms,
+                               {"老闆付款批核": "已批核",
+                                "老闆付款批核人/日期": f"{ctx['email']()} {today()}",
+                                "付款方式": terms,
                                 "付款到期/里程碑": due.strip()},
                                "入貨老闆批核付款", refresh_inbound)
             else:
@@ -408,7 +449,8 @@ def render_inbound(ctx):
         "老闆批核", "批核人/日期", "PO編號", "PO日期", "Supplier Invoice No.",
         "Invoice金額", "收貨日期", "收貨數量", "收貨狀態", "應付金額",
         "差額待下批", "改單方式", "Revised/Credit Note No.", "部門Head批核",
-        "老闆付款批核", "付款日期", "流程狀態")],
+        "部門Head批核人/日期", "老闆付款批核", "老闆付款批核人/日期",
+        "付款日期", "流程狀態")],
         {"申請日期": today(), "申請人": ctx["email"](), "貨幣": "HKD",
          "收貨部門": "Admin", "付款方式": "即時"}, proc_edit, refresh_inbound)
     _csv_tools(ctx, name, df, proc_edit)
@@ -426,7 +468,7 @@ def render_outbound(ctx):
     name = "Procurement出貨"
     df = load_sheet(ctx, name)
     for i, r in enumerate(df.to_dict("records")):
-        df.iloc[i, df.columns.get_loc("流程狀態")] = outbound_status(r)
+        _set_cell(df, i, "流程狀態", outbound_status(r))
     st.subheader("Procurement — 出貨備貨")
     st.caption("Sales 大單喺度建立備貨/出貨通知，同入貨分開跟進。")
     rows = _rows(df)
@@ -493,7 +535,7 @@ def render_onboard(ctx, admin_view=False):
     name = "HR入職"
     df = load_sheet(ctx, name)
     for i, r in enumerate(df.to_dict("records")):
-        df.iloc[i, df.columns.get_loc("流程狀態")] = onboard_status(r)
+        _set_cell(df, i, "流程狀態", onboard_status(r))
     hr_edit = ctx["dept_perm"]("HR") == "可編輯" or ctx["admin"]
     hr_view = ctx["dept_perm"]("HR") != "無" or ctx["admin"]
     admin_edit = ctx["dept_perm"]("Admin") == "可編輯" or ctx["admin"]
@@ -592,7 +634,7 @@ def render_contracts(ctx, quotation_view=False):
     name = "Admin合約"
     df = load_sheet(ctx, name)
     for i, r in enumerate(df.to_dict("records")):
-        df.iloc[i, df.columns.get_loc("流程狀態")] = contract_status(r)
+        _set_cell(df, i, "流程狀態", contract_status(r))
     admin_edit = ctx["dept_perm"]("Admin") == "可編輯" or ctx["admin"]
     proc_edit = ctx["dept_perm"]("Procurement") == "可編輯" or ctx["admin"]
     rows = _rows(df)
@@ -677,6 +719,7 @@ def render_contracts(ctx, quotation_view=False):
                     if st.form_submit_button("Admin Review 完成（交老闆 Approval）"):
                         _apply(ctx, name, df, idx,
                                {"Admin Review": "已Review",
+                                "Admin Review人/日期": f"{ctx['email']()} {today()}",
                                 "應付金額": amt.strip()},
                                "合約Admin Review")
             if status == "待老闆Approval":
@@ -692,6 +735,7 @@ def render_contracts(ctx, quotation_view=False):
                         if st.form_submit_button("老闆 Approval（去 Finance 待付款）"):
                             _apply(ctx, name, df, idx,
                                    {"老闆Approval": "已批核",
+                                    "老闆Approval人/日期": f"{ctx['email']()} {today()}",
                                     "付款方式": terms,
                                     "付款到期/里程碑": due.strip()},
                                    "合約老闆Approval")

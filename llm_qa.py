@@ -1,14 +1,8 @@
-"""LLM 問答: 用意思答問題, 唔係逐隻字對。
-只將最相關嗰幾段 + 問題送去模型, 唔會成份 PDF 塞入去。
-API key 一定要放喺 Streamlit Secrets, 唔好放喺 repo。
-支援五個 provider (按順序試):
-- OpenRouter: OPENROUTER_API_KEY, 免費模型 (逐個試 deepseek-r1 / qwen-2.5-7b / llama-3.2-3b / gemma-3-4b, 唔使俾錢, 香港用到)
-- Groq: GROQ_API_KEY, 模型 llama-3.3-70b-versatile (免費額度, 香港用到)
-- DeepSeek: DEEPSEEK_API_KEY, 模型 deepseek-chat (香港用到, 好平)
-- OpenAI: OPENAI_API_KEY, 模型 gpt-4o-mini
-- Gemini: GEMINI_API_KEY, 模型 gemini-2.0-flash (Google AI Studio 唔支援香港)
-冇 key 嗰陣, 呢個模組唔會被呼叫, app 照常做關鍵字搜尋。
-"""
+"""AI 問答：只把最相關的檢索段落連同問題送往模型，不傳送整份文件。
+只使用 OpenRouter 免費型號，並以零保留及不收集資料的私隱路由呼叫；
+API key 存放於 Streamlit Secrets（OPENROUTER_API_KEY），不寫入程式碼。
+生成失敗時降級呈列檢索原文，失敗分類記錄於 LAST_LLM_FAILURE 及日誌，
+不記錄 key、問題或資料內容。"""
 import os
 import threading
 
@@ -180,37 +174,216 @@ def verify_citations(answer, contexts):
 
 
 def _get_secret(name):
+    """讀取設定值：先 Streamlit Secrets，後環境變數。
+    去除首尾空白及誤貼的引號；空值視為未設定。永不記錄設定值本身。"""
+    value = None
     try:
         import streamlit as st
-        v = st.secrets.get(name)
-        if v:
-            return v
+        value = st.secrets.get(name)
     except Exception:
-        pass
-    return os.environ.get(name)
+        value = None
+    if not value:
+        value = os.environ.get(name)
+    if value is None:
+        return None
+    value = str(value).strip().strip('"').strip("'").strip()
+    return value or None
 
 
 def get_api_key():
-    return (_get_secret("OPENROUTER_API_KEY") or _get_secret("GROQ_API_KEY")
-            or _get_secret("DEEPSEEK_API_KEY") or _get_secret("OPENAI_API_KEY")
-            or _get_secret("GEMINI_API_KEY"))
+    """只使用 OpenRouter。其他供應商未經零保留核實，一律不作後備，
+    避免在不知情下把公司資料送往會保留或訓練資料的服務。"""
+    return _get_secret("OPENROUTER_API_KEY")
 
 
-def ask_llm(question, contexts, api_key=None, lang_override=None):
-    """question: 用戶問題; contexts: [{'doc': 名, 'text': 段落}, ...] (最多 10 段)。
-    回傳 (answer, error): 成功就 answer, 失敗就 error 字串。"""
-    parts = []
-    _budget = 16000
-    for c in contexts[:8]:
-        _text = str(c.get('text', ''))[:4000]
-        if _budget <= 0:
-            break
-        _text = _text[:_budget]
-        _budget -= len(_text)
-        parts.append(f"【來源: {c.get('doc', '')}】\n{_text}")
-    import datetime
-    today = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=8))).strftime("%Y-%m-%d")
-    # 明確偵測問題語言, 用英文指令寫死回答語言 (免費模型跟中文 system prompt 會照答中文)
+# --- OpenRouter 模型與私隱路由 -------------------------------------------
+# 私隱路由：只使用不收集資料（data_collection=deny）及零保留（zdr=true）
+# 的端點。沒有合規端點時寧可降級顯示檢索原文，也不放寬私隱設定。
+OPENROUTER_PROVIDER_PREFS = {"data_collection": "deny", "zdr": True}
+OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
+
+# 2027-01-01 對照 OpenRouter 公開零保留端點清單
+# （/api/v1/endpoints/zdr）核實：當時一般聊天用途的免費型號之中，
+# 只有 z-ai/glm-5.3:free 有零保留端點。此前清單內的
+# google/gemma-4-*:free、nvidia/nemotron-3-ultra-550b-a55b:free 及
+# meta/muse-ember-1.1:free 均不在零保留清單（清單內只有其付費型號），
+# 在上述私隱路由下會被拒絕（404：沒有符合資料政策的端點）。
+# openrouter/free 為免費路由器，仍受同一私隱路由約束，不合規即失敗，
+# 不會繞過零保留要求。免費型號輪換頻繁，失效時會自動降級至檢索原文；
+# 管理員亦可經 Secrets 的 OPENROUTER_FREE_MODELS（逗號分隔）更新清單，
+# 系統只接受 :free 型號或 openrouter/free，以免誤用付費型號產生費用。
+OPENROUTER_FREE_MODELS = [
+    "z-ai/glm-5.3:free",
+    "openrouter/free",
+]
+OPENROUTER_MODELS = OPENROUTER_FREE_MODELS
+
+# 單次嘗試及整體時限（秒）：短超時，失敗即降級顯示檢索原文，
+# 唔好逐個型號串行等待至逾時疊加，用戶等幾十秒先見到原文。
+_ATTEMPT_TIMEOUT = 15.0
+_TOTAL_TIMEOUT = 20.0
+_GATE_TIMEOUT = 5.0
+# 帳戶/供應商層面的失敗短期內重試只會重複失敗並消耗免費額度
+# （免費型號每日上限低，逐題試兩個型號好快用晒），故設冷卻期，
+# 期間直接降級顯示檢索原文，唔再打供應商。
+_COOLDOWN_SECONDS = {"auth": 300.0, "credits": 300.0,
+                     "no_compliant_endpoint": 300.0,
+                     "model_not_found": 300.0,
+                     "rate_limited": 60.0,
+                     "provider_unavailable": 60.0,
+                     "timeout": 30.0, "network": 30.0,
+                     "empty_response": 30.0}
+
+import logging as _logging
+import time as _time
+
+_log = _logging.getLogger("alldesk.llm_qa")
+
+# 最近一次失敗的分類紀錄，供管理員診斷。只記錄分類、型號、HTTP 狀態、
+# 嘗試次數與耗時；不記錄 API key、問題內容、檢索原文或供應商原始錯誤訊息。
+LAST_LLM_FAILURE = None
+LAST_LLM_SUCCESS = None
+_cooldown_until = 0.0
+_cooldown_category = None
+
+
+def _reset_llm_state():
+    """清除冷卻及診斷紀錄（供測試及管理員手動重設）。"""
+    global LAST_LLM_FAILURE, LAST_LLM_SUCCESS
+    global _cooldown_until, _cooldown_category
+    LAST_LLM_FAILURE = None
+    LAST_LLM_SUCCESS = None
+    _cooldown_until = 0.0
+    _cooldown_category = None
+
+
+def _record_failure(category, model=None, status=None, attempts=0,
+                    elapsed_ms=None, extend_cooldown=True):
+    global LAST_LLM_FAILURE, _cooldown_until, _cooldown_category
+    LAST_LLM_FAILURE = {
+        "category": category,
+        "model": model,
+        "status": status,
+        "attempts": attempts,
+        "elapsed_ms": elapsed_ms,
+        "at": _time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+    }
+    _log.warning(
+        "llm_qa failure category=%s model=%s status=%s attempts=%s "
+        "elapsed_ms=%s", category, model, status, attempts, elapsed_ms)
+    cooldown = _COOLDOWN_SECONDS.get(category) if extend_cooldown else None
+    if cooldown:
+        _cooldown_until = _time.monotonic() + cooldown
+        _cooldown_category = category
+    return LAST_LLM_FAILURE
+
+
+def _record_success(model, attempts, elapsed_ms):
+    global LAST_LLM_SUCCESS
+    LAST_LLM_SUCCESS = {
+        "model": model,
+        "attempts": attempts,
+        "elapsed_ms": elapsed_ms,
+        "at": _time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+    }
+    _log.info("llm_qa success model=%s attempts=%s elapsed_ms=%s",
+              model, attempts, elapsed_ms)
+
+
+def _classify_error(exc):
+    """把供應商錯誤分類為 (category, http_status)。
+    只讀取狀態碼及錯誤訊息的關鍵字作分類，原始訊息不外傳、不記錄。"""
+    status = getattr(exc, "status_code", None)
+    if status is None:
+        response = getattr(exc, "response", None)
+        status = getattr(response, "status_code", None)
+    try:
+        status = int(status) if status is not None else None
+    except (TypeError, ValueError):
+        status = None
+    text = str(exc).lower()
+    name = type(exc).__name__.lower()
+    # 私隱路由冇合規端點可以係 403/404, 要喺 auth 之前分, 唔好誤報 key 問題。
+    if "no endpoints found" in text or "data policy" in text \
+            or "zero data retention" in text or "zdr" in text \
+            or "guardrail" in text:
+        return "no_compliant_endpoint", status
+    if status == 402 or "insufficient credits" in text \
+            or "negative credit" in text or "credit balance" in text:
+        return "credits", status
+    if status in (401, 403) or "authentication" in name \
+            or "invalid api key" in text or "unauthorized" in text:
+        return "auth", status
+    if status == 429 or "rate limit" in text or "rate_limit" in text \
+            or "too many requests" in text \
+            or "provider returned error" in text and status == 429:
+        return "rate_limited", status
+    if status == 404 or "model not found" in text \
+            or "not a valid model" in text:
+        return "model_not_found", status
+    if "timeout" in name or "timed out" in text or status == 408:
+        return "timeout", status
+    if status is not None and status >= 500:
+        return "provider_unavailable", status
+    if status in (400, 409, 422):
+        return "bad_request", status
+    if "connection" in name or "network" in text \
+            or "connection error" in text:
+        return "network", status
+    return "unknown", status
+
+
+# 只有型號本身唔存在/冇合規端點，先值得試下一個型號（路由器）。
+# 供應商暫時不可用、限流、逾時、驗證、額度問題換型號多數都係
+# 同一結局，逐個試只會燒免費每日額度同拉長等待，即時降級原文。
+_RETRY_NEXT_MODEL = {"model_not_found", "no_compliant_endpoint"}
+_STOP_CATEGORIES = {"auth", "rate_limited", "bad_request", "credits",
+                    "provider_unavailable", "timeout", "network",
+                    "empty_response", "unknown"}
+
+
+def _models_to_try():
+    override = _get_secret("OPENROUTER_FREE_MODELS")
+    if override:
+        models = [m.strip() for m in override.split(",") if m.strip()]
+        models = [m for m in models
+                  if m.endswith(":free") or m == "openrouter/free"]
+        models = list(dict.fromkeys(models))[:3]
+        if models:
+            return models
+        _log.warning("llm_qa OPENROUTER_FREE_MODELS override ignored: "
+                     "no free model id")
+    return list(OPENROUTER_FREE_MODELS)
+
+
+def is_retrieval_fallback(answer):
+    """答案係咪 AI 失敗降級嘅檢索原文 (唔好快取, 下次要俾機會重試 AI)。"""
+    a = str(answer or "").lstrip()
+    return a.startswith(("今次未能生成 AI 答案",
+                         "The AI answer could not be generated"))
+
+
+def diagnose_llm_config():
+    """管理員診斷: 只回設定狀態同失敗分類, 永不回 key 本身或其片段。
+    key_format_ok 只係格式提示 (OpenRouter key 一般 sk-or- 開頭),
+    格式唔啱多數係貼錯咗其他服務嘅 key 入 Secrets。"""
+    key = get_api_key()
+    remaining = max(0.0, _cooldown_until - _time.monotonic())
+    return {
+        "key_configured": bool(key),
+        "key_format_ok": bool(key) and key.startswith("sk-or-"),
+        "models": _models_to_try(),
+        "provider_prefs": dict(OPENROUTER_PROVIDER_PREFS),
+        "attempt_timeout_s": _ATTEMPT_TIMEOUT,
+        "total_timeout_s": _TOTAL_TIMEOUT,
+        "cooldown_category": _cooldown_category if remaining else None,
+        "cooldown_remaining_s": round(remaining, 1),
+        "last_failure": dict(LAST_LLM_FAILURE) if LAST_LLM_FAILURE else None,
+        "last_success": dict(LAST_LLM_SUCCESS) if LAST_LLM_SUCCESS else None,
+    }
+
+
+def _detect_language(question, lang_override=None):
     import re as _re
     q = question or ""
     if _re.search(r"[\u3040-\u30ff]", q):
@@ -220,210 +393,239 @@ def ask_llm(question, contexts, api_key=None, lang_override=None):
     elif _re.search(r"[\u0e00-\u0e7f]", q):
         lang = "Thai"
     elif len(_re.findall(r"[A-Za-z]", q)) >= 3 and \
-            len(_re.findall(r"[A-Za-z]", q)) > len(_re.findall(r"[\u4e00-\u9fff]", q)):
+            len(_re.findall(r"[A-Za-z]", q)) > \
+            len(_re.findall(r"[\u4e00-\u9fff]", q)):
         lang = "English"
     else:
         lang = "Traditional Chinese (Hong Kong style)"
-    if lang_override:
-        lang = lang_override
-    prompt = (f"今日日期: {today} (香港時間)。\n\n資料段落:\n\n" + "\n\n".join(parts)
-              + f"\n\n問題: {question}\n\n請根據上面資料回答。"
-              + f"\n\nIMPORTANT: Write your entire answer in {lang}. "
-                "Translate any relevant source content into that language; "
-                "keep names, emails, dates and amounts unchanged.")
-    openrouter_key = api_key or _get_secret("OPENROUTER_API_KEY")
-    if openrouter_key:
-        _a, _e = _ask_openrouter(prompt, openrouter_key)
-        return (verify_citations(_a, contexts)[0] if _a else _a), _e
-    groq_key = _get_secret("GROQ_API_KEY")
-    if groq_key:
-        _a, _e = _ask_openai_compatible(
-            prompt, groq_key, "https://api.groq.com/openai/v1",
-            "llama-3.3-70b-versatile", "Groq")
-        return (verify_citations(_a, contexts)[0] if _a else _a), _e
-    deepseek_key = _get_secret("DEEPSEEK_API_KEY")
-    if deepseek_key:
-        _a, _e = _ask_openai_compatible(
-            prompt, deepseek_key, "https://api.deepseek.com", "deepseek-chat", "DeepSeek")
-        return (verify_citations(_a, contexts)[0] if _a else _a), _e
-    openai_key = _get_secret("OPENAI_API_KEY")
-    if openai_key:
-        _a, _e = _ask_openai_compatible(prompt, openai_key, None, "gpt-4o-mini", "OpenAI")
-        return (verify_citations(_a, contexts)[0] if _a else _a), _e
-    gemini_key = _get_secret("GEMINI_API_KEY")
-    if gemini_key:
-        _a, _e = _ask_gemini(prompt, gemini_key)
-        return (verify_citations(_a, contexts)[0] if _a else _a), _e
-    return None, "今次未能完成查詢，答案未生成。請聯絡管理員，或者用關鍵字搜尋睇返原文。"
+    return lang_override or lang
 
 
-# OpenRouter 免費模型 (唔使俾錢): 逐個試, 有邊個用到就用邊個。
-# 免費模型成日會轉, 一個停咗就自動試下一個, 唔使改 code。
-OPENROUTER_FREE_MODELS = [
-    "google/gemma-4-26b-a4b-it:free",
-    "google/gemma-4-31b-it:free",
-    "nvidia/nemotron-3-ultra-550b-a55b:free",
-    "meta/muse-ember-1.1:free",
-    "openrouter/free",
-]
+def _build_prompt(question, contexts, lang_override=None):
+    import datetime
+    parts, budget = [], 16000
+    for c in (contexts or [])[:8]:
+        if budget <= 0:
+            break
+        text = str(c.get("text", ""))[:4000][:budget]
+        budget -= len(text)
+        parts.append(f"【來源: {c.get('doc', '')}】\n{text}")
+    today = datetime.datetime.now(
+        datetime.timezone(datetime.timedelta(hours=8))).strftime("%Y-%m-%d")
+    lang = _detect_language(question, lang_override)
+    return (f"今日日期: {today} (香港時間)。\n\n資料段落:\n\n"
+            + "\n\n".join(parts)
+            + f"\n\n問題: {question}\n\n請根據上面資料回答。"
+            + f"\n\nIMPORTANT: Write your entire answer in {lang}. "
+              "Translate any relevant source content into that language; "
+              "keep names, emails, dates and amounts unchanged.")
 
 
-# 私隱路由: 只行唔收集/唔訓練 + 零保留 (ZDR) 端點。
-# data_collection=deny 排除會儲存或用嚟訓練嘅供應商; zdr=true 只行零保留端點。
-# 冇合規免費端點嗰陣寧願答唔到, 都唔靜靜 fallback 去會訓練嘅模型。
-OPENROUTER_PROVIDER_PREFS = {"data_collection": "deny", "zdr": True}
+def build_retrieval_fallback(question, contexts, lang_override=None):
+    """AI 生成失敗時的降級回覆：直接呈列最相關的檢索原文，
+    講明未經 AI 改寫，不會留白，亦不會把原文冒充 AI 答案。"""
+    lang = _detect_language(question, lang_override)
+    english = lang == "English"
+    seen, snippets = set(), []
+    for c in (contexts or []):
+        doc = str(c.get("doc", "")).strip()
+        text = str(c.get("text", "")).strip()
+        if not text or (doc, text[:200]) in seen:
+            continue
+        seen.add((doc, text[:200]))
+        excerpt = text[:600].rstrip()
+        if len(text) > 600:
+            excerpt += "……"
+        snippets.append((doc, excerpt))
+        if len(snippets) >= 3:
+            break
+    if not snippets:
+        if english:
+            return ("The AI answer could not be generated this time, and "
+                    "no matching source text was found. Please try again "
+                    "shortly, or adjust your keywords and search again.")
+        return ("今次未能生成 AI 答案，檢索亦未找到相關原文。"
+                "請稍後再試，或調整關鍵字後重新搜尋。")
+    if english:
+        lines = ["The AI answer could not be generated this time. "
+                 "The most relevant source excerpts are shown below for "
+                 "immediate reference; they have not been rewritten by AI, "
+                 "so please rely on the source documents."]
+    else:
+        lines = ["今次未能生成 AI 答案。以下為與問題最相關的檢索原文，"
+                 "供即時查閱；原文未經 AI 改寫，請以來源文件為準。"]
+    for doc, excerpt in snippets:
+        lines.append(f"\n【來源：{doc}】\n{excerpt}" if doc
+                     else f"\n{excerpt}")
+    return "\n".join(lines)
+
+
+_PROFESSIONAL_ERROR = ("今次未能完成查詢，答案未生成。"
+                       "請稍候再試一次，或者用關鍵字搜尋查閱原文。")
+
+
+def _openrouter_client(key, timeout):
+    from openai import OpenAI
+    return OpenAI(api_key=key, base_url=OPENROUTER_BASE_URL,
+                  timeout=timeout, max_retries=0)
+
+
+def _call_model(prompt, key, model, timeout, stream=False):
+    client = _openrouter_client(key, timeout)
+    return client.chat.completions.create(
+        model=model, stream=stream, temperature=0, max_tokens=900,
+        messages=[{"role": "system", "content": SYSTEM_PROMPT},
+                  {"role": "user", "content": prompt}],
+        extra_body={"provider": dict(OPENROUTER_PROVIDER_PREFS),
+                    # 推理型號預設諗好耐先出字, 查詢問答唔需要深推理;
+                    # 低推理 + 唔回傳推理內容, 首字快啲、逾時少啲。
+                    "reasoning": {"effort": "low", "exclude": True}})
 
 
 def _ask_openrouter(prompt, key):
-    if not _LLM_GATE.acquire(timeout=45):
-        return None, "今次未能完成查詢，答案未生成。請稍候再試一次。"
+    """非串流呼叫。回傳 (answer, error)；失敗分類見 LAST_LLM_FAILURE。
+    對外錯誤訊息一律使用專業講法，不披露供應商原始錯誤或設定內容。"""
+    started = _time.monotonic()
+    if not key:
+        _record_failure("no_api_key")
+        return None, _PROFESSIONAL_ERROR
+    if _time.monotonic() < _cooldown_until:
+        _record_failure(_cooldown_category or "rate_limited", attempts=0,
+                        extend_cooldown=False)
+        return None, _PROFESSIONAL_ERROR
+    if not _LLM_GATE.acquire(timeout=_GATE_TIMEOUT):
+        _record_failure("busy", attempts=0,
+                        elapsed_ms=int((_time.monotonic() - started) * 1000))
+        return None, _PROFESSIONAL_ERROR
+    attempts, last_category, last_status, last_model = 0, "unknown", None, None
     try:
-        return _ask_openrouter_inner(prompt, key)
+        for model in _models_to_try():
+            remaining = _TOTAL_TIMEOUT - (_time.monotonic() - started)
+            if remaining <= 1:
+                last_category, last_model = "timeout", model
+                break
+            attempts += 1
+            last_model = model
+            try:
+                resp = _call_model(prompt, key, model,
+                                   timeout=min(_ATTEMPT_TIMEOUT, remaining))
+            except ImportError:
+                last_category = "sdk_missing"
+                break
+            except Exception as exc:
+                last_category, last_status = _classify_error(exc)
+                if last_category not in _RETRY_NEXT_MODEL:
+                    break
+                continue
+            choices = getattr(resp, "choices", None) or []
+            content = ""
+            if choices:
+                content = getattr(choices[0].message, "content", "") or ""
+            answer = str(content).strip()
+            if answer:
+                _record_success(
+                    model, attempts,
+                    int((_time.monotonic() - started) * 1000))
+                return answer, None
+            last_category, last_status = "empty_response", None
+            break  # 空回覆唔再試下一個型號燒額度, 直接降級原文
     finally:
         _LLM_GATE.release()
+    _record_failure(last_category, model=last_model, status=last_status,
+                    attempts=attempts,
+                    elapsed_ms=int((_time.monotonic() - started) * 1000))
+    return None, _PROFESSIONAL_ERROR
 
 
-def _ask_openrouter_inner(prompt, key):
-    if not _LLM_GATE.acquire(timeout=45):
-        yield "⚠ 今次未能完成查詢，答案未生成。請稍候再試一次。"
+def ask_llm(question, contexts, api_key=None, lang_override=None):
+    """question: 用戶問題；contexts: [{'doc': 名, 'text': 段落}, ...]。
+    成功回傳 (AI 答案, None)。生成失敗時回傳 (檢索原文降級回覆, None)，
+    讓呼叫方照常顯示內容而非留白；失敗分類記錄於 LAST_LLM_FAILURE
+    及日誌（不含 key 或資料內容），供管理員跟進。"""
+    prompt = _build_prompt(question, contexts, lang_override)
+    key = api_key or get_api_key()
+    answer, _error = _ask_openrouter(prompt, key)
+    if answer:
+        return verify_citations(answer, contexts)[0], None
+    return build_retrieval_fallback(question, contexts, lang_override), None
+
+
+def _stream_openrouter(prompt, key):
+    """串流產生器：逐段 yield 答案；全數失敗時 yield 空字串作結，
+    由呼叫方改為顯示檢索原文。失敗分類記錄方式與非串流相同。"""
+    started = _time.monotonic()
+    if _time.monotonic() < _cooldown_until:
+        _record_failure(_cooldown_category or "rate_limited", attempts=0,
+                        extend_cooldown=False)
         return
+    if not _LLM_GATE.acquire(timeout=_GATE_TIMEOUT):
+        _record_failure("busy", attempts=0,
+                        elapsed_ms=int((_time.monotonic() - started) * 1000))
+        return
+    attempts, last_category, last_status, last_model = 0, "unknown", None, None
     try:
-        yield from _ask_llm_stream_inner(prompt)
+        for model in _models_to_try():
+            remaining = _TOTAL_TIMEOUT - (_time.monotonic() - started)
+            if remaining <= 1:
+                last_category, last_model = "timeout", model
+                break
+            attempts += 1
+            last_model = model
+            yielded = False
+            try:
+                stream = _call_model(
+                    prompt, key, model,
+                    timeout=min(_ATTEMPT_TIMEOUT, remaining), stream=True)
+                for chunk in stream:
+                    choices = getattr(chunk, "choices", None) or []
+                    delta = (getattr(choices[0].delta, "content", None)
+                             if choices else None)
+                    if delta:
+                        yielded = yielded or bool(str(delta).strip())
+                        yield delta
+            except ImportError:
+                last_category = "sdk_missing"
+                break
+            except Exception as exc:
+                last_category, last_status = _classify_error(exc)
+                if yielded:
+                    _record_failure(
+                        last_category, model=model, status=last_status,
+                        attempts=attempts,
+                        elapsed_ms=int((_time.monotonic() - started) * 1000))
+                    yield ("\n\n（生成中途未能完成，以上為已生成的部分；"
+                           "請對照來源原文核實。）")
+                    return
+                if last_category not in _RETRY_NEXT_MODEL:
+                    break
+                continue
+            if yielded:
+                _record_success(
+                    model, attempts,
+                    int((_time.monotonic() - started) * 1000))
+                return
+            last_category, last_status = "empty_response", None
+            break  # 空回覆唔再試下一個型號燒額度, 直接降級原文
     finally:
         _LLM_GATE.release()
-
-
-def _ask_llm_stream_inner(prompt):
-    last_err = None
-    for model in OPENROUTER_FREE_MODELS:
-        answer, err = _ask_openai_compatible(
-            prompt, key, "https://openrouter.ai/api/v1", model, "OpenRouter",
-            extra_body={"provider": dict(OPENROUTER_PROVIDER_PREFS)})
-        if answer:
-            return answer, None
-        last_err = err
-    # 對客講法專業簡潔: 唔提額度/排隊/技術錯誤, 講明未完成+可重試。
-    # 私隱路由不變: 冇合規端點寧願唔答, 唔改用會保留/訓練資料嘅模型。
-    return None, ("今次未能完成查詢，答案未生成。請稍候再試一次，"
-                  "或者用關鍵字搜尋睇返原文。")
-
-
-def _ask_openai_compatible(prompt, key, base_url, model, label, extra_body=None):
-    try:
-        from openai import OpenAI
-    except ImportError:
-        return None, "未安裝 openai, 請檢查 requirements.txt。"
-    try:
-        client = (OpenAI(api_key=key, base_url=base_url, timeout=20.0, max_retries=0)
-                  if base_url else OpenAI(api_key=key, timeout=20.0, max_retries=0))
-        kwargs = {}
-        if extra_body:
-            kwargs["extra_body"] = extra_body
-        resp = client.chat.completions.create(
-            model=model,
-            messages=[
-                {"role": "system", "content": SYSTEM_PROMPT},
-                {"role": "user", "content": prompt},
-            ],
-            temperature=0,
-            **kwargs,
-        )
-        return (resp.choices[0].message.content or "").strip(), None
-    except Exception as e:
-        return None, f"{label} 呼叫失敗: {e}"
-
-
-def _ask_gemini(prompt, key):
-    try:
-        from google import genai
-    except ImportError:
-        return None, "未安裝 google-genai, 請檢查 requirements.txt。"
-    try:
-        client = genai.Client(api_key=key)
-        resp = client.models.generate_content(
-            model="gemini-2.0-flash",
-            contents=prompt,
-            config={"system_instruction": SYSTEM_PROMPT,
-                    "http_options": {"timeout": 20000}},
-        )
-        return (resp.text or "").strip(), None
-    except Exception as e:
-        return None, f"Gemini 呼叫失敗: {e}"
+    _record_failure(last_category, model=last_model, status=last_status,
+                    attempts=attempts,
+                    elapsed_ms=int((_time.monotonic() - started) * 1000))
 
 
 def ask_llm_stream(question, contexts, api_key=None, lang_override=None):
-    """串流版: 逐段 yield 答案文字, 用戶唔使等成段生成先見到嘢。
-    只串流 OpenRouter (零保留路由不變); 其他 provider 一次過 yield 全文。
-    失敗嗰陣 yield 一段以「⚠」開頭嘅錯誤訊息, 呼叫方照顯示。"""
-    # 重用 ask_llm 嘅 prompt 組裝: 抽出嚟太 invasive, 串流路徑自己組一次
-    import datetime, re as _re
-    parts, _budget = [], 16000
-    for c in (contexts or [])[:8]:
-        _text = str(c.get("text", ""))[:4000][:_budget]
-        if _budget <= 0:
-            break
-        _budget -= len(_text)
-        parts.append(f"【來源: {c.get('doc', '')}】\n{_text}")
-    today = datetime.datetime.now(
-        datetime.timezone(datetime.timedelta(hours=8))).strftime("%Y-%m-%d")
-    q = question or ""
-    if _re.search(r"[\u3040-\u30ff]", q):
-        lang = "Japanese"
-    elif len(_re.findall(r"[A-Za-z]", q)) >= 3 and \
-            len(_re.findall(r"[A-Za-z]", q)) > len(_re.findall(r"[\u4e00-\u9fff]", q)):
-        lang = "English"
-    else:
-        lang = "Traditional Chinese (Hong Kong style)"
-    if lang_override:
-        lang = lang_override
-    prompt = (f"今日日期: {today} (香港時間)。\n\n資料段落:\n\n" + "\n\n".join(parts)
-              + f"\n\n問題: {question}\n\n請根據上面資料回答。"
-              + f"\n\nIMPORTANT: Write your entire answer in {lang}. "
-                "Translate any relevant source content into that language; "
-                "keep names, emails, dates and amounts unchanged.")
-    key = api_key or _get_secret("OPENROUTER_API_KEY")
+    """串流版 ask_llm：逐段 yield 答案文字。
+    生成失敗時 yield 檢索原文降級回覆，不會留白，亦不以錯誤訊息代替內容。"""
+    key = api_key or get_api_key()
     if not key:
-        _a, _e = ask_llm(question, contexts, api_key=api_key,
-                         lang_override=lang_override)
-        yield _a or ("⚠ " + (_e or "AI 暫時不可用"))
+        _record_failure("no_api_key")
+        yield build_retrieval_fallback(question, contexts, lang_override)
         return
-    try:
-        from openai import OpenAI
-    except ImportError:
-        yield "⚠ 今次未能完成查詢，答案未生成。請再試一次。"
-        return
-    if not _LLM_GATE.acquire(timeout=45):
-        yield "⚠ 今次未能完成查詢，答案未生成。請稍候再試一次。"
-        return
-    try:
-        yield from _ask_llm_stream_inner(prompt)
-    finally:
-        _LLM_GATE.release()
-
-
-def _ask_llm_stream_inner(prompt):
-    last_err = None
-    for model in OPENROUTER_FREE_MODELS:
-        yielded = False
-        try:
-            client = OpenAI(api_key=key, base_url="https://openrouter.ai/api/v1",
-                            timeout=20.0, max_retries=0)
-            stream = client.chat.completions.create(
-                model=model, stream=True, temperature=0,
-                messages=[{"role": "system", "content": SYSTEM_PROMPT},
-                          {"role": "user", "content": prompt}],
-                extra_body={"provider": dict(OPENROUTER_PROVIDER_PREFS)})
-            for chunk in stream:
-                delta = chunk.choices[0].delta.content if chunk.choices else None
-                if delta:
-                    yielded = True
-                    yield delta
-            if yielded:
-                return
-            last_err = "模型回傳空答案"
-        except Exception as e:
-            last_err = str(e)
-            if yielded:
-                yield "\n⚠ 今次未能完成查詢，答案未生成。請再試一次。"
-                return
-    yield "⚠ 今次未能完成查詢，答案未生成。請稍候再試一次，或者用關鍵字搜尋睇返原文。"
+    prompt = _build_prompt(question, contexts, lang_override)
+    produced = False
+    for piece in _stream_openrouter(prompt, key):
+        if piece and piece.strip():
+            produced = True
+        yield piece
+    if not produced:
+        yield build_retrieval_fallback(question, contexts, lang_override)
