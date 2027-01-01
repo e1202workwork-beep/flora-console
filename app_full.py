@@ -20,8 +20,8 @@ import streamlit as st
 import importlib as _importlib
 
 # 版本標記: 每次推送必須更新 (Admin 頁顯示, 對照部署係咪新版)。
-VERSION = "2027.01.01-r3"
-DEPLOY_MARKER = "2027-01-01 全面修復 r3: 防混版模組版本檢查 + 缺函式警告 + 展覽會兩段式 + AI失敗出片段"
+VERSION = "2027.01.01-r4"
+DEPLOY_MARKER = "2027-01-01 r4: 啟動自檢自動重載舊模組，解決 Streamlit 混版"
 
 _IMP_DEGRADED = []  # ["mod.name", ...] 混版缺模組/函式清單, Admin banner 顯示
 def _imp(mod, name, fallback):
@@ -278,6 +278,79 @@ def _module_version_report():
                      "狀態": status, "缺函式": "、".join(missing)})
     return rows
 
+
+# --- 啟動自檢自動重載 (r4) ---
+# 根因: Streamlit Cloud 更新檔案後只 rerun 主腳本 app_full.py,
+# 已 import 嘅本地模組留喺 sys.modules 舊版, 唔會自動 reload,
+# 造成新主腳本配舊模組混版。解法: 主腳本每次 rerun 先檢查
+# 關鍵模組版本/函式, 唔一致就由磁碟重新載入該模組 (檔案已更新
+# 到新版時即刻自癒, 唔使 reboot/refresh)。檔案未更新到時
+# 保留舊模組 + banner 警告, 檔案一到 (mtime 變) 下次 rerun 再試。
+import sys as _sys
+_LOCAL_MODULES = ("company_config", "access_settings", "package_settings",
+    "auth", "capture", "csv_safety", "date_widgets", "browser_session",
+    "table_display", "mail_merge", "action_log", "sales_docs", "crm_tools",
+    "i18n", "drive_upload", "knowledge", "aggregate_tools", "llm_qa",
+    "order_lines", "payment_tools", "finance_tools", "workflow_tools",
+    "approval_tools", "org_tools", "digest_tools", "perf_tools",
+    "quality_tools", "upgrade_tools", "dashboard_tools", "pivot_tools",
+    "accounting_tools", "demo_data", "problem_reports", "workflow_ui")
+def _files_signature():
+    sig = []
+    for _n in _LOCAL_MODULES:
+        try:
+            sig.append((_n, os.path.getmtime(_n + ".py")))
+        except OSError:
+            sig.append((_n, 0))
+    return tuple(sig)
+def _self_heal_modules():
+    _state = _sys.modules.get("_alldesk_heal_state")
+    if _state is None:
+        class _S: pass
+        _state = _S(); _state.sig = None; _state.healed = []
+        _sys.modules["_alldesk_heal_state"] = _state
+    _sig = _files_signature()
+    if _state.sig == _sig:
+        return _state.healed
+    _state.sig = _sig
+    _healed = []
+    for _n in _LOCAL_MODULES:
+        _m = _sys.modules.get(_n)
+        if _m is None:
+            continue
+        _mv = getattr(_m, "MODULE_VERSION", None)
+        _missing = [f for f in _EXPECTED_FUNCS.get(_n, ())
+                    if not hasattr(_m, f)]
+        if _n in _CRITICAL_MODULES and _mv == VERSION and not _missing:
+            continue
+        if _n not in _CRITICAL_MODULES and not _missing and _mv in (None, VERSION):
+            # 非關鍵模組未標記版本: 用檔案 mtime 判斷係咪舊載入
+            _loaded = getattr(_m, "_ALLDESK_LOADED_MTIME", None)
+            try:
+                _mt = os.path.getmtime(_n + ".py")
+            except OSError:
+                continue
+            if _loaded is not None and _loaded >= _mt:
+                continue
+            if _loaded is None and _mv == VERSION:
+                continue
+        # 版本唔一致/缺函式/檔案更新過: 由磁碟重新載入
+        _old = _m
+        try:
+            del _sys.modules[_n]
+            _importlib.invalidate_caches()
+            _new = _importlib.import_module(_n)
+            try:
+                _new._ALLDESK_LOADED_MTIME = os.path.getmtime(_n + ".py")
+            except OSError:
+                pass
+            _MOD_CACHE.pop(_n, None)
+            _healed.append(_n)
+        except Exception:
+            _sys.modules[_n] = _old  # 載入失敗保留舊版, banner 照顯示
+    _state.healed = _healed
+    return _healed
+_HEALED_MODULES = _self_heal_modules()
 for _cm in _CRITICAL_MODULES:
     _m0 = _mod(_cm)
     if _m0 is not None:

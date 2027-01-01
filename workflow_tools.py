@@ -15,7 +15,7 @@ Eric 2026-12-30 定案：
 """
 
 # 防混版標記: 必須同 app_full.VERSION 一致, Admin 頁逐模組檢查。
-MODULE_VERSION = "2027.01.01-r3"
+MODULE_VERSION = "2027.01.01-r4"
 import datetime
 
 DEPARTMENTS = ["Sales", "Marketing", "Finance", "Procurement", "HR", "Admin"]

@@ -11,3 +11,4 @@ requests>=2.0
 SpeechRecognition>=3.10
 pypdf
 reportlab>=4.0
+# r4 redeploy marker 2027-01-01: force Streamlit rebuild
