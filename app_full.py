@@ -1089,6 +1089,44 @@ if "company_package" not in st.session_state:
         _pkg = None
     st.session_state["company_package"] = _pkg_norm(_pkg)
 _company_package = st.session_state["company_package"]
+
+# Package 徽章加申請升級 (標題位置一眼知用緊邊個 package)
+try:
+    from package_settings import badge_html as _badge_html, PACKAGES as _ALL_PKGS
+    st.sidebar.markdown("**全企工作台 AllDesk** " + _badge_html(_company_package),
+                        unsafe_allow_html=True)
+    if _is_admin or st.session_state.get("session_token"):
+        with st.sidebar.expander("📦 Package 同申請升級"):
+            st.markdown(_badge_html(_company_package), unsafe_allow_html=True)
+            for _pn in _ALL_PKGS:
+                st.markdown(_badge_html({"package": _pn, "configured": True, "addons": {}}),
+                            unsafe_allow_html=True)
+            _up_target = st.selectbox("想升級去", _ALL_PKGS, key="upgrade_target")
+            _up_addons = st.multiselect("Add-on", ["Procurement", "HR", "Admin", "Plus"],
+                                        key="upgrade_addons")
+            if st.button("申請升級", key="upgrade_request_btn"):
+                from access_settings import load_reserved as _up_lr, save_reserved as _up_sr
+                from upgrade_tools import request_upgrade as _req_up, RESERVED_KEY as _UP_KEY
+                _store, _err = _req_up(dict(_up_lr().get(_UP_KEY) or {}),
+                                       _current_email, _up_target, _up_addons)
+                if _err:
+                    st.warning(_err)
+                elif _up_sr(_UP_KEY, _store):
+                    _log_action("申請升級", _up_target)
+                    st.success("申請已送出，管理員會開 invoice 俾你，俾錢後即刻開通，數據原地不動。")
+                else:
+                    st.error("申請儲存失敗，請稍後再試。")
+            try:
+                from access_settings import load_reserved as _up_lr2
+                from upgrade_tools import RESERVED_KEY as _UP_KEY2
+                for _r in (dict(_up_lr2().get(_UP_KEY2) or {}).get("requests") or [])[-3:]:
+                    st.caption(f"{_r['id']} 升級去 {_r['target_package']}：{_r['status']}"
+                               + (f"（invoice {_r['invoice_no']} HK${_r['amount']:,.0f}，俾錢後開通）"
+                                  if _r.get("invoice_no") else ""))
+            except Exception:
+                pass
+except Exception:
+    pass
 _allowed_depts = [d for d in ["Sales","Marketing","Finance","Procurement","HR","Admin"]
                   if (_dept_perm(d) != "無" or (d == "Finance" and _perm("做賬") != "無")
                       # 部門 Head 要入 HR 入職頁 mark access right（只睇自己部門，
@@ -3877,6 +3915,76 @@ if _show(5):
             else:
                 st.warning("已喺今次 session 生效，但未確認存入 Drive，請再試儲存。")
             st.rerun()
+        # 人手開通升級申請管理加搬雲端設定匯出/匯入核對
+        st.markdown("### ⬆️ 升級申請（人手開通）")
+        try:
+            from access_settings import load_reserved as _ua_lr, save_reserved as _ua_sr, load_settings as _ua_ls
+            from upgrade_tools import (RESERVED_KEY as _UA_KEY, issue_invoice as _ua_inv,
+                confirm_and_activate as _ua_act, cancel_request as _ua_cancel,
+                suggested_amount as _ua_amt, export_settings as _ua_export,
+                verify_export as _ua_verify)
+            from package_settings import badge_html as _ua_badge, to_rows as _ua_rows
+            _ua_store = dict(_ua_lr().get(_UA_KEY) or {})
+            _ua_reqs = _ua_store.get("requests") or []
+            if not _ua_reqs:
+                st.caption("未有升級申請。客喺左邊欄「Package 同申請升級」申請，呢度開 invoice、確認收款、開通。")
+            for _r in _ua_reqs:
+                st.markdown(f"**{_r['id']}** {_r['requester']} 申請升級去 "
+                            + _ua_badge({"package": _r["target_package"], "configured": True,
+                                         "addons": {a: True for a in _r.get("addons") or []}})
+                            + f" 狀態：{_r['status']}", unsafe_allow_html=True)
+                if _r["status"] == "待開 invoice":
+                    _c1, _c2, _c3 = st.columns(3)
+                    _inv_no = _c1.text_input("Invoice 編號", key=f"ua_inv_{_r['id']}")
+                    _inv_amt = _c2.number_input("金額 HK$（每月）", 0.0,
+                        value=float(_ua_amt(_r["target_package"], _r.get("addons"))),
+                        key=f"ua_amt_{_r['id']}")
+                    if _c3.button("開 invoice", key=f"ua_issue_{_r['id']}"):
+                        _ns, _e = _ua_inv(_ua_store, _r["id"], _inv_no, _inv_amt, _current_email)
+                        if _e:
+                            st.error(_e)
+                        elif _ua_sr(_UA_KEY, _ns):
+                            _log_action("升級開 invoice", _r["id"]); st.rerun()
+                elif _r["status"] == "待付款":
+                    st.caption(f"Invoice {_r['invoice_no']} HK${_r['amount']:,.0f}，等客俾錢。")
+                    if st.button("確認收款並開通", key=f"ua_act_{_r['id']}"):
+                        _ns, _newpkg, _e = _ua_act(_ua_store, _r["id"], _current_email)
+                        if _e:
+                            st.error(_e)
+                        elif _ua_sr(_UA_KEY, _ns):
+                            _drive_worksheet("save_worksheet", "公司Package",
+                                pd.DataFrame(_ua_rows(_newpkg)).to_csv(index=False))
+                            st.session_state["company_package"] = _newpkg
+                            _log_action("確認收款並開通升級", _r["id"])
+                            st.success("已開通，功能即刻解鎖，數據原地不動。"); st.rerun()
+                if _r["status"] in ("待開 invoice", "待付款"):
+                    if st.button("取消申請", key=f"ua_cancel_{_r['id']}"):
+                        _ns, _e = _ua_cancel(_ua_store, _r["id"], _current_email)
+                        if not _e and _ua_sr(_UA_KEY, _ns):
+                            st.rerun()
+            st.markdown("#### 搬雲端設定匯出/匯入核對")
+            st.caption("搬程式唔搬數據：數據喺公司 Drive。匯出設定加核對數，搬前搬後對數，唔吻合唔好切換。")
+            _counts = {"users": len(_ua_ls() or {})}
+            try:
+                _counts["order_rows"] = int(sum(len(_d) for _d in order_dfs().values()))
+            except Exception:
+                pass
+            import json as _ua_json
+            _exp = _ua_export(st.session_state.get("company_package") or {},
+                              dict((_lr_labels().get("_org") or {})),
+                              {k: {"admin": bool(v.get("admin"))} for k, v in (_ua_ls() or {}).items()},
+                              _counts)
+            st.download_button("匯出設定核對檔", _ua_json.dumps(_exp, ensure_ascii=False, indent=1),
+                               file_name="alldesk-settings-export.json", key="ua_export_btn")
+            _up_exp = st.file_uploader("匯入前核對設定檔", type=["json"], key="ua_import_file")
+            if _up_exp is not None:
+                try:
+                    _ok, _msg = _ua_verify(_ua_json.loads(_up_exp.getvalue().decode("utf-8")), _counts)
+                    (st.success if _ok else st.error)(_msg)
+                except Exception:
+                    st.error("檔案讀唔到，唔好匯入。")
+        except Exception as _ua_e:
+            st.caption(f"升級申請區載入失敗：{_ua_e}")
         st.divider()
         # 每日待處理電郵摘要 (admin 開關/時間/測試/紀錄)
         st.markdown("### 📧 每日待處理電郵提醒")
