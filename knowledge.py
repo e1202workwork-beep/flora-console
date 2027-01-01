@@ -41,6 +41,45 @@ def to_simp(text):
     return (text or "").translate(_TRAD_TO_SIMP)
 
 
+# 查閱索引範圍: 部門 + 展覽會 + 其他。文件分類輕量推斷: 先睇檔名/來源
+# 路徑關鍵詞, 推斷唔到歸「其他」。舊文件唔使重建索引, 查詢時即時分類;
+# 新文件入庫時將分類寫入 docs.category (增量, 唔刪舊索引)。
+QUERY_DEPTS = ["Sales", "Marketing", "Finance", "Procurement", "HR", "Admin"]
+QUERY_SCOPES = ["以上全部"] + QUERY_DEPTS + ["展覽會", "其他"]
+_SCOPE_KEYWORDS = [
+    ("展覽會", ("展覽", "展会", "展會", "exhibition", "expo", "trade fair",
+                "booth", "攤位", "展台", "ifa", "messe", "fair_")),
+    ("Finance", ("finance", "財務", "财务", "invoice", "收款", "付款",
+                 "bank", "銀行", "银行", "做賬", "做账", "accounting")),
+    ("HR", ("hr_", "hr/", "人力", "員工", "员工", "考勤", "假期",
+            "payroll", "出糧", "出粮", "mpf", "入職", "入职")),
+    ("Procurement", ("procurement", "採購", "采购", "入貨", "入货",
+                     "出貨", "出货", "supplier", "供應商", "供应商")),
+    ("Marketing", ("marketing", "市場推廣", "市场推广", "宣傳", "宣传",
+                   "campaign", "廣告", "广告")),
+    ("Admin", ("admin", "行政", "合約", "合约", "contract", "租約", "租约")),
+    ("Sales", ("sales", "銷售", "销售", "crm", "訂單", "订单", "客戶",
+               "客户", "quotation", "報價", "报价")),
+]
+
+
+def classify_doc(doc_name, source=""):
+    """文件歸邊個查閱範圍。檔名/來源有關鍵詞先歸類, 冇就「其他」。"""
+    hay = to_simp(f"{doc_name or ''} {source or ''}").lower()
+    for scope, kws in _SCOPE_KEYWORDS:
+        if any(to_simp(k).lower() in hay for k in kws):
+            return scope
+    return "其他"
+
+
+def scope_options(allowed_depts):
+    """俾用戶揀嘅範圍清單: 以上全部 + 有權限部門 + 展覽會 + 其他。
+    冇權限部門唔出現, 唔洩露存在。"""
+    allowed = set(allowed_depts or [])
+    return (["以上全部"] + [d for d in QUERY_DEPTS if d in allowed]
+            + ["展覽會", "其他"])
+
+
 def chunk_text(text, size=CHUNK_SIZE, overlap=CHUNK_OVERLAP):
     text = re.sub(r"\s+", " ", text or "").strip()
     if not text:
@@ -77,6 +116,9 @@ def init_db(db_path=DB_PATH):
         )
     """)
     conn.execute("CREATE TABLE IF NOT EXISTS docs(doc_name TEXT PRIMARY KEY, level TEXT, source TEXT)")
+    _dcols = [r[1] for r in conn.execute("PRAGMA table_info(docs)")]
+    if "category" not in _dcols:
+        conn.execute("ALTER TABLE docs ADD COLUMN category TEXT")
     conn.commit()
     return conn
 
@@ -121,12 +163,15 @@ def make_summary(text, length=50):
     return clean[:length] + ("..." if len(clean) > length else "")
 
 
-def index_text(doc_name, text, level="Shared", source="manual", db_path=DB_PATH):
-    """level: Shared 或 Confidential"""
+def index_text(doc_name, text, level="Shared", source="manual", db_path=DB_PATH,
+               category=None):
+    """level: Shared 或 Confidential。category 唔俾就按檔名/來源推斷。"""
     conn = init_db(db_path)
     conn.execute("DELETE FROM chunks WHERE doc_name=?", (doc_name,))
     conn.execute("DELETE FROM chunks_fast WHERE doc_name=?", (doc_name,))
-    conn.execute("INSERT OR REPLACE INTO docs VALUES (?,?,?)", (doc_name, level, source))
+    conn.execute("INSERT OR REPLACE INTO docs VALUES (?,?,?,?)",
+                 (doc_name, level, source,
+                  category or classify_doc(doc_name, source)))
     for chunk in chunk_text(text):
         conn.execute("INSERT INTO chunks(doc_name, level, chunk_text, summary) VALUES (?,?,?,?)",
                      (doc_name, level, chunk, make_summary(chunk)))
@@ -147,16 +192,17 @@ _TITLE_DOCS = {}
 
 
 def search(query, allowed_levels=("Shared",), top_n=5, db_path=DB_PATH,
-           doc_names=None):
+           doc_names=None, scope=None):
     """先按 level 過濾, 再做 FTS5 檢索, 未解鎖的 Confidential 不會入候選。
-    doc_names: 收窄範圍 (用戶揀咗邊份文件/邊個實體之後只搜嗰個範圍)。"""
+    doc_names: 收窄範圍 (用戶揀咗邊份文件/邊個實體之後只搜嗰個範圍)。
+    scope: 查閱索引範圍 (部門/展覽會/其他), 只搜嗰類文件; 以上全部/None 唔限。"""
     if not os.path.exists(db_path):
         return []
     _cache_key = None
     try:
         _st = os.stat(db_path)
         _cache_key = (query, tuple(allowed_levels), top_n,
-                      tuple(doc_names) if doc_names else None,
+                      tuple(doc_names) if doc_names else None, scope,
                       _st.st_mtime_ns, _st.st_size)
         if _cache_key in _SEARCH_CACHE:
             return [dict(r) for r in _SEARCH_CACHE[_cache_key]]
@@ -291,6 +337,8 @@ def search(query, allowed_levels=("Shared",), top_n=5, db_path=DB_PATH,
                f" WHERE level IN ({placeholders}){_doc_sql}")
         rows = conn.execute(sql, list(allowed_levels) + _doc_args).fetchall()
     conn.close()
+    if scope and scope != "以上全部":
+        rows = [r for r in rows if classify_doc(r[0]) == scope]
     _phrase_terms = [t.lower() for t in simp_terms + extra_terms]
     _doc_simp_cache = {}
     scored = []

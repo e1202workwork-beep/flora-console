@@ -17,7 +17,8 @@ import streamlit as st
 
 from auth import check_session, logout, request_otp, verify_otp
 from capture import extract_text_from_upload, save_note
-from knowledge import DB_PATH, assess_confidence, index_text, search
+from knowledge import (DB_PATH, assess_confidence, classify_doc, index_text,
+                       scope_options, search)
 from llm_qa import (ask_llm, build_effective_question, build_retry_question,
                     get_api_key, is_incomplete_answer, not_found_message,
                     parse_clarification, resolve_choice_input,
@@ -1193,7 +1194,30 @@ if _show(1):
   with t1:
     st.subheader(T("search"))
     st.caption(T("scope").format(levels=allowed_levels()))
-    q_input = st.text_input(T("question"), key="knowledge_query")
+    # 查閱索引範圍: 查詢之前先揀範圍, 只查嗰個範圍, 快啲準啲。
+    # 只顯示有權限部門, 冇權限唔出現唔洩露; 展覽會/其他係文件分類。
+    _scope_depts = [d for d in ("Sales", "Marketing", "Finance",
+                                "Procurement", "HR", "Admin")
+                    if _is_admin or _demo_mode() or _dept_perm(d) != "無"
+                    or (d == "Sales" and _perm("查詢訂單") != "無")
+                    or (d == "Finance" and _perm("做賬") != "無")]
+    _scope_opts = scope_options(_scope_depts)
+    if st.session_state.get("query_scope") not in _scope_opts:
+        st.session_state["query_scope"] = "以上全部"
+    _scope_labels = {"Sales": T("dept_sales"), "Marketing": T("dept_marketing"),
+                     "Finance": T("dept_finance"),
+                     "Procurement": T("dept_procurement"),
+                     "HR": T("dept_hr"), "Admin": T("dept_admin")}
+    _q_scope = st.radio("1. 揀查詢範圍（查閱索引）", _scope_opts,
+                        horizontal=True, key="query_scope",
+                        format_func=lambda s: ("全部" if s == "以上全部"
+                                               else _scope_labels.get(s, s)))
+    q_input = st.text_input("2. " + T("question"), key="knowledge_query")
+    st.button("3. 查詢", key="query_submit")
+    if q_input:
+        st.caption("今次查詢範圍："
+                   + ("全部" if _q_scope == "以上全部"
+                      else _scope_labels.get(_q_scope, _q_scope)))
     _asof = max(_WS_SAVED_AT.values()) if _WS_SAVED_AT else None
     _c1, _c2 = st.columns([4, 1])
     _c1.caption("資料截至：" + (__import__("datetime").datetime.fromtimestamp(_asof).strftime("%H:%M:%S") if _asof else "登入後載入版本")
@@ -1210,6 +1234,17 @@ if _show(1):
     if q_input:
         from aggregate_tools import needed_tables, answer_query, TABLE_DEPT
         _agg_tables = needed_tables(q_input)
+        if _q_scope != "以上全部" and _agg_tables:
+            _in_scope = [t for t in _agg_tables
+                         if TABLE_DEPT.get(t, "") == _q_scope]
+            if not _in_scope:
+                st.info(f"「{_scope_labels.get(_q_scope, _q_scope)}」範圍冇呢條問題"
+                        "嘅數據，我唔會跌去其他範圍答。")
+                if st.button("轉去「以上全部」再查", key="scope_to_all_num"):
+                    st.session_state["query_scope"] = "以上全部"
+                    st.rerun()
+                q_input = ""
+            _agg_tables = _in_scope
         if _agg_tables and (_is_admin or _demo_mode() or all(
                 _dept_perm(TABLE_DEPT.get(_t, "")) != "無"
                 or (_t in ("Sales", "Sales棺材") and _perm("查詢訂單") != "無")
@@ -1280,8 +1315,17 @@ if _show(1):
             _f_idx = _ex.submit(search_index_entries, search_q)
             _f_res = _ex.submit(search, search_q,
                                 tuple(allowed_levels()), 20, DB_PATH,
-                                _scope_docs)
+                                _scope_docs,
+                                None if _q_scope == "以上全部" else _q_scope)
             index_hits = _f_idx.result()
+            if _q_scope != "以上全部":
+                index_hits = [h for h in index_hits
+                              if classify_doc(
+                                  (h["entry"].splitlines() or [""])[0])
+                              == _q_scope]
+                conf_contexts = [c for c in conf_contexts
+                                 if classify_doc(c.get("doc", ""))
+                                 == _q_scope]
             _parallel_results = _f_res.result()
         # 顯示頭 5 個, 但送去 AI 嗰陣送頭 10 個 — 答案有時喺第 8、9 段,
         # 淨係送頭 5 段 AI 就會話搵唔到 (例如「幾時交圖」嘅日期喺第 8 段)
@@ -1302,6 +1346,8 @@ if _show(1):
         _ws_hits=[]
         _ws_dept = {"Sales": "Sales", "Sales棺材": "Sales", "CRM": "Sales", "Finance": "Finance"}
         for _name in ("Sales","Sales棺材","CRM","Finance"):
+            if _q_scope != "以上全部" and _ws_dept[_name] != _q_scope:
+                continue  # 範圍外工作表唔查唔顯示
             if not (_is_admin or _demo_mode() or _dept_perm(_ws_dept[_name]) != "無"
                     or (_name in ("Sales", "Sales棺材") and _perm("查詢訂單") != "無")):
                 continue  # 冇部門權限唔載入唔顯示, 唔靠提示詞
@@ -1320,7 +1366,14 @@ if _show(1):
             st.markdown(f"**{_label}**：{len(_m)} 行")
             display_df(st, _m, use_container_width=True)
         if not results and order_matches.empty and not _ws_hits:
-            st.info("找不到資料，請嘗試使用關鍵字，或先於「增加知識」頁匯入資料。")
+            if _q_scope != "以上全部":
+                st.info(f"「{_scope_labels.get(_q_scope, _q_scope)}」範圍冇搵到"
+                        "相關資料，我唔會跌去其他範圍答。")
+                if st.button("轉去「以上全部」再查", key="scope_to_all"):
+                    st.session_state["query_scope"] = "以上全部"
+                    st.rerun()
+            else:
+                st.info("找不到資料，請嘗試使用關鍵字，或先於「增加知識」頁匯入資料。")
 
         # 兩段式: 索引收窄範圍先。信心低 + 多個候選實體/文件嗰陣, 先俾用戶
         # 揀邊個範圍, 揀完先針對嗰個範圍查來源內容, 唔全庫估一個答。
@@ -1403,8 +1456,13 @@ if _show(1):
                          for r in _picked[:8]]
             # 索引: 只送對中條目 (逐項列出先送全部)
             if _enum:
+                _entries = all_index_entries()
+                if _q_scope != "以上全部":
+                    _entries = [e for e in _entries
+                                if classify_doc((e.splitlines() or [""])[0])
+                                == _q_scope]
                 contexts += [{"doc": "2nd_Brain_Master (Google Doc 索引)", "text": e}
-                             for e in all_index_entries()[:40]]
+                             for e in _entries[:40]]
             contexts += [{"doc": "2nd_Brain_Master (Google Doc 全文)",
                           "text": get_detail_for_entry(hit["entry"])}
                          for hit in index_hits[:3]]
@@ -1441,7 +1499,9 @@ if _show(1):
                 _sf_cache.clear()
                 _sf_cache[_sf_sig] = small_files
             _ctx_docs = {c["doc"] for c in contexts}
-            for c in sorted((c for c in small_files if _rel(c) > 0),
+            for c in sorted((c for c in small_files if _rel(c) > 0
+                             and (_q_scope == "以上全部"
+                                  or classify_doc(c["doc"]) == _q_scope)),
                             key=_rel, reverse=True):
                 if c["doc"] in _ctx_docs:
                     continue
@@ -1468,9 +1528,9 @@ if _show(1):
             else:
                 cache = st.session_state.setdefault("ai_answer_cache", {})
                 if st.button(T("ask_again"), key=f"ai_reask_{q}"):
-                    cache.pop(q + "|" + _lang + "|" + str(sum(_WS_VERSION.values())), None)
+                    cache.pop(q + "|" + _lang + "|" + _q_scope + "|" + str(sum(_WS_VERSION.values())), None)
                 _streamed = False
-                if q + "|" + _lang + "|" + str(sum(_WS_VERSION.values())) not in cache:
+                if q + "|" + _lang + "|" + _q_scope + "|" + str(sum(_WS_VERSION.values())) not in cache:
                     _t_llm = _time.perf_counter()
                     # 串流: 逐段出字, 唔使等成段答案生成先見到嘢
                     try:
@@ -1500,8 +1560,8 @@ if _show(1):
                                 _ans = _ans2
                             else:
                                 _ans = not_found_message(_res_retry.get("question", ""), _res_retry["choice"])
-                        cache[q + "|" + _lang + "|" + str(sum(_WS_VERSION.values()))] = (_ans, _err)
-                answer, err = cache[q + "|" + _lang + "|" + str(sum(_WS_VERSION.values()))]
+                        cache[q + "|" + _lang + "|" + _q_scope + "|" + str(sum(_WS_VERSION.values()))] = (_ans, _err)
+                answer, err = cache[q + "|" + _lang + "|" + _q_scope + "|" + str(sum(_WS_VERSION.values()))]
                 if err:
                     st.warning(err)
                 else:
