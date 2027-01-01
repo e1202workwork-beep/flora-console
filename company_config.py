@@ -12,7 +12,7 @@ Eric 本來就係 admin, 系統認得係原有部署, 照舊運作唔鎖死佢�
 """
 
 # 防混版標記: 必須同 app_full.VERSION 一致, Admin 頁逐模組檢查。
-MODULE_VERSION = "2027.01.01-r5"
+MODULE_VERSION = "2027.01.01-r6"
 import json
 import os
 

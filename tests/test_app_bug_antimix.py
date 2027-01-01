@@ -49,7 +49,7 @@ class VersionMarkerTest(unittest.TestCase):
         # 同 app VERSION 一致, 唔准得個別模組標記。
         import importlib
         v = _app_version()
-        self.assertEqual(v, "2027.01.01-r3")
+        self.assertEqual(v, "2027.01.01-r6")
         for name in ("order_lines", "payment_tools", "finance_tools",
                      "aggregate_tools", "workflow_tools", "workflow_ui",
                      "approval_tools", "access_settings", "company_config",

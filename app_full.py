@@ -20,8 +20,8 @@ import streamlit as st
 import importlib as _importlib
 
 # 版本標記: 每次推送必須更新 (Admin 頁顯示, 對照部署係咪新版)。
-VERSION = "2027.01.01-r5"
-DEPLOY_MARKER = "2027-01-01 r4: 啟動自檢自動重載舊模組，解決 Streamlit 混版"
+VERSION = "2027.01.01-r6"
+DEPLOY_MARKER = "2027-01-01 r6: cookie bridge 改內置 html，移除 component 黃色警告"
 
 _IMP_DEGRADED = []  # ["mod.name", ...] 混版缺模組/函式清單, Admin banner 顯示
 def _imp(mod, name, fallback):
