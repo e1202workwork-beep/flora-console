@@ -13,7 +13,9 @@ DEFAULT_SETTINGS = {
         "folders": ["confidential/orders", "confidential/contracts", "confidential/whatsapp"], "admin": False, "steps": [1,2,3], "dept": "全部"},
 }
 
-_cache = {"ts": 0, "data": None}
+_cache = {"ts": 0, "data": None, "reserved": {}}
+# 保留鍵 (例如 _digest 每日電郵摘要設定/快照/紀錄) 同用戶權限存同一設定檔,
+# 但唔係用戶: load 時分開, save 時自動合併返, 唔會俾 Admin 儲存權限嗰陣抹走。
 
 
 def _secret(name):
@@ -46,6 +48,11 @@ def load_settings(force=False):
     if not data:
         data = {k: {"folders": list(v["folders"]), "admin": v["admin"], "steps": v.get("steps",[1,2,3]), "dept": v.get("dept","全部")}
                 for k, v in DEFAULT_SETTINGS.items()}
+    # 保留鍵分開存, 唔當用戶
+    reserved = {k: v for k, v in data.items()
+                if isinstance(k, str) and k.startswith("_")}
+    data = {k: v for k, v in data.items()
+            if not (isinstance(k, str) and k.startswith("_"))}
     # 電郵一律小寫, 避免 Eric.see1202@ 同 eric.see1202@ 當兩個帳戶
     data = {(k or "").strip().lower(): dict(v) for k, v in data.items()
             if isinstance(v, dict)}
@@ -66,22 +73,41 @@ def load_settings(force=False):
                 "confidential/whatsapp"})
     for _r in data.values():
         _migrate(_r) if "_migrate" in globals() else None
-    _cache.update(ts=time.time(), data=data)
+    _cache.update(ts=time.time(), data=data, reserved=reserved)
     return data
 
 
-def save_settings(settings):
-    """成功回傳 (True, ''), 失敗 (False, 訊息)。"""
+def load_reserved():
+    load_settings()
+    return dict(_cache.get("reserved") or {})
+
+
+def save_reserved(key, value):
+    """更新一個保留鍵 (例如 _digest), 用戶權限原封不動。"""
+    settings = load_settings()
+    reserved = load_reserved()
+    reserved[key] = value
+    return save_settings(settings, reserved=reserved)
+
+
+def save_settings(settings, reserved=None):
+    """成功回傳 (True, ''), 失敗 (False, 訊息)。
+    保留鍵自動合併返, Admin 儲存權限唔會抹走 _digest 設定/快照/紀錄。"""
     url, token = _secret("APPS_SCRIPT_UPLOAD_URL"), _secret("APPS_SCRIPT_UPLOAD_TOKEN")
     if not url or not token:
         return False, "未設定 Apps Script, 未能儲存"
+    if reserved is None:
+        reserved = load_reserved()
+    merged = dict(settings)
+    merged.update(reserved or {})
     try:
         import requests
         r = requests.post(url, json={"token": token, "action": "save_settings",
-                                     "settings": settings}, timeout=30)
+                                     "settings": merged}, timeout=30)
         payload = r.json()
         if payload.get("ok"):
-            _cache.update(ts=time.time(), data=settings)
+            _cache.update(ts=time.time(), data=settings,
+                          reserved=dict(reserved or {}))
             return True, ""
         return False, str(payload.get("error") or "儲存失敗")
     except Exception as e:

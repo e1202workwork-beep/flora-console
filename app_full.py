@@ -1107,6 +1107,50 @@ if _logged_in_alerts := (_is_admin or bool(st.session_state.get("session_token")
         _wf_alerts(_wf_ctx())
     except Exception:
         pass
+    # 每日待處理電郵摘要: 登入後更新快照 (內容有變先寫 Drive),
+    # Apps Script 定時觸發器到設定時間先寄; 未部署 Code.gs 之前唔會寄。
+    if not _demo_mode() and not st.session_state.get("_digest_refreshed"):
+        st.session_state["_digest_refreshed"] = True
+        try:
+            from access_settings import load_settings as _dg_ls, \
+                load_reserved as _dg_lr, save_reserved as _dg_sr
+            from digest_tools import build_snapshot as _dg_snap, \
+                get_config as _dg_cfg, RESERVED_KEY as _DG_KEY
+            from workflow_ui import load_sheet as _dg_sheet, _rows as _dg_rows
+            _dg_reserved = dict(_dg_lr().get(_DG_KEY) or {})
+            if _dg_cfg(_dg_reserved).get("enabled"):
+                _ctx_dg = _wf_ctx()
+                try:
+                    from quality_tools import list_pending as _dg_qp
+                    _dg_quality = _dg_qp()
+                except Exception:
+                    _dg_quality = []
+                _snap = _dg_snap(
+                    _dg_ls(), _dg_rows(_dg_sheet(_ctx_dg, "Procurement入貨")),
+                    _dg_rows(_dg_sheet(_ctx_dg, "HR入職")),
+                    _dg_rows(_dg_sheet(_ctx_dg, "Admin合約")),
+                    quality_pending=_dg_quality)
+                if _snap["hash"] != (_dg_reserved.get("snapshot") or {}).get("hash"):
+                    _dg_reserved["snapshot"] = _snap
+                    _dg_sr(_DG_KEY, _dg_reserved)
+        except Exception:
+            pass
+    # 個人退訂每日電郵提醒
+    if not _demo_mode() and _current_email():
+        try:
+            from access_settings import load_settings as _dg_ls2, \
+                save_settings as _dg_ss2
+            _me = _current_email().strip().lower()
+            _all = _dg_ls2()
+            if _me in _all:
+                _opt = st.sidebar.checkbox(
+                    "每日待處理電郵提醒", key="digest_opt_in",
+                    value=not _all[_me].get("digest_opt_out"))
+                if _opt == bool(_all[_me].get("digest_opt_out")):
+                    _all[_me]["digest_opt_out"] = not _opt
+                    _dg_ss2(_all)
+        except Exception:
+            pass
 _can_orders = _dept_view in _ORDER_DEPTS
 _can_edit_dept = _dept_perm(_dept_view) == "可編輯"
 # 報告問題: 登入用戶喺 sidebar 直接報, 存 Drive「問題報告」, admin 喺 Admin 設定跟進
@@ -3815,6 +3859,45 @@ if _show(5):
                 st.warning("已喺今次 session 生效，但未確認存入 Drive，請再試儲存。")
             st.rerun()
         st.divider()
+        # 每日待處理電郵摘要 (admin 開關/時間/測試/紀錄)
+        st.markdown("### 📧 每日待處理電郵提醒")
+        try:
+            from access_settings import load_reserved as _dg_lr2, \
+                save_reserved as _dg_sr2
+            from digest_tools import get_config as _dg_cfg2, \
+                send_test_email as _dg_test, RESERVED_KEY as _DG_KEY2
+            _dg_r = dict(_dg_lr2().get(_DG_KEY2) or {})
+            _dg_c = _dg_cfg2(_dg_r)
+            _dg_on = st.checkbox("開啟每日電郵提醒（每人每日最多一封，冇待處理唔寄）",
+                                 value=_dg_c["enabled"], key="digest_enabled")
+            _dg_cols = st.columns(2)
+            _dg_hour = _dg_cols[0].number_input(
+                "寄出時間（香港時間，時）", 0, 23, _dg_c["hour"], key="digest_hour")
+            _dg_min = _dg_cols[1].number_input(
+                "分", 0, 59, _dg_c["minute"], key="digest_minute")
+            st.caption("摘要由 AllDesk 按每人權限計，只寄本人、唔 Cc、金額唔入電郵。"
+                       "實際寄出要 Apps Script 定時觸發器（Code.gs 更新後喺 Apps Script "
+                       "執行一次 setupDigestTrigger）；未部署之前唔會寄，站內提醒照舊。")
+            if st.button("儲存電郵提醒設定", key="digest_save"):
+                _dg_r["config"] = {"enabled": bool(_dg_on),
+                                   "hour": int(_dg_hour), "minute": int(_dg_min)}
+                _ok_dg, _err_dg = _dg_sr2(_DG_KEY2, _dg_r)
+                st.success("已儲存。") if _ok_dg else st.error(f"儲存失敗: {_err_dg}")
+            if st.button("寄測試電郵俾我自己", key="digest_test"):
+                _ok_t, _err_t = _dg_test(_current_email() or "")
+                st.success("測試電郵已寄，請查收件箱。") if _ok_t else \
+                    st.error(f"未寄出: {_err_t}")
+            _dg_log = (_dg_r.get("log") or [])[-10:]
+            if _dg_log:
+                st.caption("最近寄送紀錄：")
+                for _e in reversed(_dg_log):
+                    st.caption(f"・{_e.get('date', '')} {_e.get('email', '')} "
+                               f"{_e.get('status', '')} {_e.get('detail', '')}")
+            else:
+                st.caption("未有寄送紀錄（觸發器未部署或者未到寄出時間）。")
+        except Exception as _dge:
+            st.warning(f"電郵提醒設定未能載入：{_dge}")
+        st.divider()
         from access_settings import load_settings, save_settings
         settings = load_settings()  # 唔好每下 rerun force 去 Drive 拎 (成頁灰); 60秒快取, 自己儲存即更新
         st.caption("只有機密資料夾須逐一授權；其他資料夾（Shared、2ndBrain_Attachments_ToProcess、2nd_Brain_Master）不設限制。獲授權用戶驗證後可搜尋該機密資料夾，未獲授權者不會看到相關內容。修改後請按「儲存」。")
@@ -3887,7 +3970,9 @@ if _show(5):
                 new_settings[em] = {"folders": sorted(granted[em]),
                                     "admin": admin_flags[em],
                                     "pages": page_choices[em],
-                                    "dept_pages": dept_page_choices[em]}
+                                    "dept_pages": dept_page_choices[em],
+                                    "digest_opt_out": bool(
+                                        settings[em].get("digest_opt_out"))}
             if new_email.strip():
                 new_settings[new_email.strip().lower()] = {
                     "folders": ["confidential/orders", "confidential/contracts"],
