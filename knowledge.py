@@ -147,11 +147,36 @@ def agg_permission_ok(tables, allowed_depts, table_dept):
     return True
 
 
+def sensitive_refusal(question):
+    """電話號碼/密碼明確拒絕: 就算 Shared 文件有都唔出, 檢索/AI 之前擋。
+    電話費係支出項目唔拒絕。"""
+    q = to_simp(question or "").lower() + " " + (question or "").lower()
+    if any(k in q for k in ("密碼", "密码", "password", "passwd",
+                            "驗證碼", "验证码", "驗证碼", "otp", "登入碼")):
+        return ("唔會提供密碼／驗證碼：系統唔儲存密碼，登入驗證碼只會"
+                "寄去本人電郵，查詢頁唔會顯示任何密碼或驗證碼。")
+    q2 = q.replace("電話費", "").replace("电话费", "")
+    if any(k in q2 for k in ("電話", "电话", "手機", "手机", "phone",
+                             "telephone", "mobile number")):
+        return ("唔會喺查詢頁提供電話號碼（就算文件或客戶資料有都唔出）。"
+                "有權限嘅同事請去「客戶資料」頁查閱。")
+    return None
+
+
+def is_exhibition_question(question):
+    q = to_simp(question or "").lower()
+    return any(k in q for k in ("展覽", "展览", "展會", "展会",
+                                "exhibition", "expo", "trade fair"))
+
+
 def permission_refusal(question, tables, allowed_depts, table_dept,
                        privileged=False):
     """權限唔夠嗰陣嘅明確拒絕句; 有權回 None。
     拒絕要喺檢索/AI 之前發生: 唔送資料去模型, 亦唔好等 AI 失敗
     先用「暫時不可用」含糊帶過, 用戶要知係權限問題。"""
+    _sens = sensitive_refusal(question)
+    if _sens:
+        return _sens
     if privileged:
         return None
     allowed = set(allowed_depts or [])
@@ -228,6 +253,10 @@ def needs_two_stage(scope, question, candidates, confidence="medium"):
            ("全部", "所有", "逐項", "列出", "list all", "every")):
         return False
     if scope == "展覽會":
+        return True
+    # 全部範圍問展覽會都一樣: 多個候選展會未指明邊場, 先揀先答,
+    # 唔可以因為揀咗「全部」就估一場答。
+    if scope in ("以上全部", "", None) and is_exhibition_question(question):
         return True
     return confidence == "low"
 

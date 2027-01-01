@@ -69,6 +69,35 @@ def _is_absent(settings, email, absent):
     return email in (absent or set()) or r.get("status") == "離職"
 
 
+def default_simulation_applicant(settings):
+    """模擬申請人預設揀非管理員員工: 預設用管理員自己會即刻撞
+    「唔可以批自己」, 用戶以為批核壞咗。冇非管理員先回管理員。"""
+    emails = sorted((settings or {}).keys())
+    non_admin = [em for em in emails
+                 if not (settings[em] or {}).get("admin")
+                 and (settings[em] or {}).get("status") != "離職"]
+    if non_admin:
+        return non_admin[0]
+    return emails[0] if emails else ""
+
+
+def simulation_notice(settings, applicant):
+    """唯一管理員/申請人係管理員嗰陣講明點解冇批核人 (自批政策不變)。"""
+    settings = settings or {}
+    admins = [em for em, r in settings.items() if (r or {}).get("admin")]
+    non_admin = [em for em, r in settings.items()
+                 if not (r or {}).get("admin")]
+    if len(admins) == 1 and not non_admin:
+        return ("而家係唯一管理員、未有其他員工：管理員唔可以批自己嘅"
+                "申請，所以未有批核人。新增員工（或多一位管理員）之後，"
+                "員工申請就會自動去管理員批核。自批政策不變。")
+    if (settings.get(applicant) or {}).get("admin") and non_admin:
+        return ("模擬申請人而家係管理員本人：管理員申請要由另一位"
+                "管理員批，唔可以自批。想睇員工申請流程，揀一位"
+                "非管理員員工做模擬申請人。")
+    return ""
+
+
 def approval_chain(settings, org, applicant, req_type="採購", amount=0,
                    absent=None):
     """回 (chain, error)。chain 每站: {email,title,level,role,threshold,chase_days,note}
@@ -88,7 +117,11 @@ def approval_chain(settings, org, applicant, req_type="採購", amount=0,
                   if r.get("admin") and em != applicant
                   and not _is_absent(settings, em, absent)]
         if not bosses:
-            return [], "冇可批核嘅管理員（唔可以批自己）"
+            return [], ("你係唯一管理員、未有其他員工，唔可以批自己嘅申請，"
+             "所以未有批核人；新增員工或多一位管理員後再試"
+             "（自批政策不變）"
+             if (settings.get(applicant) or {}).get("admin")
+             else "冇可批核嘅管理員（唔可以批自己）")
         return [{"email": bosses[0], "title": "老闆/管理員", "level": "老闆",
                  "role": "老闆", "threshold": None,
                  "chase_days": rules["chase_days"], "note": "冇 Org Chart 職位，直接去老闆"}], ""
@@ -147,7 +180,8 @@ def approval_chain(settings, org, applicant, req_type="採購", amount=0,
                   if r.get("admin") and em != applicant
                   and not _is_absent(settings, em, absent)]
         if not bosses:
-            return [], "所有批核人缺席/離職，又冇管理員可以升級（唔可以批自己）"
+            return [], ("所有批核人缺席/離職，又冇其他管理員可以升級；"
+             "唯一管理員唔可以批自己（自批政策不變）")
         chain = [{"email": bosses[0], "title": "老闆/管理員", "level": "老闆",
                   "role": "老闆", "threshold": None,
                   "chase_days": rules["chase_days"],

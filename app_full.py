@@ -18,11 +18,190 @@ import streamlit as st
 # 防混版: Streamlit 部署快取可能新 app_full 配舊模組, 缺新函式唔准成個 app 冧。
 # 所有頂層跨模組 import 經 _imp 拎, 拎唔到用後備, 功能降級唔好 ImportError。
 import importlib as _importlib
+
+# 版本標記: 每次推送必須更新 (Admin 頁顯示, 對照部署係咪新版)。
+VERSION = "2027.01.01-r2"
+DEPLOY_MARKER = "2027-01-01 全面修復: 查詢同義/裸名/拒絕 + 版本防禦 + 跳頁還原"
+
+_IMP_DEGRADED = []  # ["mod.name", ...] 混版缺模組/函式清單, Admin banner 顯示
 def _imp(mod, name, fallback):
     try:
         return getattr(_importlib.import_module(mod), name)
     except Exception:
+        _tag = f"{mod}.{name}"
+        if _tag not in _IMP_DEGRADED:
+            _IMP_DEGRADED.append(_tag)
         return fallback
+
+_MOD_CACHE = {}
+def _mod(mod):
+    """防禦式拎模組: 缺/舊版回 None 並記錄降級, 唔爆 ImportError。"""
+    if mod not in _MOD_CACHE:
+        try:
+            _MOD_CACHE[mod] = _importlib.import_module(mod)
+        except Exception:
+            _MOD_CACHE[mod] = None
+            if mod not in _IMP_DEGRADED:
+                _IMP_DEGRADED.append(mod)
+    return _MOD_CACHE[mod]
+
+def _version_warning():
+    if not _IMP_DEGRADED:
+        return ""
+    return ("⚠ 版本不一致：以下模組/函式未能載入（部署快取混版），"
+            "相關功能已降級或停用以保護數據，請等部署完成後重新整理："
+            + "、".join(_IMP_DEGRADED))
+
+def _fb_num(v):
+    try:
+        return float(str(v or "").replace(",", "").strip() or 0)
+    except (TypeError, ValueError):
+        return 0.0
+
+def _fb_line(order):
+    amt = _fb_num((order or {}).get("Amt") or (order or {}).get("總額(自動)"))
+    return {"Item": (order or {}).get("Item", ""),
+            "Description": (order or {}).get("Description") or "其他",
+            "Qty": _fb_num((order or {}).get("Qty")) or 1,
+            "Unit Price": _fb_num((order or {}).get("Unit Price")) or amt,
+            "Amt": amt}
+
+# 關鍵模組缺失時嘅安全後備: 唔刪單、唔覆寫金額、權限 fail-closed。
+_FALLBACKS = {
+    ("order_lines", "LINE_COLS"): ["訂單Transaction ID", "Invoice No.",
+        "Customer", "Invoice Date", "Currency", "行號", "Item",
+        "Description", "Qty", "Unit Price", "Amt", "來源", "備註"],
+    ("payment_tools", "RECEIPT_COLS"): ["Invoice No.", "Customer",
+        "收款日期", "收款金額", "貨幣", "付款方法", "來源", "備註"],
+    ("order_lines", "can_delete_order"): lambda *a, **k: False,
+    ("order_lines", "delete_order_rows"):
+        lambda orders, lines, tx: (orders, lines, None, []),
+    ("order_lines", "delete_order_audit"):
+        lambda *a, **k: "（版本不一致，明細未能載入）",
+    ("order_lines", "line_rows_for_table"): lambda *a, **k: None,
+    ("order_lines", "collect_order_lines"):
+        lambda order, *a, **k: ([_fb_line(order)], False),
+    ("order_lines", "legacy_line"): lambda order: _fb_line(order),
+    ("order_lines", "order_lines"):
+        lambda order, m=None: (m or {}).get(
+            str((order or {}).get("Transaction ID") or "").strip())
+            or [_fb_line(order)],
+    ("order_lines", "lines_by_tx"): lambda rows: {},
+    ("order_lines", "expand_order_rows"): lambda order, lines: [order],
+    ("order_lines", "is_blank_line"):
+        lambda r: not str((r or {}).get("Description") or "").strip()
+        or str((r or {}).get("Description")).strip() == "其他",
+    ("order_lines", "normalize_line"): lambda r, i=1: {
+        "Item": (r or {}).get("Item", ""),
+        "Description": (r or {}).get("Description") or "其他",
+        "Qty": _fb_num((r or {}).get("Qty")) or 1,
+        "Unit Price": _fb_num((r or {}).get("Unit Price")),
+        "Amt": (_fb_num((r or {}).get("Qty")) or 1)
+               * _fb_num((r or {}).get("Unit Price"))},
+    ("order_lines", "lines_total"):
+        lambda lines: sum(_fb_num((l or {}).get("Amt")) for l in lines or []),
+    ("order_lines", "apply_lines_to_order"): lambda order, lines: (
+        order, lines, sum(_fb_num((l or {}).get("Amt")) for l in lines or [])),
+    ("order_lines", "product_sales"): lambda *a, **k: {},
+    ("payment_tools", "receipts_by_invoice"): lambda rows: {},
+    ("payment_tools", "order_amount"):
+        lambda r: _fb_num((r or {}).get("Amt") or (r or {}).get("總額(自動)")),
+    ("payment_tools", "payment_state"): lambda r, m=None: {
+        "amount": _fb_num((r or {}).get("Amt") or (r or {}).get("總額(自動)")),
+        "paid": _fb_num((r or {}).get("Paid Amount")),
+        "remaining": max(_fb_num((r or {}).get("Amt")
+                                  or (r or {}).get("總額(自動)"))
+                         - _fb_num((r or {}).get("Paid Amount")), 0.0),
+        "status": "未付", "receipts": [], "latest_date": ""},
+    ("access_settings", "load_settings"): lambda *a, **k: {},
+    ("access_settings", "load_reserved"): lambda *a, **k: {},
+    ("access_settings", "save_settings"):
+        lambda *a, **k: (False, "版本不一致，未儲存"),
+    ("access_settings", "save_reserved"):
+        lambda *a, **k: (False, "版本不一致，未儲存"),
+    ("access_settings", "is_admin"): lambda *a, **k: False,
+    ("access_settings", "pages_for"): lambda *a, **k: {},
+    ("access_settings", "dept_pages_for"): lambda *a, **k: {},
+    ("access_settings", "folders_for"): lambda *a, **k: [],
+    ("access_settings", "PAGES"): ["查詢", "增加知識", "查詢訂單",
+                                   "Dashboard", "做賬"],
+    ("access_settings", "WORKBENCH_DEPTS"): ["Sales", "Marketing",
+        "Finance", "Procurement", "HR", "Admin"],
+    ("access_settings", "_migrate"): lambda r: r or {},
+    ("company_config", "legacy_knowledge_enabled"): lambda *a, **k: False,
+    ("company_config", "company_admin_email"): lambda *a, **k: "",
+    ("company_config", "SETUP_GUIDE"): "",
+    ("package_settings", "has_feature"): lambda *a, **k: False,
+    ("package_settings", "dept_allowed"): lambda *a, **k: False,
+    ("package_settings", "normalize"): lambda x=None, *a, **k: x or {},
+    ("package_settings", "from_rows"): lambda rows: None,
+    ("package_settings", "badge_html"): lambda *a, **k: "",
+    ("package_settings", "PACKAGES"): ["Free"],
+    ("package_settings", "CAPS"): {"Free": 50000},
+    ("package_settings", "ADDONS"): [],
+    ("package_settings", "TIER_SUMMARY"): {"Free": ""},
+    ("package_settings", "comparison_rows"): lambda *a, **k: [],
+    ("package_settings", "NOT_INCLUDED_NOTE"): "",
+    ("package_settings", "trial_status"): lambda *a, **k: "",
+    ("package_settings", "to_rows"): lambda *a, **k: [],
+    ("package_settings", "usage"): lambda *a, **k: {},
+    ("aggregate_tools", "needed_tables"): lambda q: [],
+    ("aggregate_tools", "answer_query"): lambda *a, **k: None,
+    ("aggregate_tools", "answer_query_cached"): lambda *a, **k: None,
+    ("aggregate_tools", "agg_cache_stats"): lambda *a, **k: {},
+    ("aggregate_tools", "TABLE_DEPT"): {},
+    ("aggregate_tools", "sensitive_refusal"): lambda q: None,
+    ("aggregate_tools", "is_bare_name_query"): lambda q: False,
+    ("workflow_ui", "sidebar_alerts"): lambda ctx: None,
+    ("workflow_ui", "load_sheet"): lambda ctx, name: None,
+    ("workflow_ui", "_rows"): lambda df: [],
+    ("finance_tools", "split_invoice_nos"):
+        lambda s: [x.strip() for x in str(s or "").replace("，", ",").split(",")
+                   if x.strip()],
+    ("finance_tools", "invoice_info"): lambda *a, **k: None,
+    ("finance_tools", "allocate_amount"): lambda *a, **k: [],
+    ("finance_tools", "FINANCE_COLS"): [],
+    ("workflow_ui", "render_contracts"): lambda ctx: None,
+    ("workflow_ui", "render_inbound"): lambda ctx: None,
+    ("workflow_ui", "render_onboard"): lambda ctx: None,
+    ("workflow_ui", "render_outbound"): lambda ctx: None,
+    ("workflow_ui", "render_payables"): lambda ctx: None,
+    ("approval_tools", "REQUEST_TYPES"): ["採購", "付款", "假期", "報銷", "其他"],
+    ("approval_tools", "flow_html"): lambda *a, **k: "⚠ 版本不一致，批核流程圖未能載入",
+    ("approval_tools", "flow_text"): lambda *a, **k: "⚠ 版本不一致",
+    ("approval_tools", "rules_for"): lambda *a, **k: {
+        "manager_up_to": 10000, "head_up_to": 50000, "chase_days": 3},
+    ("approval_tools", "set_rule"): lambda *a, **k: (None, "版本不一致，未儲存"),
+    ("approval_tools", "eligible_approvers"): lambda *a, **k: [],
+    ("approval_tools", "suggest_approver"): lambda *a, **k: (None, "版本不一致", []),
+    ("approval_tools", "vacation_map"): lambda *a, **k: set(),
+    ("approval_tools", "default_simulation_applicant"):
+        lambda settings: sorted((settings or {}).keys())[0]
+        if settings else "",
+    ("approval_tools", "simulation_notice"): lambda *a, **k: "",
+}
+
+def _fn(mod, name):
+    """拎關鍵模組函式/常數: 缺就用安全後備 + 記錄降級, 唔爆。"""
+    m = _mod(mod)
+    if m is not None and hasattr(m, name):
+        return getattr(m, name)
+    _tag = f"{mod}.{name}"
+    if _tag not in _IMP_DEGRADED:
+        _IMP_DEGRADED.append(_tag)
+    if (mod, name) in _FALLBACKS:
+        return _FALLBACKS[(mod, name)]
+    def _missing(*a, **k):
+        return None
+    return _missing
+
+# 頂層預載關鍵模組: 混版一開 app 就知邊啲缺, Admin banner 即刻顯示,
+# 唔使等用戶撳開單/刪單先爆。
+for _cm in ("order_lines", "payment_tools", "finance_tools",
+            "aggregate_tools", "workflow_tools", "workflow_ui",
+            "approval_tools", "access_settings", "company_config",
+            "package_settings", "org_tools", "knowledge", "auth"):
+    _mod(_cm)
 def _stub_none(*a, **k):
     return None
 def _stub_false(*a, **k):
@@ -34,7 +213,7 @@ def _stub_empty_str(*a, **k):
 def _stub_identity(x=None, *a, **k):
     return x
 
-check_session = _imp("auth", "check_session", _stub_none)
+check_session = _imp("auth", "check_session", lambda *a, **k: {"ok": False})
 logout = _imp("auth", "logout", _stub_none)
 request_otp = _imp("auth", "request_otp", _stub_false)
 verify_otp = _imp("auth", "verify_otp", _stub_false)
@@ -48,10 +227,22 @@ assess_confidence = _imp("knowledge", "assess_confidence",
 classify_doc = _imp("knowledge", "classify_doc", lambda *a, **k: "其他")
 scope_options = _imp("knowledge", "scope_options",
                      lambda allowed: ["以上全部"] + list(allowed or []) + ["展覽會", "其他"])
-scope_agg_tables = _imp("knowledge", "scope_agg_tables", lambda tables, *a, **k: list(tables or []))
-agg_permission_ok = _imp("knowledge", "agg_permission_ok", lambda *a, **k: True)
+scope_agg_tables = _imp("knowledge", "scope_agg_tables", lambda tables, *a, **k: [])
+agg_permission_ok = _imp("knowledge", "agg_permission_ok", _stub_false)
 permission_refusal = _imp("knowledge", "permission_refusal", _stub_none)
-doc_visible_to = _imp("knowledge", "doc_visible_to", lambda *a, **k: True)
+def _sens_fallback(q):
+    s = str(q or "").lower()
+    if any(k in s for k in ("密碼", "password", "驗證碼", "otp")):
+        return "唔會提供密碼／驗證碼：系統唔儲存密碼，查詢頁唔會顯示。"
+    s2 = s.replace("電話費", "")
+    if any(k in s2 for k in ("電話", "手機", "phone")):
+        return "唔會喺查詢頁提供電話號碼（就算文件有都唔出）。"
+    return None
+sensitive_refusal = _imp("knowledge", "sensitive_refusal", _sens_fallback)
+is_exhibition_question = _imp("knowledge", "is_exhibition_question",
+                              lambda q: any(k in str(q or "") for k in
+                                            ("展覽", "展會", "exhibition", "expo")))
+doc_visible_to = _imp("knowledge", "doc_visible_to", _stub_false)
 entity_candidates = _imp("knowledge", "entity_candidates", _stub_empty_list)
 needs_two_stage = _imp("knowledge", "needs_two_stage",
                        lambda scope, q, c, confidence="medium": confidence == "low" and len(c or []) >= 2)
@@ -371,8 +562,8 @@ with _col_title:
 
 def _legacy_docs_on():
     try:
-        from company_config import legacy_knowledge_enabled
-        from access_settings import load_settings as _ls_leg
+        legacy_knowledge_enabled = _fn("company_config", "legacy_knowledge_enabled")
+        _ls_leg = _fn("access_settings", "load_settings")
         return legacy_knowledge_enabled(_ls_leg())
     except Exception:
         return False
@@ -380,8 +571,9 @@ def _legacy_docs_on():
 
 # 新公司未開通: 顯示指引, 唔指向任何人嘅資料夾/文件
 try:
-    from company_config import company_admin_email as _cae, SETUP_GUIDE as _sg
-    from access_settings import load_settings as _ls_setup
+    _cae = _fn("company_config", "company_admin_email")
+    _sg = _fn("company_config", "SETUP_GUIDE")
+    _ls_setup = _fn("access_settings", "load_settings")
     if not _cae() and not any(v.get("admin") for v in _ls_setup().values()):
         st.warning(_sg)
 except Exception:
@@ -451,8 +643,8 @@ def ensure_seed_knowledge():
     # repo knowledge_docs/ 係 Eric 個人文件, 只入 Eric app;
     # 新公司文件由自己 Drive 經 fetch_knowledge_from_drive 嚟。
     try:
-        from company_config import legacy_knowledge_enabled
-        from access_settings import load_settings as _ls_gate
+        legacy_knowledge_enabled = _fn("company_config", "legacy_knowledge_enabled")
+        _ls_gate = _fn("access_settings", "load_settings")
         if not legacy_knowledge_enabled(_ls_gate()):
             return
     except Exception:
@@ -655,7 +847,7 @@ def order_dfs():
 
 
 def receipts_df():
-    from payment_tools import RECEIPT_COLS
+    RECEIPT_COLS = _fn("payment_tools", "RECEIPT_COLS")
     df = load_dept_df("收款紀錄")
     for c in RECEIPT_COLS:
         if c not in df.columns:
@@ -670,7 +862,7 @@ def save_receipts(df):
 
 
 def lines_df():
-    from order_lines import LINE_COLS
+    LINE_COLS = _fn("order_lines", "LINE_COLS")
     df = load_dept_df("訂單明細")
     for c in LINE_COLS:
         if c not in df.columns:
@@ -686,12 +878,16 @@ def save_lines(df):
 
 def replace_order_lines(order, lines, source="手動輸入"):
     """呢張單嘅明細整批取代 (舊單遷移/修改都行呢度), 其他單唔郁。"""
-    from order_lines import line_rows_for_table
+    line_rows_for_table = _fn("order_lines", "line_rows_for_table")
     tx = str(order.get(TX_ID) or "").strip()
     df = lines_df().copy()
     if tx and "訂單Transaction ID" in df.columns:
         df = df[df["訂單Transaction ID"].astype(str).str.strip() != tx]
     new_rows = line_rows_for_table(order, lines, source)
+    if new_rows is None:
+        # 混版缺 order_lines: 唔好用空明細覆寫舊明細, 原封不動
+        st.warning(_version_warning() or "版本不一致，訂單明細未儲存。")
+        return False
     if new_rows:
         df = pd.concat([df, pd.DataFrame(new_rows)], ignore_index=True)
     return save_lines(df)
@@ -715,12 +911,13 @@ def append_receipts(new_rows):
 
 def sync_order_payment(dept, idx_list, invoice):
     """按收款明細累計更新訂單快取: Paid Amount=累計, Paid date=最新, Status 推導。"""
-    from payment_tools import payment_state, receipts_by_invoice
+    payment_state = _fn("payment_tools", "payment_state")
+    receipts_by_invoice = _fn("payment_tools", "receipts_by_invoice")
     df = load_dept_df(dept)
     rmap = receipts_by_invoice(receipts_df().to_dict("records"))
     total_amt = 0.0
     for idx in idx_list:
-        from payment_tools import order_amount
+        order_amount = _fn("payment_tools", "order_amount")
         total_amt += order_amount(df.loc[idx].to_dict())
     first = df.loc[idx_list[0]].to_dict() if idx_list else {}
     stt = payment_state({**first, "Amt": total_amt, "Invoice No.": invoice}, rmap)
@@ -742,8 +939,11 @@ def sync_order_payment(dept, idx_list, invoice):
 def mark_invoices_paid(invoice_text, total, currency, paid_date, method=""):
     """一筆銀行金額分攤去多張 invoice: 每張加一筆收款紀錄 (獨立金額+日期),
     累計對 invoice; 未收清 = 部分付款, 剩餘自動計。分攤按剩餘金額比例。"""
-    from finance_tools import allocate_amount, invoice_info, split_invoice_nos
-    from payment_tools import payment_state, receipts_by_invoice
+    allocate_amount = _fn("finance_tools", "allocate_amount")
+    invoice_info = _fn("finance_tools", "invoice_info")
+    split_invoice_nos = _fn("finance_tools", "split_invoice_nos")
+    payment_state = _fn("payment_tools", "payment_state")
+    receipts_by_invoice = _fn("payment_tools", "receipts_by_invoice")
     dfs = order_dfs()
     existing = receipts_df().to_dict("records")
     infos, missing = [], []
@@ -908,7 +1108,7 @@ def granted_folders():
         return []
     # 用最新設定, 唔好用登入嗰陣嘅快照: Admin 啱啱俾/收權要即刻生效
     try:
-        from access_settings import folders_for
+        folders_for = _fn("access_settings", "folders_for")
         live = folders_for(chk["email"])
     except Exception:
         live = chk.get("folders", [])
@@ -1011,8 +1211,8 @@ def search_index_entries(q):
 @st.cache_data(ttl=600)
 def all_index_entries():
     try:
-        from company_config import legacy_knowledge_enabled
-        from access_settings import load_settings as _ls_idx
+        legacy_knowledge_enabled = _fn("company_config", "legacy_knowledge_enabled")
+        _ls_idx = _fn("access_settings", "load_settings")
         if not legacy_knowledge_enabled(_ls_idx()):
             return []
     except Exception:
@@ -1049,8 +1249,8 @@ def format_index_entry(entry):
 @st.cache_data(ttl=600)
 def _all_full_entries():
     try:
-        from company_config import legacy_knowledge_enabled
-        from access_settings import load_settings as _ls_full
+        legacy_knowledge_enabled = _fn("company_config", "legacy_knowledge_enabled")
+        _ls_full = _fn("access_settings", "load_settings")
         if not legacy_knowledge_enabled(_ls_full()):
             return []
     except Exception:
@@ -1132,7 +1332,7 @@ def _is_admin_unlocked():
     if not chk.get("ok"):
         return False
     try:
-        from access_settings import is_admin
+        is_admin = _fn("access_settings", "is_admin")
         return is_admin(chk["email"])
     except Exception:
         return False
@@ -1190,7 +1390,8 @@ if _demo_mode():
 elif st.session_state.get("session_token"):
     _chk0 = check_session(st.session_state.session_token)
     if _chk0.get("ok"):
-        from access_settings import pages_for, dept_pages_for
+        pages_for = _fn("access_settings", "pages_for")
+        dept_pages_for = _fn("access_settings", "dept_pages_for")
         _user_pages = pages_for(_chk0["email"])
         _user_dept_pages = dept_pages_for(_chk0["email"])
 def _perm(page):
@@ -1200,7 +1401,7 @@ def _dept_perm(dept):
 # 部門顯示名稱 (公司自訂, 內部 ID 不變): Admin 設定改名, 全系統跟住變
 _DEPT_LABELS = {}
 try:
-    from access_settings import load_reserved as _lr_labels
+    _lr_labels = _fn("access_settings", "load_reserved")
     _DEPT_LABELS = dict((_lr_labels().get("_org") or {}).get("dept_labels") or {})
 except Exception:
     _DEPT_LABELS = {}
@@ -1211,14 +1412,14 @@ def _labels_text(text):
     return _alt(text, _DEPT_LABELS)
 # 公司 Package: 未買 add-on 部門非 admin 隱藏; 未設定過全部開, 唔影響現有用戶
 _pkg_norm = _imp("package_settings", "normalize", _stub_identity)
-_pkg_dept_allowed = _imp("package_settings", "dept_allowed", lambda *a, **k: True)
+_pkg_dept_allowed = _imp("package_settings", "dept_allowed", _stub_false)
 if "company_package" not in st.session_state:
     _pkg = None
     try:
         _dr_pkg = _drive_worksheet("get_worksheet", "公司Package")
         if _dr_pkg and _dr_pkg.get("csv"):
             import io as _io_pkg
-            from package_settings import from_rows as _pkg_from_rows
+            _pkg_from_rows = _fn("package_settings", "from_rows")
             _pkg = _pkg_from_rows(pd.read_csv(_io_pkg.StringIO(_dr_pkg["csv"]), dtype=str).fillna("").to_dict("records"))
     except Exception:
         _pkg = None
@@ -1226,22 +1427,25 @@ if "company_package" not in st.session_state:
 _company_package = st.session_state["company_package"]
 def _pkg_has(_feat):
     try:
-        from package_settings import has_feature as _hf
+        _hf = _fn("package_settings", "has_feature")
         return _hf(_company_package, _feat)
     except Exception:
-        return True
+        return False
 def _pkg_locked(_feat_label, _tier):
     st.info(f"🔒 {_feat_label}係 {_tier} 或以上版本功能。你而家嘅版本未包，升級即刻解鎖，數據原地不動。左邊欄「Package 同申請升級」可以申請。")
 
 # Package 徽章加申請升級 (標題位置一眼知用緊邊個 package)
 try:
-    from package_settings import badge_html as _badge_html, PACKAGES as _ALL_PKGS
+    _badge_html = _fn("package_settings", "badge_html")
+    _ALL_PKGS = _fn("package_settings", "PACKAGES")
     st.sidebar.markdown("**全企工作台 AllDesk** " + _badge_html(_company_package),
                         unsafe_allow_html=True)
     if _is_admin or st.session_state.get("session_token"):
         with st.sidebar.expander("📦 Package 同申請升級"):
             st.markdown(_badge_html(_company_package), unsafe_allow_html=True)
-            from package_settings import TIER_SUMMARY as _TS, comparison_rows as _cmp_rows, NOT_INCLUDED_NOTE as _NIN
+            _TS = _fn("package_settings", "TIER_SUMMARY")
+            _cmp_rows = _fn("package_settings", "comparison_rows")
+            _NIN = _fn("package_settings", "NOT_INCLUDED_NOTE")
             for _pn in _ALL_PKGS:
                 st.markdown(_badge_html({"package": _pn, "configured": True, "addons": {}})
                             + " " + _TS[_pn], unsafe_allow_html=True)
@@ -1252,7 +1456,8 @@ try:
             _up_addons = st.multiselect("Add-on", ["Procurement", "HR", "Admin", "Plus"],
                                         key="upgrade_addons")
             if st.button("申請升級", key="upgrade_request_btn"):
-                from access_settings import load_reserved as _up_lr, save_reserved as _up_sr
+                _up_lr = _fn("access_settings", "load_reserved")
+                _up_sr = _fn("access_settings", "save_reserved")
                 from upgrade_tools import request_upgrade as _req_up, RESERVED_KEY as _UP_KEY
                 _store, _err = _req_up(dict(_up_lr().get(_UP_KEY) or {}),
                                        _current_email, _up_target, _up_addons)
@@ -1264,7 +1469,7 @@ try:
                 else:
                     st.error("申請儲存失敗，請稍後再試。")
             try:
-                from access_settings import load_reserved as _up_lr2
+                _up_lr2 = _fn("access_settings", "load_reserved")
                 from upgrade_tools import RESERVED_KEY as _UP_KEY2
                 for _r in (dict(_up_lr2().get(_UP_KEY2) or {}).get("requests") or [])[-3:]:
                     st.caption(f"{_r['id']} 升級去 {_r['target_package']}：{_r['status']}"
@@ -1282,6 +1487,35 @@ _allowed_depts = [d for d in ["Sales","Marketing","Finance","Procurement","HR","
                                             ["Sales","Marketing","Finance","Procurement","Admin"])))
                   and _pkg_dept_allowed(_company_package, d, _is_admin)]
 _dept_view = _allowed_depts[0] if _allowed_depts else "Finance"
+# Session 到期跳頁修復: 到期嗰陣可見頁收窄, active_page 唔好俾覆寫走;
+# 之前頁面/部門/財務子頁 (例如待確認收款) 記低, 重新登入即刻還原。
+_tok_now = st.session_state.get("session_token")
+_logged_ok_now = bool(_tok_now and check_session(_tok_now).get("ok"))
+_session_expired = bool(_tok_now and not _logged_ok_now and not _demo_mode())
+if _session_expired:
+    st.session_state["_was_expired"] = True
+if _session_expired and not st.session_state.get("_desired_page"):
+    if st.session_state.get("active_page") in (3, 5, 6, 7):
+        st.session_state["_desired_page"] = st.session_state["active_page"]
+        st.session_state["_desired_dept"] = st.session_state.get("dept_view")
+        st.session_state["_desired_fin"] = st.session_state.get("fin_page")
+if _logged_ok_now and st.session_state.get("_was_expired") and \
+        st.session_state.get("_desired_page"):
+    st.session_state.pop("_was_expired", None)
+    _dp = st.session_state.pop("_desired_page")
+    _dd = st.session_state.pop("_desired_dept", None)
+    _dfin = st.session_state.pop("_desired_fin", None)
+    _page_ok = (_is_admin or _dp in (1, 2, 4)
+                or (_dp == 3 and _perm("查詢訂單") != "無")
+                or (_dp == 6 and _perm("Dashboard") != "無")
+                or (_dp == 7 and bool(_allowed_depts)))
+    if _page_ok:
+        st.session_state["active_page"] = _dp
+        if _dd in _allowed_depts:
+            st.session_state["dept_view"] = _dd
+        if _dfin:
+            st.session_state["fin_page"] = _dfin
+        st.session_state["_restored_page_msg"] = True
 if _allowed_depts and (_is_admin or _demo_mode() or st.session_state.get("session_token")):
     _dept_label = {d: _dl(d, T(k)) for d, k in
                    [("Sales","dept_sales"),("Marketing","dept_marketing"),
@@ -1291,6 +1525,8 @@ if _allowed_depts and (_is_admin or _demo_mode() or st.session_state.get("sessio
                                   format_func=lambda d: _dept_label.get(d, d))
     if _dept_perm(_dept_view) == "只讀":
         st.sidebar.caption(f"{_dept_label.get(_dept_view, _dept_view)}: {T('read_only')}")
+    if _logged_ok_now or _is_admin:
+        st.session_state["_desired_dept"] = _dept_view
 def _wf_ctx():
     return {"st": st, "pd": pd, "ensure": ensure_workbench,
             "duplicate": duplicate_row, "drive": _drive_worksheet,
@@ -1301,7 +1537,7 @@ def _wf_ctx():
             "att_downloads": _attachment_downloads}
 if (_logged_in_alerts := (_is_admin or bool(st.session_state.get("session_token")))) and _pkg_has("station_alerts"):
     try:
-        from workflow_ui import sidebar_alerts as _wf_alerts
+        _wf_alerts = _fn("workflow_ui", "sidebar_alerts")
         _wf_alerts(_wf_ctx())
     except Exception:
         pass
@@ -1315,12 +1551,13 @@ if (_logged_in_alerts := (_is_admin or bool(st.session_state.get("session_token"
             import uuid as _uuid
             from perf_tools import record as _pf_rec, touch_session as _pf_touch, \
                 flush_into as _pf_flush, RESERVED_KEY as _PF_KEY
-            from access_settings import load_reserved as _pf_lr, save_reserved as _pf_sr
+            _pf_lr = _fn("access_settings", "load_reserved")
+            _pf_sr = _fn("access_settings", "save_reserved")
             st.session_state.setdefault("_perf_sid", _uuid.uuid4().hex)
             _pf_rec("login")
             _pf_touch(st.session_state["_perf_sid"])
             try:
-                from aggregate_tools import agg_cache_stats as _pf_cs
+                _pf_cs = _fn("aggregate_tools", "agg_cache_stats")
                 _pf_cache = _pf_cs()
             except Exception:
                 _pf_cache = None
@@ -1331,11 +1568,13 @@ if (_logged_in_alerts := (_is_admin or bool(st.session_state.get("session_token"
     if _pkg_has("daily_digest") and not _demo_mode() and not st.session_state.get("_digest_refreshed"):
         st.session_state["_digest_refreshed"] = True
         try:
-            from access_settings import load_settings as _dg_ls, \
-                load_reserved as _dg_lr, save_reserved as _dg_sr
+            _dg_ls = _fn("access_settings", "load_settings")
+            _dg_lr = _fn("access_settings", "load_reserved")
+            _dg_sr = _fn("access_settings", "save_reserved")
             from digest_tools import build_snapshot as _dg_snap, \
                 get_config as _dg_cfg, RESERVED_KEY as _DG_KEY
-            from workflow_ui import load_sheet as _dg_sheet, _rows as _dg_rows
+            _dg_sheet = _fn("workflow_ui", "load_sheet")
+            _dg_rows = _fn("workflow_ui", "_rows")
             _dg_reserved = dict(_dg_lr().get(_DG_KEY) or {})
             if _dg_cfg(_dg_reserved).get("enabled"):
                 _ctx_dg = _wf_ctx()
@@ -1358,8 +1597,8 @@ if (_logged_in_alerts := (_is_admin or bool(st.session_state.get("session_token"
     # 個人退訂每日電郵提醒
     if not _demo_mode() and _current_email():
         try:
-            from access_settings import load_settings as _dg_ls2, \
-                save_settings as _dg_ss2
+            _dg_ls2 = _fn("access_settings", "load_settings")
+            _dg_ss2 = _fn("access_settings", "save_settings")
             _me = _current_email().strip().lower()
             _all = _dg_ls2()
             if _me in _all:
@@ -1445,7 +1684,21 @@ for _k, _v in (st.session_state.get("_widget_snapshot") or {}).items():
             st.session_state[_k] = _v
         except Exception:
             pass
+if _session_expired:
+    st.warning("登入已到期（60 分鐘）。請去「登入」頁重新以電郵及驗證碼"
+               "登入；登入後會自動返去之前嘅頁面（包括部門同財務子頁，"
+               "例如待確認收款），唔使重新搵。")
+    if st.session_state.get("_desired_page") in (3, 5, 6, 7):
+        st.session_state["active_page"] = 4
+if st.session_state.pop("_restored_page_msg", None):
+    st.success("已重新登入，並還原到之前嘅頁面。")
 if st.session_state.get("active_page") not in _visible:
+    # 到期/權限收窄唔好抹走想去嘅頁: 記低等重新登入還原
+    if st.session_state.get("active_page") in (3, 5, 6, 7) and \
+            not st.session_state.get("_desired_page"):
+        st.session_state["_desired_page"] = st.session_state["active_page"]
+        st.session_state["_desired_dept"] = st.session_state.get("dept_view")
+        st.session_state["_desired_fin"] = st.session_state.get("fin_page")
     st.session_state["active_page"] = _visible[0]
 _active_page = st.radio("頁面", _visible, horizontal=True, key="active_page",
                         format_func=lambda i: _all_labels[i],
@@ -1453,6 +1706,8 @@ _active_page = st.radio("頁面", _visible, horizontal=True, key="active_page",
 import contextlib as _ctx
 t1 = t2 = t3 = t4 = t5 = t6 = t7 = _ctx.nullcontext()
 _show = lambda n: n == _active_page
+if (_logged_ok_now or _is_admin) and _active_page in (3, 5, 6, 7):
+    st.session_state["_desired_page"] = _active_page
 
 if _show(1):
   with t1:
@@ -1520,9 +1775,19 @@ if _show(1):
         st.rerun()
     # 數字問題確定性計算: 所有 CSV 表直接計, 唔經 AI (模型唔可用都答到)。
     # 按問題拎需要嘅表, 跟部門權限; 示範沙盒用合成數據。
+    if q_input and sensitive_refusal(q_input):
+        # 電話/密碼: 檢索/AI 之前明確拒絕, Shared 文件都唔出
+        st.markdown("**回答**")
+        st.warning(sensitive_refusal(q_input))
+        q_input = ""
     if q_input:
-        from aggregate_tools import needed_tables, answer_query, TABLE_DEPT
+        needed_tables = _fn("aggregate_tools", "needed_tables")
+        answer_query = _fn("aggregate_tools", "answer_query")
+        TABLE_DEPT = _fn("aggregate_tools", "TABLE_DEPT")
         _agg_tables = needed_tables(q_input)
+        if _fn("aggregate_tools", "is_bare_name_query")(q_input) and \
+                _q_scope not in ("以上全部", "Sales", "Finance"):
+            _agg_tables = []  # 展覽會/其他範圍裸關鍵字照查文件
         # 權限閘喺檢索/AI 之前: 薪金只俾 Finance; 冇權嘅數字問題
         # 明確拒絕, 唔跌去 AI 估、唔用「暫時不可用」含糊帶過。
         _refusal = permission_refusal(q_input, _agg_tables, _real_depts,
@@ -1558,7 +1823,8 @@ if _show(1):
                 _agg_data[_nm] = _df.to_dict("records") if _df is not None else []
             # 全 app 共享快取, 鍵綁每張表版本+範圍+部門顯示名:
             # 數據一改版本 bump, 舊答案即刻失效, 唔會答舊數。
-            from aggregate_tools import answer_query_cached, agg_cache_stats
+            answer_query_cached = _fn("aggregate_tools", "answer_query_cached")
+            agg_cache_stats = _fn("aggregate_tools", "agg_cache_stats")
             _agg_vkey = (tuple(sorted((_nm, _WS_VERSION.get(_nm, 0))
                                       for _nm in _agg_tables)),
                          _q_scope, tuple(sorted(_DEPT_LABELS.items())))
@@ -1727,6 +1993,10 @@ if _show(1):
             _cand_names = [doc_display_name(_r["doc"]) for _r in results]
             _cand_names += [(_h["entry"].splitlines() or [""])[0].strip()
                             for _h in index_hits]
+            if _q_scope == "以上全部" and is_exhibition_question(search_q):
+                # 全部範圍問展覽: 候選只列展覽會文件, 唔好溝埋其他部門
+                _cand_names = [n for n in _cand_names
+                               if classify_doc(n) == "展覽會"]
             _cands = entity_candidates(search_q, _cand_names)
             if needs_two_stage(_q_scope, search_q, _cands, _conf_level):
                 _scope_gate = True
@@ -2284,7 +2554,8 @@ if _show(3):
                      "內容": [str(v or "")[:10] if _qlabels.get(str(c), str(c)).endswith(("日期", "到期日"))
                               else str(v or "") for c, v in _detail.items()]}))
                 if _sd == "Sales":
-                    from order_lines import collect_order_lines as _collect_fn, lines_total as _ltotal
+                    _collect_fn = _fn("order_lines", "collect_order_lines")
+                    _ltotal = _fn("order_lines", "lines_total")
                     _lines, _ = _collect_fn(_sdf.loc[_edit_idx].to_dict(),
                                             lines_df().to_dict("records"),
                                             _sdf.to_dict("records"))
@@ -2299,7 +2570,8 @@ if _show(3):
                 st.markdown("**修改付款資料（收款紀錄明細）**")
                 _inv_no = str(_sdf.at[_edit_idx, "Invoice No."] if "Invoice No." in _sdf.columns else _sdf.at[_edit_idx, "INV NO."] if "INV NO." in _sdf.columns else "").strip()
                 _cust = str(_sdf.at[_edit_idx, "Customer"] if "Customer" in _sdf.columns else _sdf.at[_edit_idx, "客戶"] if "客戶" in _sdf.columns else "").strip()
-                from payment_tools import payment_state as _pstate, receipts_by_invoice as _rmap_fn
+                _pstate = _fn("payment_tools", "payment_state")
+                _rmap_fn = _fn("payment_tools", "receipts_by_invoice")
                 _rdf = receipts_df()
                 _stt = _pstate(_sdf.loc[_edit_idx].to_dict(), _rmap_fn(_rdf.to_dict("records")))
                 _m1, _m2, _m3, _m4 = st.columns(4)
@@ -2395,6 +2667,9 @@ if _show(4):
     if st.session_state.session_token:
         if st.button(T("logout")):
             _log_action("登出")
+            for _dk in ("_desired_page", "_desired_dept", "_desired_fin",
+                        "_was_expired"):
+                st.session_state.pop(_dk, None)
             st.session_state["blocked_cookie_token"] = st.session_state.session_token
             logout(st.session_state.session_token)
             st.session_state["pending_cookie_action"] = ("clear", None)
@@ -2433,7 +2708,7 @@ if _show(7):
             "CRM": ("客戶資料", CRM_COLS),
             "價格表": ("價格表", ["類別","項目","價錢"]), "中轉站": ("中轉站", ["名稱","地址","電話","開放時間","備註"]), "月結": ("月結表", ["客戶","發票單號","訂單日期","發票日期","貨幣","金額","發貨日期","已付/未付","備註"]),
             "Marketing": ("Marketing 工作台 — 活動 / 名單 / 成效", ["宣傳活動", "日期", "渠道", "名單來源", "查詢數", "成交數", "成本", "備註"]),
-            "Finance": ("報表", __import__("finance_tools").FINANCE_COLS),
+            "Finance": ("報表", _fn("finance_tools", "FINANCE_COLS")),
             "Procurement": ("Procurement 工作台 — 供應商 / 採購 / 收貨", ["供應商", "項目", "報價", "採購單", "收貨狀態", "交貨日期", "付款狀態"]),
             "HR": ("HR 工作台 — 員工 / 考勤 / 假期 / MPF", ["員工", "部門", "出勤日數", "假期", "加班時數", "MPF", "通知會計出糧"]),
             "Admin": ("Admin 工作台 — 合約 / 審批 / 到期提醒", ["事項", "類別", "到期日", "負責人", "狀態", "提醒", "備註"]),
@@ -2621,6 +2896,8 @@ if _show(7):
             if st.session_state.get("fin_page") not in _fin_opts:
                 st.session_state["fin_page"] = _fin_opts[0] if _fin_opts else "錄入報表"
             st.radio("財務工作台", _fin_opts, horizontal=True, key="fin_page")
+            if _logged_ok_now or _is_admin:
+                st.session_state["_desired_fin"] = st.session_state.get("fin_page")
         if _dept_view == "Sales":
             # 棺材係 Sales 入面第二個工作台, 唔係獨立部門 (部門權限照舊)
             _sales_kind = st.radio(_tr("銷售工作台"), ["其他產品 / 服務", "棺材", "客戶資料", "月結表", "價格表", "中轉站"],
@@ -2630,10 +2907,10 @@ if _show(7):
         # 跨部門流程子頁：入貨/出貨/HR入職/Admin合約用專用流程頁，
         # 原有通用表保留做紀錄頁，唔會冇咗舊數據。
         if _dept_view in ("Procurement", "HR", "Admin"):
-            from workflow_ui import (render_contracts as _wf_contracts,
-                                     render_inbound as _wf_inbound,
-                                     render_onboard as _wf_onboard,
-                                     render_outbound as _wf_outbound)
+            _wf_contracts = _fn("workflow_ui", "render_contracts")
+            _wf_inbound = _fn("workflow_ui", "render_inbound")
+            _wf_onboard = _fn("workflow_ui", "render_onboard")
+            _wf_outbound = _fn("workflow_ui", "render_outbound")
             if _dept_view == "Procurement":
                 _wf_page = st.radio("採購", ["入貨流程", "出貨備貨", "合約Quotation",
                                              "供應商/採購紀錄"],
@@ -2727,7 +3004,7 @@ if _show(7):
             if _bank_top is not None and st.session_state.get("bank_seen") != (_bank_top.name, _bank_top.size):
                 st.session_state.bank_seen = (_bank_top.name, _bank_top.size)
                 try:
-                    from finance_tools import parse_bank_statement_pdf
+                    parse_bank_statement_pdf = _fn("finance_tools", "parse_bank_statement_pdf")
                     st.session_state[_key] = ensure_workbench(parse_bank_statement_pdf(_bank_top.getvalue()))
                     _drive_worksheet("save_worksheet", _d, st.session_state[_key].to_csv(index=False))
                     _log_action("上載 bank statement PDF",
@@ -2753,7 +3030,8 @@ if _show(7):
                     _saved = _drive_worksheet("save_worksheet", _d, st.session_state[_key].to_csv(index=False))
                     if _d == "Sales":
                         # 上載完全取代: 明細跟上載行重新遷移, 唔留舊明細對錯數
-                        from order_lines import legacy_line as _legacy_up, line_rows_for_table as _lrows_up
+                        _legacy_up = _fn("order_lines", "legacy_line")
+                        _lrows_up = _fn("order_lines", "line_rows_for_table")
                         _all_lines = []
                         for _orow in st.session_state[_key].to_dict("records"):
                             _all_lines += _lrows_up(_orow, [_legacy_up(_orow)], "CSV上載遷移")
@@ -2854,9 +3132,9 @@ if _show(7):
                     if not _safe_num(r.get("Amt"))]
                 if _amt_zero:
                     try:
-                        from order_lines import (lines_by_tx as _lmap_amt,
-                                                 lines_total as _lt_amt,
-                                                 meaningful_lines as _ml_amt)
+                        _lmap_amt = _fn("order_lines", "lines_by_tx")
+                        _lt_amt = _fn("order_lines", "lines_total")
+                        _ml_amt = _fn("order_lines", "meaningful_lines")
                         _lmap = _lmap_amt(lines_df().to_dict("records"))
                     except Exception:
                         _lmap = {}
@@ -2911,7 +3189,7 @@ if _show(7):
                                         default=_all_cols, key=f"showcols_{_d}_{abs(hash(tuple(_all_cols)))%999999}", format_func=_col_label)
                           if _fin_report else list(_all_cols))
             if _d == "Finance" and _fin_page == "交易的附件上傳":
-                from finance_tools import invoice_info as _inv_info
+                _inv_info = _fn("finance_tools", "invoice_info")
                 st.markdown("**入 Invoice No.，附件入返嗰張訂單**")
                 st.caption("入 Invoice No. 後會顯示對應訂單；上載嘅附件會出現喺嗰張訂單嗰行 Attachment，"
                            "喺下面點擊檔名即可查看／下載。附件檔案本身目前只存於本次登入，"
@@ -3037,10 +3315,10 @@ if _show(7):
                 _rows=[]
                 for _r in (st.session_state.get("dept_Sales", pd.DataFrame()).to_dict("records") if "dept_Sales" in st.session_state else []):
                     if str(_r.get("Customer") or "").strip() in ("","None"): continue
-                    _rows.append({"客戶":_r.get("Customer"),"發票單號":_r.get("Invoice No."),"訂單日期":_r.get("Invoice Date"),"發票日期":_r.get("Invoice Date"),"貨幣":_r.get("Currency"),"金額":_r.get("Amt"),"發貨日期":"","已付/未付":__import__("payment_tools").payment_state(_r, __import__("payment_tools").receipts_by_invoice(receipts_df().to_dict("records")))["status"],"聯絡人":_r.get("Attn"),"備註":""})
+                    _rows.append({"客戶":_r.get("Customer"),"發票單號":_r.get("Invoice No."),"訂單日期":_r.get("Invoice Date"),"發票日期":_r.get("Invoice Date"),"貨幣":_r.get("Currency"),"金額":_r.get("Amt"),"發貨日期":"","已付/未付":_fn("payment_tools", "payment_state")(_r, _fn("payment_tools", "receipts_by_invoice")(receipts_df().to_dict("records")))["status"],"聯絡人":_r.get("Attn"),"備註":""})
                 for _r in (st.session_state.get("dept_Sales棺材", pd.DataFrame()).to_dict("records") if "dept_Sales棺材" in st.session_state else []):
                     if str(_r.get("客戶") or "").strip() in ("","None"): continue
-                    _rows.append({"客戶":_r.get("客戶"),"發票單號":_r.get("INV NO."),"訂單日期":_r.get("訂購日期"),"發票日期":_r.get("Date of INV"),"貨幣":"HKD","金額":_r.get("總額(自動)"),"發貨日期":_r.get("送貨日期"),"已付/未付":__import__("payment_tools").payment_state(_r, __import__("payment_tools").receipts_by_invoice(receipts_df().to_dict("records")))["status"],"聯絡人":_r.get("聯絡人"),"備註":_r.get("Remarks")})
+                    _rows.append({"客戶":_r.get("客戶"),"發票單號":_r.get("INV NO."),"訂單日期":_r.get("訂購日期"),"發票日期":_r.get("Date of INV"),"貨幣":"HKD","金額":_r.get("總額(自動)"),"發貨日期":_r.get("送貨日期"),"已付/未付":_fn("payment_tools", "payment_state")(_r, _fn("payment_tools", "receipts_by_invoice")(receipts_df().to_dict("records")))["status"],"聯絡人":_r.get("聯絡人"),"備註":_r.get("Remarks")})
                 if _rows: st.session_state[_key]=ensure_workbench(pd.DataFrame(_rows))
                 _m1,_m2,_m3,_m4 = st.columns(4)
                 _m_companies = sorted({str(v).strip() for v in (st.session_state["dept_CRM"].get("客戶名稱", []) if "dept_CRM" in st.session_state else []) if str(v).strip() not in ("","None","nan")} | {str(v).strip() for v in st.session_state[_key].get("客戶", []) if str(v).strip() not in ("","None","nan")})
@@ -3154,9 +3432,9 @@ if _show(7):
             # 刪除訂單/一行：兩步確認 + 權限再驗 + audit 連明細，唔一撳即刪
             _pending_tx = st.session_state.get(f"pending_delete_{_d}")
             if _fin_report and _pending_tx:
-                from order_lines import (can_delete_order as _can_del,
-                                         delete_order_audit as _del_audit,
-                                         delete_order_rows as _del_rows)
+                _can_del = _fn("order_lines", "can_delete_order")
+                _del_audit = _fn("order_lines", "delete_order_audit")
+                _del_rows = _fn("order_lines", "delete_order_rows")
                 _del_match = [i for i, r in enumerate(
                     st.session_state[_key].to_dict("records"))
                     if str(r.get(TX_ID) or "").strip() == str(_pending_tx).strip()]
@@ -3230,7 +3508,8 @@ if _show(7):
                         st.session_state[_key] = _copied
                         _drive_worksheet("save_worksheet", _d, _copied.to_csv(index=False))
                         if _d == "Sales":
-                            from order_lines import lines_by_tx as _lmap_cp, order_lines as _ol_cp
+                            _lmap_cp = _fn("order_lines", "lines_by_tx")
+                            _ol_cp = _fn("order_lines", "order_lines")
                             replace_order_lines(_copied.iloc[_new_idx].to_dict(),
                                                 _ol_cp(_src_order, _lmap_cp(lines_df().to_dict("records"))),
                                                 "複製訂單")
@@ -3404,7 +3683,8 @@ if _show(7):
                                 continue
                             if _d in ("Sales", "Sales棺材") and _c in ("Status", "Paid"):
                                 # 付款狀態由收款累計推導, 只讀顯示一個, 唔俾人手改到不一致
-                                from payment_tools import payment_state as _ps_form, receipts_by_invoice as _rm_form
+                                _ps_form = _fn("payment_tools", "payment_state")
+                                _rm_form = _fn("payment_tools", "receipts_by_invoice")
                                 _derived = _ps_form(
                                     _edited.iloc[int(_row_idx)].to_dict()
                                     if len(_edited) and _vmode == "修改" else {},
@@ -3474,9 +3754,10 @@ if _show(7):
                         _line_records = None
                         _merged_siblings = False
                         if _d == "Sales":
-                            from order_lines import (collect_order_lines as _collect2,
-                                                     is_blank_line as _is_blank2,
-                                                     lines_total as _lt2, normalize_line as _nl2)
+                            _collect2 = _fn("order_lines", "collect_order_lines")
+                            _is_blank2 = _fn("order_lines", "is_blank_line")
+                            _lt2 = _fn("order_lines", "lines_total")
+                            _nl2 = _fn("order_lines", "normalize_line")
                             st.markdown("**訂單明細（每行一個 description，自己價錢）**")
                             st.caption("自由打 description，填數量同單價，金額自動計；加行／刪行喺表入面做。訂單總額 = 明細合計，唔使再打 total。")
                             _cur_order = {} if _vmode == "新增" or not len(_edited) else _edited.iloc[int(_row_idx)].to_dict()
@@ -3522,7 +3803,7 @@ if _show(7):
                             st.caption(f"明細合計（訂單總額）：{_lt2(_line_records):,.2f}")
                         if st.button(_tr("儲存新增") if _vmode == "新增" else _tr("儲存修改"), key=f"vsave_{_d}"):
                             if _d == "Sales" and _line_records is not None:
-                                from order_lines import apply_lines_to_order as _apply_lines
+                                _apply_lines = _fn("order_lines", "apply_lines_to_order")
                                 _vals, _line_records, _ltotal = _apply_lines(_vals, _line_records)
                             if _vmode == "新增":
                                 st.session_state[_key] = ensure_workbench(pd.concat([st.session_state[_key], pd.DataFrame([_vals])], ignore_index=True))
@@ -3578,8 +3859,9 @@ if _show(7):
                     _group = _edited.iloc[[int(_doc_row) - 1]]
                 _rows = _group.to_dict("records")
                 if _d == "Sales":
-                    from order_lines import (lines_by_tx as _lmap3, order_lines as _ol3,
-                                             expand_order_rows as _expand3)
+                    _lmap3 = _fn("order_lines", "lines_by_tx")
+                    _ol3 = _fn("order_lines", "order_lines")
+                    _expand3 = _fn("order_lines", "expand_order_rows")
                     _lmap = _lmap3(lines_df().to_dict("records"))
                     _rows = [r for _o in _rows for r in _expand3(_o, _ol3(_o, _lmap))]
                 st.caption(f"此訂單共 {len(_rows)} 行明細（與 {_inv_key} 自動合併）"
@@ -3681,7 +3963,7 @@ if _show(7):
                         st.error(f"生產訂單 Template 生成失敗: {_pe}")
             if _d == "Finance":
                 if _fin_page=="待付款":
-                    from workflow_ui import render_payables as _wf_payables
+                    _wf_payables = _fn("workflow_ui", "render_payables")
                     _wf_payables(_wf_ctx())
                 if _fin_page=="待確認收款":
                     _pend = st.session_state.get("dept_待確認收款")
@@ -3692,7 +3974,8 @@ if _show(7):
                         st.session_state["dept_待確認收款"] = _pend
                     display_df(st, strip_date_times(_pend[_pend["狀態"]!="已確認"] if "狀態" in _pend else _pend), use_container_width=True, hide_index=True)
                     with st.expander("入 Invoice No. 搜尋訂單，再入待確認", expanded=True):
-                        from finance_tools import invoice_info as _inv_info2, split_invoice_nos as _split_inv
+                        _inv_info2 = _fn("finance_tools", "invoice_info")
+                        _split_inv = _fn("finance_tools", "split_invoice_nos")
                         _gen = st.session_state.get("pend_search_gen", 0)
                         _p_inv = st.text_input(
                             "Invoice No.（幾張一齊入數就用逗號分隔，例：A1, A2, A3）",
@@ -3804,9 +4087,10 @@ if _show(7):
                                     display_df(st, pd.DataFrame(_detail), use_container_width=True, hide_index=True)
                             else:
                                 st.info("暫時未有可配對的銀行入賬紀錄：請先在上面上載／填入 bank statement 的收款行，之後再返嚟配對。")
-                from finance_tools import receivables as _receivables, payroll as _payroll_calc
+                _receivables = _fn("finance_tools", "receivables")
+                _payroll_calc = _fn("finance_tools", "payroll")
                 if _fin_page=="錄入報表":
-                    from finance_tools import balance_summary as _balance_summary
+                    _balance_summary = _fn("finance_tools", "balance_summary")
                     st.subheader(T("balance_sheet"))
                     _c1, _c2 = st.columns(2)
                     _from = clearable_date_input(st, _c1, T("from_date"), value=None, key="bs_from")
@@ -3826,10 +4110,10 @@ if _show(7):
                     _bs=strip_date_times(_bs)
                     _bs_edit=st.data_editor(_bs, use_container_width=True, key="bs_editor", column_config=_table_column_config(st, list(_bs.columns), _col_label), disabled=True if not _can_edit_dept else (["balance"] if "balance" in _bs else []))
                     if _can_edit_dept and st.button("配對並儲存（客人改已付／供應商記錄）",key="bs_match"):
-                        from finance_tools import report_amount_currency as _rac
+                        _rac = _fn("finance_tools", "report_amount_currency")
                         _all_detail = []
                         _supplier_detail = []
-                        from finance_tools import split_invoice_nos as _split_invs
+                        _split_invs = _fn("finance_tools", "split_invoice_nos")
                         for i,r in _bs_edit.iterrows():
                             _sup_text = str(r.get("配對供應商發票","") or "").strip()
                             if _sup_text:
@@ -4223,6 +4507,13 @@ if _show(6):
 if _show(5):
     with t5:
         st.subheader(T("admin"))
+        st.caption(f"版本 VERSION：{VERSION}｜部署標記：{DEPLOY_MARKER}")
+        if _IMP_DEGRADED:
+            st.error(_version_warning()
+                     + f"（現時版本 {VERSION}；如標記唔係最新部署，"
+                       "即係仲行緊舊快取，等部署完成再重新整理。）")
+        else:
+            st.caption("模組完整：冇降級，版本一致。")
         st.markdown("### 🧾 操作紀錄")
         st.caption("記錄每位用戶的登入、查詢、上載、修改、儲存及下載。只有管理員可檢視。"
                    "紀錄暫存喺伺服器，app restart / redeploy 之後會清空，未駁 Drive 永久保存。")
@@ -4295,7 +4586,11 @@ if _show(5):
                     st.error("儲存失敗，未能存入 Drive，請稍後再試。")
         st.divider()
         # 公司 Package 設定 (admin only, 呢頁本身已限 admin)
-        from package_settings import PACKAGES as _PKGS, CAPS as _CAPS, ADDONS as _ADDONS, trial_status as _trial_status, to_rows as _pkg_rows
+        _PKGS = _fn("package_settings", "PACKAGES")
+        _CAPS = _fn("package_settings", "CAPS")
+        _ADDONS = _fn("package_settings", "ADDONS")
+        _trial_status = _fn("package_settings", "trial_status")
+        _pkg_rows = _fn("package_settings", "to_rows")
         _cp = st.session_state.get("company_package") or {}
         st.markdown("### 📦 公司 Package")
         st.caption(f"現時: {_cp.get('package','Free')}（年 invoice 上限 HK${_CAPS.get(_cp.get('package','Free'),50000):,}）"
@@ -4324,7 +4619,7 @@ if _show(5):
                     if _c in _odf.columns:
                         _inv_total += pd.to_numeric(_odf[_c].astype(str).str.replace(",", ""), errors="coerce").fillna(0).sum()
                         break
-            from package_settings import usage as _pkg_usage
+            _pkg_usage = _fn("package_settings", "usage")
             _u = _pkg_usage(_cp, _inv_total)
             st.markdown("**用量（客人 admin 可睇）**")
             _uc = st.columns(4)
@@ -4353,12 +4648,15 @@ if _show(5):
         # 人手開通升級申請管理加搬雲端設定匯出/匯入核對
         st.markdown("### ⬆️ 升級申請（人手開通）")
         try:
-            from access_settings import load_reserved as _ua_lr, save_reserved as _ua_sr, load_settings as _ua_ls
+            _ua_lr = _fn("access_settings", "load_reserved")
+            _ua_sr = _fn("access_settings", "save_reserved")
+            _ua_ls = _fn("access_settings", "load_settings")
             from upgrade_tools import (RESERVED_KEY as _UA_KEY, issue_invoice as _ua_inv,
                 confirm_and_activate as _ua_act, cancel_request as _ua_cancel,
                 suggested_amount as _ua_amt, export_settings as _ua_export,
                 verify_export as _ua_verify)
-            from package_settings import badge_html as _ua_badge, to_rows as _ua_rows
+            _ua_badge = _fn("package_settings", "badge_html")
+            _ua_rows = _fn("package_settings", "to_rows")
             _ua_store = dict(_ua_lr().get(_UA_KEY) or {})
             _ua_reqs = _ua_store.get("requests") or []
             if not _ua_reqs:
@@ -4425,8 +4723,8 @@ if _show(5):
         if _pkg_has("daily_digest"):
             st.markdown("### 📧 每日待處理電郵提醒")
             try:
-                from access_settings import load_reserved as _dg_lr2, \
-                    save_reserved as _dg_sr2
+                _dg_lr2 = _fn("access_settings", "load_reserved")
+                _dg_sr2 = _fn("access_settings", "save_reserved")
                 from digest_tools import get_config as _dg_cfg2, \
                     send_test_email as _dg_test, RESERVED_KEY as _DG_KEY2
                 _dg_r = dict(_dg_lr2().get(_DG_KEY2) or {})
@@ -4474,11 +4772,12 @@ if _show(5):
         # 效能統計 (Eric 每日睇佔用/流量, 判斷開新 app/搬雲端)
         st.markdown("### 📊 效能統計（每日流量同容量佔用）")
         try:
-            from access_settings import load_reserved as _pf_lr2, save_reserved as _pf_sr2
+            _pf_lr2 = _fn("access_settings", "load_reserved")
+            _pf_sr2 = _fn("access_settings", "save_reserved")
             from perf_tools import (flush_into as _pf_flush2,
                 capacity_report as _pf_report, RESERVED_KEY as _PF_KEY2)
             try:
-                from aggregate_tools import agg_cache_stats as _pf_cs2
+                _pf_cs2 = _fn("aggregate_tools", "agg_cache_stats")
                 _pf_cache2 = _pf_cs2()
             except Exception:
                 _pf_cache2 = None
@@ -4532,7 +4831,8 @@ if _show(5):
         except Exception as _pfe:
             st.caption(f"效能統計未能載入：{_pfe}")
         st.divider()
-        from access_settings import load_settings, save_settings
+        load_settings = _fn("access_settings", "load_settings")
+        save_settings = _fn("access_settings", "save_settings")
         settings = load_settings()  # 唔好每下 rerun force 去 Drive 拎 (成頁灰); 60秒快取, 自己儲存即更新
         st.caption("只有機密資料夾須逐一授權；其他資料夾（Shared、2ndBrain_Attachments_ToProcess、2nd_Brain_Master）不設限制。獲授權用戶驗證後可搜尋該機密資料夾，未獲授權者不會看到相關內容。修改後請按「儲存」。")
         FOLDER_LABELS = [
@@ -4557,7 +4857,9 @@ if _show(5):
         st.caption("每頁可揀：無（睇唔到）／只讀（睇到唔改得）／可編輯。"
                    "部門工作台逐個部門分開設定，員工可以同時有兩個或以上部門，"
                    "每個部門權限可以唔同，唔使全部部門。")
-        from access_settings import PAGES, WORKBENCH_DEPTS, _migrate
+        PAGES = _fn("access_settings", "PAGES")
+        WORKBENCH_DEPTS = _fn("access_settings", "WORKBENCH_DEPTS")
+        _migrate = _fn("access_settings", "_migrate")
         page_choices, dept_page_choices = {}, {}
         for em in sorted(settings):
             _r = _migrate(settings[em])
@@ -4598,8 +4900,8 @@ if _show(5):
                                        offboard as _org_off,
                                        permission_matrix as _org_matrix,
                                        review_due as _org_review_due)
-                from access_settings import load_reserved as _org_lr, \
-                    save_reserved as _org_sr
+                _org_lr = _fn("access_settings", "load_reserved")
+                _org_sr = _fn("access_settings", "save_reserved")
                 _org_res = dict(_org_lr().get("_org") or {})
                 _matrix = _org_matrix(settings)
                 st.caption(f"權限矩陣：共 {len(_matrix)} 人。"
@@ -4947,17 +5249,33 @@ if _show(5):
         st.markdown("### ✅ 批核流程圖")
         if _pkg_has("approval_flow"):
             try:
-                from approval_tools import (REQUEST_TYPES as _APR_TYPES,
-                    flow_html as _apr_html, flow_text as _apr_text,
-                    rules_for as _apr_rules, set_rule as _apr_set,
-                    eligible_approvers as _apr_elig,
-                    suggest_approver as _apr_suggest,
-                    vacation_map as _apr_vac)
+                _APR_TYPES = _fn("approval_tools", "REQUEST_TYPES")
+                _apr_html = _fn("approval_tools", "flow_html")
+                _apr_text = _fn("approval_tools", "flow_text")
+                _apr_rules = _fn("approval_tools", "rules_for")
+                _apr_set = _fn("approval_tools", "set_rule")
+                _apr_elig = _fn("approval_tools", "eligible_approvers")
+                _apr_suggest = _fn("approval_tools", "suggest_approver")
+                _apr_vac = _fn("approval_tools", "vacation_map")
                 from org_tools import default_org as _apr_default_org
-                from access_settings import load_reserved as _apr_lr
+                _apr_lr = _fn("access_settings", "load_reserved")
                 _apr_org = dict(_apr_lr().get("_org") or {}).get("chart") or _apr_default_org()
                 _apr_c1, _apr_c2, _apr_c3 = st.columns(3)
+                _apr_default_fn = _fn("approval_tools",
+                                      "default_simulation_applicant")
+                _apr_notice_fn = _fn("approval_tools", "simulation_notice")
+                if not st.session_state.get("_apr_seeded"):
+                    st.session_state["_apr_seeded"] = True
+                    _def_apr = _apr_default_fn(settings)
+                    if _def_apr in settings:
+                        st.session_state["apr_applicant"] = _def_apr
+                if st.session_state.get("apr_applicant") not in settings:
+                    st.session_state["apr_applicant"] = \
+                        _apr_default_fn(settings)
                 _apr_applicant = _apr_c1.selectbox("模擬申請人", sorted(settings), key="apr_applicant")
+                _apr_notice = _apr_notice_fn(settings, _apr_applicant)
+                if _apr_notice:
+                    st.warning(_apr_notice)
                 _apr_type = _apr_c2.selectbox("申請類型", _APR_TYPES, key="apr_type")
                 _apr_amt = _apr_c3.number_input("金額 HK$", 0.0, value=20000.0, key="apr_amt")
                 _apr_leave = sorted(_apr_vac(settings))
@@ -4982,7 +5300,7 @@ if _show(5):
                     _apr_nh = _apr_nc2.number_input("Head 門檻", 0.0, value=float(_apr_r["head_up_to"]), key="apr_nh")
                     _apr_nch = _apr_nc3.number_input("催辦日數", 1, 30, int(_apr_r["chase_days"]), key="apr_nch")
                     if st.button("儲存批核門檻", key="apr_save_rule"):
-                        from access_settings import save_reserved as _apr_sr
+                        _apr_sr = _fn("access_settings", "save_reserved")
                         _apr_res = dict(_apr_lr().get("_org") or {})
                         _new_chart, _apr_err = _apr_set(_apr_org, _apr_type, _apr_nm, _apr_nh, _apr_nch)
                         if _apr_err:
@@ -5053,7 +5371,8 @@ try:
                 "pending_folder", "qa_pending", "qa_resolved",
                 "_last_logged_query", "_log_cache", "_log_cache_sig",
                 "ai_answer_cache", "orders_df", "company_package",
-                "query_submitted_state",
+                "query_submitted_state", "_desired_page", "_desired_dept",
+                "_desired_fin", "_restored_page_msg",
                 "_conf_indexed", "seeded_knowledge", "demo_store"):
             continue
         if _k.startswith(("dept_", "att_cache_", "attachments_", "drive_loaded_")):
