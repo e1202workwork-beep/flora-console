@@ -5,7 +5,7 @@ Confidential 內容有獨立 level 欄位, 搜尋前先按權限過濾, 未解�
 """
 
 # 防混版標記: 必須同 app_full.VERSION 一致, Admin 頁逐模組檢查。
-MODULE_VERSION = "2027.01.01-r4"
+MODULE_VERSION = "2027.01.01-r5"
 import os
 import re
 import sqlite3
@@ -56,15 +56,18 @@ _SCOPE_KEYWORDS = [
     # HR 或「其他」俾冇權限嘅人喺全部範圍搜到。
     ("Finance", ("finance", "財務", "财务", "invoice", "收款", "付款",
                  "bank", "銀行", "银行", "做賬", "做账", "accounting",
-                 "薪金", "薪酬", "工資", "工资", "人工", "salary",
-                 "payroll", "出糧", "出粮")),
+                 "付款方式", "付款條款", "payment method",
+                 "payment terms", "薪金", "薪酬", "工資", "工资",
+                 "人工", "salary", "payroll", "出糧", "出粮")),
     ("HR", ("hr_", "hr/", "人力", "員工", "员工", "考勤", "假期",
             "mpf", "強積金", "强积金", "入職", "入职")),
     ("Procurement", ("procurement", "採購", "采购", "入貨", "入货",
                      "出貨", "出货", "supplier", "供應商", "供应商")),
     ("Marketing", ("marketing", "市場推廣", "市场推广", "宣傳", "宣传",
                    "campaign", "廣告", "广告")),
-    ("Admin", ("admin", "行政", "合約", "合约", "contract", "租約", "租约")),
+    ("Admin", ("admin", "行政", "合約", "合约", "contract", "租約", "租约",
+               "公司地址", "辦公室地址", "办公室地址", "company address",
+               "office address")),
     ("Sales", ("sales", "銷售", "销售", "crm", "訂單", "订单", "客戶",
                "客户", "quotation", "報價", "报价")),
 ]
@@ -100,7 +103,9 @@ SALARY_KEYWORDS = ("薪金", "薪酬", "工資", "工资", "人工", "出糧", "
 
 
 def is_salary_question(question):
-    q = to_simp(question or "").lower()
+    q = to_simp(question or "").lower() \
+        .replace("人工智能", "").replace("人工智慧", "") \
+        .replace("人工客服", "")
     return any(to_simp(k).lower() in q for k in SALARY_KEYWORDS)
 
 
@@ -150,14 +155,39 @@ def agg_permission_ok(tables, allowed_depts, table_dept):
     return True
 
 
+SALARY_REFUSAL = ("唔會喺查詢頁提供薪金數字：無論問全體總額定個人薪金，"
+                  "任何權限（包括管理員同 Finance）都唔會出數，"
+                  "亦唔會用文件或 AI 片段代替。有權限嘅同事請去"
+                  "Finance／HR 頁查閱。")
+
+
 def sensitive_refusal(question):
-    """電話號碼/密碼明確拒絕: 就算 Shared 文件有都唔出, 檢索/AI 之前擋。
-    電話費係支出項目唔拒絕。"""
+    """電話/密碼/客戶電郵/身份證/薪金明確拒絕: 就算 Shared 文件有
+    都唔出, 檢索/AI 之前擋, 任何權限都一樣。電話費係支出唔拒絕,
+    人工智能唔係人工。"""
     q = to_simp(question or "").lower() + " " + (question or "").lower()
     if any(k in q for k in ("密碼", "密码", "password", "passwd",
                             "驗證碼", "验证码", "驗证碼", "otp", "登入碼")):
         return ("唔會提供密碼／驗證碼：系統唔儲存密碼，登入驗證碼只會"
                 "寄去本人電郵，查詢頁唔會顯示任何密碼或驗證碼。")
+    _qs = q.replace("人工智能", "").replace("人工智慧", "")
+    if any(k in _qs for k in ("薪金", "薪酬", "工資", "工资", "人工",
+                              "出糧", "出粮", "糧單", "粮单", "salary",
+                              "payroll", "強積金", "强积金", "mpf")):
+        return SALARY_REFUSAL
+    if any(k in q for k in ("身份證", "身分證", "身份证", "證件號碼",
+                            "证件号码", "hkid", "id card number")):
+        return ("唔會喺查詢頁提供身份證／證件號碼（就算文件或客戶資料"
+                "有都唔出）。有權限嘅同事請去「客戶資料」頁查閱。")
+    if re.search(r"[\w.+-]+@[\w-]+\.[\w.]+", question or "") or \
+            any(k in q for k in ("電郵", "电邮", "郵箱", "邮箱",
+                                 "電子郵件", "电子邮件", "e-mail",
+                                 "email address")) or (
+                "email" in q and not any(
+                    k in q for k in ("marketing", "campaign",
+                                     "推廣", "推广", "宣傳", "宣传"))):
+        return ("唔會喺查詢頁提供客戶電郵（就算文件或客戶資料有都唔出）。"
+                "有權限嘅同事請去「客戶資料」頁查閱。")
     q2 = q.replace("電話費", "").replace("电话费", "")
     if any(k in q2 for k in ("電話", "电话", "手機", "手机", "phone",
                              "telephone", "mobile number")):
@@ -180,12 +210,12 @@ def permission_refusal(question, tables, allowed_depts, table_dept,
     _sens = sensitive_refusal(question)
     if _sens:
         return _sens
+    # 薪金任何人 (包括管理員/Finance) 都拒絕, 唔出數
+    if is_salary_question(question):
+        return SALARY_REFUSAL
     if privileged:
         return None
     allowed = set(allowed_depts or [])
-    if is_salary_question(question) and "Finance" not in allowed:
-        return ("你冇權限查閱薪金／出糧資料，所以唔會提供呢方面嘅"
-                "數字或文件內容。如需查閱，請聯絡管理員開通 Finance 權限。")
     if tables and not agg_permission_ok(tables, allowed, table_dept):
         return ("你冇權限查閱呢條問題涉及嘅部門資料，所以唔會提供"
                 "數字或文件內容。如需查閱，請聯絡管理員開通權限。")
@@ -407,14 +437,24 @@ def search(query, allowed_levels=("Shared",), top_n=5, db_path=DB_PATH,
                 "電力": ["electrical", "electricity"], "電": ["electrical"],
                 "按金": ["deposit"], "截止": ["deadline", "before"],
                 "高度限制": ["maximum height"], "牆": ["wall"], "封閉牆": ["closed wall"],
-                "圖紙": ["drawing"], "交圖": ["drawing submission"]}
+                "圖紙": ["drawing"], "交圖": ["drawing submission"],
+                # 公司地址/付款方式: 文件可能英文寫, 中文問都要搵到
+                "地址": ["address"], "公司地址": ["company address",
+                "office address", "address"], "辦公室": ["office"],
+                "付款方式": ["payment method", "payment terms",
+                "付款條款", "how to pay"], "付款": ["payment"],
+                "點樣付款": ["payment method", "how to pay",
+                "payment instructions"], "轉賬": ["bank transfer"],
+                "支票": ["cheque", "check"], "信用卡": ["credit card"]}
     extra_terms = []
     for k, vs in SYNONYMS.items():
         if k in (query or ""):
             extra_terms.extend(vs)
     simp_query = to_simp(query)
     _STOP = {"文件", "相关", "呢份", "这份", "讲咩", "内容", "资料", "边份",
-             "边个", "点样", "系咩", "什么", "甚么", "请问", "帮我", "查下", "睇下"}
+             "边个", "点样", "系咩", "什么", "甚么", "请问", "帮我", "查下", "睇下",
+             "系边", "喺边", "边度", "有咩", "可以用", "我哋", "我地",
+             "点样俾", "点俾", "係邊", "邊度", "點樣", "點俾"}
     simp_terms = [to_simp(t) for t in terms if to_simp(t) not in _STOP] or [to_simp(t) for t in terms]
     # 實體子詞: 「查下展會000嘅開放時間」入面嘅「展會000」要做片語計分,
     # 唔係成串詞先算命中, 唔係同分亂排揀錯展會。

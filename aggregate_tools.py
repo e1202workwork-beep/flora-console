@@ -11,7 +11,7 @@
 """
 
 # 防混版標記: 必須同 app_full.VERSION 一致, Admin 頁逐模組檢查。
-MODULE_VERSION = "2027.01.01-r4"
+MODULE_VERSION = "2027.01.01-r5"
 import math
 import re
 import re as _re
@@ -89,22 +89,51 @@ def _has(s, words):
     return any(k in s for k in words)
 
 
-# 電話/密碼: 查詢頁明確拒絕, 就算 Shared 文件/CRM 有都唔出 (防截圖外洩/
-# 未登入搜到)。電話費係支出項目, 唔係號碼, 照計。密碼系統本身唔儲存。
+# 電話/密碼/客戶電郵/身份證/薪金: 查詢頁明確拒絕, 就算 Shared
+# 文件/CRM/Finance 有都唔出 (防截圖外洩/未登入搜到), 任何權限
+# (包括管理員/Finance) 都一樣, 唔出數。電話費係支出項目, 照計。
+# 密碼系統本身唔儲存。人工智能唔係人工 (薪金), 唔好誤拒。
 _PASSWORD_WORDS = ("密碼", "password", "passwd", "登入碼", "驗證碼",
                    "otp", "pin碼", "保安碼")
 _PHONE_WORDS = ("電話號碼", "聯絡電話", "手提電話", "手機號碼", "電話",
                 "手機", "phone number", "phone no", "telephone",
                 "mobile number", "contact number")
+_EMAIL_WORDS = ("電郵", "郵箱", "電子郵件", "e-mail", "email address")
+_ID_WORDS = ("身份證", "身分證", "身份证", "身分證號碼", "身份證號碼",
+             "證件號碼", "hkid", "id card number")
+_SALARY_WORDS = ("薪金", "薪酬", "工資", "出糧", "糧單", "salary",
+                 "payroll", "強積金", "mpf", "人工")
+_SALARY_REFUSAL = ("唔會喺查詢頁提供薪金數字：無論問全體總額定個人薪金，"
+                   "任何權限（包括管理員同 Finance）都唔會出數，"
+                   "亦唔會用文件或 AI 片段代替。有權限嘅同事請去"
+                   "Finance／HR 頁查閱。")
+
+
+def _is_salary_text(s):
+    t = s.replace("人工智能", "").replace("人工智慧", "") \
+         .replace("人工客服", "")
+    return _has(t, _SALARY_WORDS)
 
 
 def sensitive_refusal(q):
-    """電話號碼/密碼問題嘅明確拒絕句; 唔係回 None。app 檢索前同
-    aggregate 入口都要行, 唔可以跌去 AI/Shared 文件拎出嚟。"""
+    """敏感問題嘅明確拒絕句; 唔係回 None。app 檢索前同 aggregate
+    入口都要行, 唔可以跌去 AI/Shared 文件拎出嚟。"""
     s = _norm(q)
     if _has(s, _PASSWORD_WORDS):
         return ("唔會提供密碼／驗證碼：系統唔儲存密碼，登入驗證碼只會"
                 "寄去本人電郵，查詢頁唔會顯示任何密碼或驗證碼。")
+    if _is_salary_text(s):
+        return _SALARY_REFUSAL
+    if _has(s, _ID_WORDS):
+        return ("唔會喺查詢頁提供身份證／證件號碼（就算文件或客戶資料"
+                "有都唔出）。有權限嘅同事請去「客戶資料」頁查閱。")
+    # 用戶直接打一個電郵地址入嚟查邊間公司, 都係披露客戶電郵對應, 拒絕;
+    # email marketing/campaign 係推廣活動, 唔係客戶電郵, 唔拒絕。
+    if re.search(r"[\w.+-]+@[\w-]+\.[\w.]+", q or "") or _has(s, _EMAIL_WORDS) \
+            or ("email" in s and not _has(
+                s, ("marketing", "campaign", "推廣", "宣傳"))):
+        return ("唔會喺查詢頁提供客戶電郵（就算文件或客戶資料有都唔出）。"
+                "有權限嘅同事請去「客戶資料」頁查閱。")
     # 電話費/上網費係 Finance 支出, 唔拒絕
     s2 = s.replace("電話費", "").replace("電話/通訊", "")
     if _has(s2, _PHONE_WORDS):
@@ -123,7 +152,9 @@ _BARE_STOP = ("展覽", "展會", "交圖", "攤位", "合約", "合同", "訂�
               "top", "largest", "biggest", "summary", "summarize",
               "sales", "order", "invoice", "最近", "最大", "最高",
               "一張", "邊張", "邊個", "賣", "政策", "假期",
-              "policy", "邊間")
+              "policy", "邊間", "總額", "合共", "一共", "總共", "狀態",
+              "地址", "付款方式", "搞掂", "幾多張", "最慢", "拖", "爭",
+              "生意", "使錢", "買過", "第二")
 
 
 def is_bare_name_query(q):
@@ -164,6 +195,69 @@ def _ranking_kind(s):
     return None
 
 
+# ---- 口語通用意圖映射 (概念層, 唔背題) ----
+# 俾錢最慢=平均收款日數最長; 爭最多=未付最高客戶; 搞掂未=該客戶
+# 未付狀態; 拖最耐=逾期最耐訂單; 邊個月生意最好=開單最高月份;
+# 支出邊度使最多=支出類別排名; 冇再買過=最耐冇訂單客戶。
+_CN_NUM = {"一": 1, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6,
+           "七": 7, "八": 8, "九": 9, "十": 10}
+
+
+def _rank_n(s):
+    """第N大/排名第N/第N名 (N>=2) -> N, 唔係回 None。第一行舊排名。"""
+    m = re.search(r"第\s*(\d+|[一二三四五六七八九十])\s*"
+                  r"(?:大|名|位|間|個)?\s*(?:客戶|客|公司)?", s)
+    if not m or not _has(s, ("客戶", "客", "公司", "排名")):
+        return None
+    n = int(m.group(1)) if m.group(1).isdigit() else _CN_NUM[m.group(1)]
+    return n if 2 <= n <= 20 else None
+
+
+def _colloquial_kind(s):
+    """口語意圖 -> kind; 唔係回 None。順序: 具體先過一般。"""
+    if _has(s, ("搞掂未", "搞掂咗未", "搞掂左未", "找清未", "俾晒未",
+                "俾曬未", "清咗未", "清左未", "埋單未", "找數未")):
+        return "settled_check"
+    if _has(s, ("俾錢最慢", "付款最慢", "找數最慢", "交錢最慢",
+                "俾得最慢", "最慢俾錢", "回款最慢", "收款最慢",
+                "平均收款日數", "收款日數最長", "俾錢慢唔慢",
+                "付款慢唔慢")):
+        return "slowest_payer"
+    if _has(s, ("拖最耐", "拖得最耐", "拖得最耐", "逾期最耐",
+                "最耐未付", "拖咗最耐", "拖左最耐")) and _has(
+            s, ("單", "訂單", "invoice", "邊張", "邊單")):
+        return "longest_overdue"
+    if _has(s, ("冇再買過", "冇再買", "最耐冇訂單", "最耐冇買",
+                "好耐冇買", "好耐冇幫襯", "冇幫襯好耐", "冇買好耐",
+                "最耐冇幫襯", "消失咗嘅客", "冇再幫襯")):
+        return "dormant_customer"
+    if _has(s, ("邊度使最多", "邊度使錢最多", "邊樣使最多",
+                "邊類支出最多", "邊項支出最多", "邊項開支最大",
+                "支出排名", "開支排名", "使費排名", "邊度用錢最多",
+                "錢使咗去邊", "錢用咗去邊")) or (
+            _has(s, ("支出", "開支", "使費")) and _has(
+                s, ("邊度", "邊樣", "邊類", "邊項")) and _has(
+                s, ("最多", "最大", "最高"))):
+        return "expense_category"
+    if "邊個月" in s and _has(s, ("生意最好", "做得最好", "生意最高",
+                                  "最好生意")):
+        return "best_month"
+    if _has(s, ("爭最多", "欠最多", "爭我哋最多", "未付最高嘅客",
+                "未付最多嘅客", "邊個客未付最高", "邊間公司未付最高",
+                "爭水最勁", "欠水最勁", "爭得最勁")) \
+            or (_has(s, ("邊個", "邊間", "邊位")) and _has(
+                s, ("爭", "欠")) and _has(s, ("最多", "最勁"))):
+        return "owes_most"
+    if _rank_n(s):
+        return "rank_n"
+    # 狀態口徑: 狀態已付/已付款狀態/未付款幾多張 (張數按狀態, 唔係收款筆數)
+    if ("狀態" in s and _has(s, ("已付", "未付", "部分付款"))) or (
+            _has(s, ("已付款", "未付款")) and _has(
+                s, ("幾多張", "幾張", "張數", "有幾多單", "幾多單"))):
+        return "status_count"
+    return None
+
+
 # ---- 同義詞組 (繁體, normalize 後配對) ----
 W = {
     "numeric": ("幾錢", "幾多錢", "多少錢", "總額", "合計", "共", "多少",
@@ -182,7 +276,11 @@ W = {
                 "排名第一", "第一名", "買最多", "買得最多", "最多訂單",
                 "訂單最多", "最多單",
                 "最新訂單", "付清", "結清", "最近一張", "最大一張",
-                "最近訂單", "邊張單"),
+                "最近訂單", "邊張單", "合共", "一共", "總共", "搞掂",
+                "俾錢最慢", "付款最慢", "爭最多", "欠最多", "拖最耐",
+                "拖得最耐", "逾期最耐", "生意最好", "使最多", "使錢最多",
+                "冇再買", "最耐冇買", "最耐冇訂單", "第二大", "第二名",
+                "有咩訂單", "有咩單"),
     "received": ("收入", "收款", "收錢", "收咗", "收左", "已收", "回款",
                  "入賬", "進賬", "收到錢", "收返", "返錢", "revenue",
                  "income", "received", "receipts", "collection", "collected"),
@@ -200,7 +298,8 @@ W = {
                     "未結數", "未結賬", "未結帳", "未埋單", "未找尾數",
                     "未清數", "賒賬", "掛賬", "追數", "催款", "未找數",
                     "沒付", "沒找", "沒俾", "沒交", "沒付款", "沒收錢",
-                    "沒交錢", "還沒交"),
+                    "沒交錢", "還沒交", "爭錢", "爭我", "爭幾", "爭最多",
+                    "仲爭", "爭緊", "欠最多"),
     "paid": ("已付", "已找", "已付款", "找咗數", "paid", "settled",
              "找咗", "找清", "俾咗錢", "俾咗", "比咗", "畀咗", "交咗錢",
              "付咗", "付清", "結清", "已埋單", "已交錢", "收咗錢"),
@@ -441,6 +540,30 @@ def _entity(s):
     # 意圖先行: 彙總/收款率/淨現金流/最大客戶/最近訂單/邊個月最高
     if _has(s, ("預測", "forecast")) and _has(s, ("現金流", "收入", "銷售")):
         return None
+    # 公司地址/付款方式係知識檢索, 唔係數字實體, 交文件查詢
+    if _has(s, ("公司地址", "地址係邊", "地址喺邊", "付款方式",
+                "點樣付款", "點付款", "點樣俾錢", "點俾錢")) \
+            and not _has(s, ("幾多", "總額", "金額")):
+        return None
+    _ck = _colloquial_kind(s)
+    if _ck == "expense_category":
+        return "expense"
+    if _ck:
+        return "orders"
+    # 幾多張合共/星橋幾多張/合共幾多張: 訂單張數+總額
+    if _has(s, ("幾多張", "幾張單", "合共幾", "一共幾", "總共幾")) \
+            and not _has(s, ("員工", "產品", "貨品", "合約", "供應商")):
+        return "orders"
+    # 產品X總額/邊樣產品叫X: 指定產品 (其他產品/棺材係訂單類別, 唔係產品名)
+    if _has(s, ("產品", "貨品")) and _has(
+            s, ("總額", "金額", "幾多", "賣", "銷售", "叫", "有冇",
+                "呢樣", "呢款")) \
+            and not _has(s, ("其他產品", "棺材")):
+        return "product"
+    if _has(s, ("棺材", "其他產品")) and _has(
+            s, ("總額", "金額", "幾多", "訂單", "合共", "收入", "未付",
+                "已付", "開單")):
+        return "orders"
     if _has(s, ("收款率", "回款率", "collection rate", "淨現金流",
                 "net cash", "cash flow", "彙總", "總結", "概覽",
                 "summary", "summarize", "overview", "最大客戶",
@@ -564,6 +687,13 @@ TABLE_DEPT = {
 
 
 def _intent(s, q):
+    if _colloquial_kind(s):
+        return True
+    if _has(s, ("產品", "貨品")) and _has(s, ("有冇", "呢樣", "呢款")):
+        return True
+    if _has(s, ("公司地址", "付款方式", "點樣付款")) and not _has(
+            s, ("幾多", "總額", "金額")):
+        return False
     if _has(s, W["numeric"]) or parse_period(q) is not None:
         return True
     if _has(s, ("點", "點樣", "如何", "點解", "why", "how to", "流程", "指引",
@@ -677,6 +807,9 @@ _GENERIC_MENTION = {
     "港幣", "美元", "美金", "人民幣", "歐元", "日圓", "日元", "英鎊",
     "澳元", "台幣", "新加坡元", "澳門幣", "星元", "第一季", "第二季",
     "第三季", "第四季", "上半年", "下半年", "部分付款", "逾期",
+    "合共", "一共", "總共", "有咩", "咩", "狀態", "棺材", "其他產品",
+    "產品", "貨品", "地址", "付款方式", "搞掂", "客戶訂單", "邊度",
+    "使錢", "俾錢", "生意", "第二大", "第二名", "示範公司",
 }
 _MENTION_TAIL = (r"(?:未付清|未收清|已付清|付清|結清|未付|未收|已收|已付|"
                  r"開單|收入|支出|收款|回款|訂單|銷售|賣咗|賣|欠|嘅|的|"
@@ -725,6 +858,15 @@ def _resolve_customer(s, tables):
     index = _customer_index(tables)
     if not index:
         return "none", None
+    # 「示範公司」係通用講法, 唔係一間公司嘅名: 列晒示範開頭嘅客戶
+    # 俾用戶揀, 唔假設係邊一間 (就算得一間都要確認)。
+    if re.search(r"示範(公司|客戶|客)(?![a-z0-9])", s) and not any(
+            _core_name(c) in re.sub(r"\s+", "", s) and
+            len(_core_name(c)) > 4 for c in index):
+        _demo = sorted(c for c in index if c.startswith("示範"))
+        if _demo:
+            return "ambiguous", _demo
+        return "notfound", "示範公司"
     s_flat = re.sub(r"\s+", "", s)
     hits = []  # (form_len, canonical, form)
     for canon, forms in index.items():
@@ -771,7 +913,9 @@ def _resolve_customer(s, tables):
     cand = _candidate_mention(s)
     # 候選含意圖字眼 (收咗/拖數/收唔到錢) 唔係公司名, 唔好誤判不存在
     if not cand or cand in _GENERIC_MENTION or cand.startswith(
-            ("按", "每", "逐", "各")) or any(
+            ("按", "每", "逐", "各", "有", "咩", "邊", "合共", "一共",
+             "總共", "狀態", "棺材", "其他", "產品", "貨品", "地址",
+             "付款", "搞掂", "第二")) or any(
             cand.startswith(g) for g in _GENERIC_MENTION if len(g) >= 2) \
             or cand.endswith("咗") or _has(cand, (
                 "拖數", "收唔到", "未付", "未收", "已收", "已付", "開單",
@@ -829,8 +973,7 @@ def _customer_summary(name, tables):
     parts = [name]
     if _s(r.get("聯絡人")):
         parts.append(f"聯絡人 {_s(r.get('聯絡人'))}")
-    if _s(r.get("Email") or r.get("電郵")):
-        parts.append(f"電郵 {_s(r.get('Email') or r.get('電郵'))}")
+    # 客戶電郵查詢頁一律唔出, 摘要都唔可以順手帶出嚟
     parts.append(f"訂單 {len(mine)} 張"
                  + (f"（{'、'.join(i for i in invs if i)}）" if mine else ""))
     if mine:
@@ -839,6 +982,11 @@ def _customer_summary(name, tables):
     return parts[0] + "：" + "，".join(parts[1:]) + "。（由客戶資料同訂單表直接查，唔經 AI。）"
 
 
+# 地名/通用詞裸名: 本身唔係公司名, 只係客戶名嘅一部分嗰陣要澄清
+_GENERIC_PLACE_WORDS = {"海港", "青山", "海濱", "山頂", "機場", "碼頭",
+                        "醫院", "學校", "市場", "廣場", "中心", "公園",
+                        "車站", "港口", "海灣", "半島", "新界", "九龍",
+                        "香港", "澳門", "深圳", "廣州"}
 _DEMONSTRATIVE_ORDER = ("那個訂單", "呢個訂單", "這個訂單", "嗰個訂單",
                         "那張訂單", "呢張訂單", "這張訂單", "嗰張訂單",
                         "那張單", "呢張單", "這張單", "嗰張單",
@@ -851,6 +999,21 @@ def _lookup_answer(q, tables):
     _sens = sensitive_refusal(q)
     if _sens:
         return _sens
+    # 「客戶訂單幾多錢」冇指名邊個客, 又冇講全部/合共: 澄清, 唔假設
+    # 係全部客戶總額, 亦唔估一個客。
+    if re.match(r"^(客戶|客人|公司)(嘅|的)?訂單"
+                r"(幾多錢|幾錢|幾多|總額)?[？?。]*$", s.strip()) \
+            and not _has(s, ("全部", "所有", "每個", "排名",
+                              "合共", "總共", "一共")):
+        _names = sorted({_s(_first(r, ("客戶名稱", "Customer")))
+                         for r in tables.get("CRM") or []} - {""})
+        return ("【需要揀選】\n你指邊個客戶嘅訂單，定全部客戶合共？\n"
+                "1. 全部客戶合共\n" +
+                "\n".join(f"{i+2}. {n}" for i, n in enumerate(_names[:9])) +
+                "\n揀一項，我先計，唔會估。")
+    # 口語意圖交 aggregate 分流, 唔好喺度誤判實體 (最耐冇買嘢等)
+    if _colloquial_kind(s):
+        return None
     if _has(s, _DEMONSTRATIVE_ORDER) and not re.search(
             r"[A-Za-z]{2,}-\d{3,}|\d{4,}", q or ""):
         _recent = []
@@ -903,7 +1066,11 @@ def _lookup_answer(q, tables):
                            "待確認收款", "未出貨", "出貨", "假期", "政策",
                            "回款率", "彙總", "總結", "summary",
                            "summarize", "最大客戶", "客戶排名",
-                           "最近訂單", "最新訂單", "邊個月")
+                           "最近訂單", "最新訂單", "邊個月", "棺材",
+                           "其他產品", "狀態", "地址", "付款方式",
+                           "合共", "有咩訂單", "有咩單", "第二大",
+                           "第二名", "俾錢最慢", "拖最耐", "生意最好",
+                           "使錢最多", "冇再買")
                        + _EXPENSE_ALIAS) \
         or "客戶" in _s_nogrp or "查客戶" in s
     _status, _value = _resolve_customer(s, tables) if _cust_q else ("none", None)
@@ -917,6 +1084,15 @@ def _lookup_answer(q, tables):
     # 裸名 (冇意圖字): 解析到出摘要, 相似/歧義上面已澄清,
     # 完全搵唔到明講 (火箭), 唔跌去 AI 估一個答案出嚟。
     if is_bare_name_query(q):
+        # 裸名係地名/通用詞 (海港/青山呢類) 而只係某客戶嘅行業剝離
+        # 簡稱: 可能指地方/文件實體, 唔假設就係嗰間公司, 先澄清。
+        # 有意圖字嗰陣 (海港未付幾多) 唯一簡稱照答, 唔受影響。
+        _bare = re.sub(r"\s+", "", s.strip(" ？?。．.，,"))
+        if _status == "ok" and _bare in _GENERIC_PLACE_WORDS:
+            return ("【需要揀選】\n「" + _bare + "」可以指地方或其他"
+                    "資料，你係咪指以下客戶？\n" +
+                    "\n".join(f"{i+1}. {n}" for i, n in enumerate(_value)) +
+                    "\n揀一間，我先查，唔會假設。")
         if _status == "ok":
             return "\n".join(_customer_summary(n, tables) for n in _value)
         if _status in ("ambiguous", "similar"):
@@ -965,14 +1141,9 @@ def _lookup_answer(q, tables):
                         f"到期日 {_s(_first(o, ('付款到期日', '到期日', 'Due Date')))}。"
                         "（由訂單表直接查，唔經 AI。）")
         return f"資料入面搵唔到訂單 {inv} 嘅紀錄。"
-    # 電郵
-    em = re.search(r"[\w.+-]+@[\w-]+\.[\w.]+", q or "")
-    if em:
-        for r in crm:
-            if _s(r.get("Email") or r.get("電郵")).lower() == em.group(0).lower():
-                return (f"{em.group(0)} 係 {_s(_first(r, ('客戶名稱', 'Customer')))}，"
-                        f"聯絡人 {_s(r.get('聯絡人'))}。（由客戶資料表直接查，唔經 AI。）")
-        return f"資料入面搵唔到電郵 {em.group(0)} 嘅客戶紀錄。"
+    # 電郵: 查詢頁一律拒絕 (sensitive_refusal 已擋, 呢度防禦層)
+    if re.search(r"[\w.+-]+@[\w-]+\.[\w.]+", q or ""):
+        return sensitive_refusal(q)
     # 英文客戶簡稱 (ABC Trading) 唯一命中 -> 當該客戶
     for n in names:
         _words = [w for w in re.findall(r"[A-Za-z]{2,}", n)]
@@ -1000,6 +1171,15 @@ def _lookup_answer(q, tables):
 def needed_tables(q):
     if sensitive_refusal(q):
         return []  # app 先出拒絕句, 唔載表唔檢索
+    _s0 = _norm(q)
+    if _has(_s0, ("公司地址", "付款方式", "點樣付款")) and not _has(
+            _s0, ("幾多", "總額", "金額")):
+        return []  # 知識檢索題, 唔載數字表
+    _ck = _colloquial_kind(_s0)
+    if _ck == "expense_category":
+        return ["Finance"]
+    if _ck or re.search(r"示範(公司|客戶|客)(?![a-z0-9])", _s0):
+        return ["Sales", "Sales棺材", "收款紀錄", "CRM"]
     if _has(_norm(q), _DEMONSTRATIVE_ORDER) or is_bare_name_query(q):
         return ["Sales", "Sales棺材", "CRM", "收款紀錄"]
     if re.search(r"[A-Za-z]{2,}-\d{3,}|[\w.+-]+@[\w-]+\.[\w.]+|查客戶|查訂單|號單", q or ""):
@@ -1022,6 +1202,10 @@ def is_aggregate_query(q):
 
 def _metric(s):
     if _has(s, ("幾多單錢", "幾單錢", "幾多張單錢")):
+        return "total"
+    # 幾多張合共/合共幾多張: 張數同總額一齊答 (total 摘要含張數)
+    if _has(s, ("合共", "一共", "總共")) and _has(
+            s, ("幾多張", "幾張", "幾多單", "幾單")):
         return "total"
     if _has(s, ("平均", "average", "avg", "mean")):
         return "avg"
@@ -1249,9 +1433,18 @@ def _group_answer(items, group, metric, unit="張"):
         rows.append((key, total, len(its), _summarize(its, seg_metric, unit)))
     rows.sort(key=lambda x: -x[1])
     if metric in ("max", "min") and rows:
-        pick = rows[0] if metric == "max" else rows[-1]
+        # 邊個月最高: 冇日期嘅單唔可以當一個「月份」贏出, 排除先揀;
+        # 全部冇日期就明講無法按月判斷, 唔估月份。
+        _dated = [r for r in rows if r[0] != "冇日期"] \
+            if group == "month" else rows
+        if not _dated:
+            return "冇日期紀錄，無法按月判斷邊個月最高，唔會估月份。"
+        pick = _dated[0] if metric == "max" else _dated[-1]
         word = "最高" if metric == "max" else "最低"
-        return f"{word}係 {pick[0]}：{pick[3]}。"
+        _nodate = [r for r in rows if r[0] == "冇日期"]
+        _note = (f"（另有 {_nodate[0][2]} 張冇日期，唔計入月份比較。）"
+                 if group == "month" and _nodate else "")
+        return f"{word}係 {pick[0]}：{pick[3]}。{_note}"
     lines = [f"- {k}：{seg}" for k, _, _, seg in rows[:20]]
     if len(rows) > 20:
         lines.append(f"- （其餘 {len(rows) - 20} 組略）")
@@ -1321,7 +1514,7 @@ def _single_order_answer(q, tables, period, today, recent=False):
             "由訂單表直接計算，唔經 AI。）")
 
 
-def _customer_ranking_answer(q, tables, period, today, kind):
+def _customer_ranking_answer(q, tables, period, today, kind, rank=None):
     """客戶排名: kind=count 按訂單張數, amount 按開單金額 (未付/收入
     講明就跟嗰個模式)。第一/邊個買最多只答第一 (同分列晒),
     淨講排名就列全表。"""
@@ -1349,6 +1542,16 @@ def _customer_ranking_answer(q, tables, period, today, kind):
                                       else kv[1]["total"]),
                                     -kv[1]["total"], kv[0]))
     basis = "訂單張數" if kind == "count" else label
+    if rank:
+        if rank > len(ranked):
+            return (f"{_period_label(period)}客戶排名（按{basis}）只有 "
+                    f"{len(ranked)} 間，冇第 {rank} 名。"
+                    "（由訂單表直接計算，唔經 AI。）")
+        co, e = ranked[rank - 1]
+        return (f"{_period_label(period)}排名第 {rank}（按{basis}）：\n"
+                f"- {co}：{e['n']} 張單，{label} "
+                f"{_fmt(e['cur'], e['total'])}\n"
+                "（由訂單表直接計算，唔經 AI。）")
     top_only = _has(s, ("第一", "邊位", "邊個", "邊間", "最多", "最大",
                         "top", "largest", "biggest"))
     if top_only:
@@ -1412,6 +1615,33 @@ def _orders_answer(q, tables, period, today):
     if "定" in s and _has(s, ("邊個大", "邊間大", "邊個多", "邊間多",
                               "邊個勁", "邊間勁")):
         return _compare_customers_answer(q, tables, period, today)
+    # 指定日期有咩訂單: 列嗰日嘅單, 冇就明講嗰日冇, 唔好誤判實體
+    if period and period[0] == "range" and period[1] == period[2] \
+            and _has(s, ("有咩", "邊啲", "有邊啲", "列出", "咩訂單",
+                         "咩單")) and _has(s, ("訂單", "單", "invoice")):
+        items, _fb = _order_items(q, tables, "invoiced", period, today)
+        items, who, block = _filter_customer_items(s, tables, items)
+        if block:
+            return block
+        _day = period[1].isoformat()
+        if not items:
+            return (f"{_day} 冇訂單紀錄"
+                    f"{'（' + who + '）' if who else ''}。"
+                    "（由訂單表直接查，唔經 AI。）")
+        rmap = receipts_by_invoice(tables.get("收款紀錄") or [])
+        lines = [f"{_day} 有 {len(items)} 張訂單"
+                 f"{'（' + who + '）' if who else ''}，"
+                 f"合共 {_summarize(items, 'total')}："]
+        for d, amt, cur, row, _lab in sorted(items, key=lambda x: -x[1]):
+            st = payment_state(row, rmap)
+            lines.append(
+                f"- {_s(_first(row, ('Invoice No.', 'INV NO.', '單號')))}"
+                f"：{_s(_first(row, ('Customer', '客戶', '客戶名稱')))}，"
+                f"{_fmt(cur, amt)}，狀態 {st['status']}"
+                + (f"，剩餘 {_fmt(cur, st['remaining'])}"
+                   if st["remaining"] else ""))
+        lines.append("（按發票日期由訂單表直接查，唔經 AI。）")
+        return "\n".join(lines)
     mode = _order_mode(s)
     metric = _metric(s)
     group = _group_by(s)
@@ -1434,6 +1664,13 @@ def _orders_answer(q, tables, period, today):
                        "客戶排名")):
         return _customer_ranking_answer(q, tables, period, today,
                                         _rk or "amount")
+    # 第二大客戶/排名第二: 按開單金額 (講明未付/張數就跟嗰個口徑)
+    _rn = _rank_n(s)
+    if _rn:
+        _kind = "count" if _has(s, ("張數", "最多單", "訂單數量")) \
+            else "amount"
+        return _customer_ranking_answer(q, tables, period, today,
+                                        _kind, rank=_rn)
     # 邊個月最高: 按月分組揀最高月 (冇指明模式當開單, 答案會寫明)
     if "邊個月" in s:
         metric = "max" if _has(s, ("最高", "最多", "最大", "最好")) else metric
@@ -1477,7 +1714,14 @@ def _orders_answer_mode(q, tables, mode, period, today, metric, group):
     _cur = _currency_filter(s)
     if _cur:
         items = [it for it in items if it[2] == _cur]
-    head = f"{_period_label(period)}{who + ' ' if who else ''}{label}"
+    # 棺材/其他產品指定類別: 標籤講明, 唔好扮全部訂單
+    _kind_label = ""
+    if _has(s, W["casket"]) and not _has(s, ("其他產品", "服務訂單")):
+        _kind_label = "棺材"
+    elif _has(s, ("其他產品", "服務訂單")) and not _has(s, W["casket"]):
+        _kind_label = "其他產品／服務"
+    head = (f"{_period_label(period)}{who + ' ' if who else ''}"
+            f"{_kind_label + ' ' if _kind_label else ''}{label}")
     basis = {"invoiced": "按發票日期", "received": "按付款日期、已收金額",
              "outstanding": "已開單未收清（部分付款只計剩餘）",
              "partial": "已收一部分、未收清，只計剩餘",
@@ -1522,7 +1766,12 @@ def _orders_answer_mode(q, tables, mode, period, today, metric, group):
         return f"{head}分組：\n{body}\n（{basis}由訂單表直接計算，唔經 AI。{note}）"
     verb = {"total": "共", "count": "共", "avg": "平均每張",
             "max": "最高一張", "min": "最低一張"}[metric]
-    lines = [f"{head}{verb} {_summarize(items, metric, '筆' if mode=='received' else '張')}。"]
+    if metric == "count" and mode != "received":
+        # 問幾多張同時俾合共金額, 唔使追問
+        lines = [f"{head}共 {len(items)} 張，"
+                 f"合共 {_summarize(items, 'total')}。"]
+    else:
+        lines = [f"{head}{verb} {_summarize(items, metric, '筆' if mode=='received' else '張')}。"]
     labels = {lab for *_, lab in items}
     if len(labels) > 1 and metric == "total":
         for lab in sorted(labels):
@@ -1674,6 +1923,11 @@ def _product_answer(q, tables, period):
         period_ok=lambda o: _in_period(_inv_date(o, "sales"), period))
     head = f"{_period_label(period)}{who}產品銷售（按訂單明細 Description）"
     if not agg:
+        _cm = re.search(r"(?:產品|貨品)叫?\s*[「『\"]?"
+                        r"([\u4e00-\u9fffA-Za-z0-9]{2,20})", s)
+        if _cm and _cm.group(1) not in ("銷售", "排名", "總額"):
+            return (f"資料入面冇「{_cm.group(1)}」呢樣產品，"
+                    "搵唔到佢嘅銷售紀錄，唔會用全部產品銷售代替。")
         return f"{head}：HK$0（訂單明細冇紀錄）。（直接計算，唔經 AI。）"
     # 指定某個 description 就只答佢 (全名/部分名都認)
     hit = [d for d in agg if len(d) >= 2 and _norm(d) in s]
@@ -1689,8 +1943,18 @@ def _product_answer(q, tables, period):
     _qm = re.search(r"[「『\"]([^「『\"」』]{2,20})[」』\"]", s)
     _pm = re.search(r"([\u4e00-\u9fffA-Za-z0-9]{2,}?)(?:產品|貨品)"
                     r"(?:賣|銷售|幾多|多少|總額|金額|排名|$)", s)
+    # 產品叫火箭 / 邊樣產品叫火箭 / 產品火箭總額 / 火箭呢樣產品
+    _pm2 = re.search(r"(?:產品|貨品)叫\s*([\u4e00-\u9fffA-Za-z0-9]{2,20}?)"
+                     r"(?:賣|銷售|幾多|多少|總額|金額|[？?。]|$)", s) or \
+        re.search(r"(?:產品|貨品)([\u4e00-\u9fffA-Za-z0-9]{2,20}?)"
+                  r"(?:賣|銷售|幾多|多少|總額|金額|排名)", s) or \
+        re.search(r"([\u4e00-\u9fffA-Za-z0-9]{2,20}?)(?:呢樣|呢款|呢種)"
+                  r"(?:產品|貨品)", s)
     if _qm:
         cand = _qm.group(1).strip()
+    elif _pm2 and _pm2.group(1) not in ("銷售", "排名", "總額", "邊樣",
+                                         "賣咗", "賣出", "幾多", "金額"):
+        cand = _pm2.group(1)
     elif _pm and _pm.group(1) not in ("邊樣", "邊種", "邊款", "邊個",
                                        "邊隻", "邊件", "每個", "哪個",
                                        "每樣", "所有", "全部", "按"):
@@ -1701,7 +1965,7 @@ def _product_answer(q, tables, period):
                 ("邊", "今", "上", "呢", "這", "最")):
             cand = ""
     # 產品火箭/貨品火箭: 剝類別前綴先係產品名
-    while cand.startswith(("產品", "貨品")) and len(cand) > 2:
+    while cand.startswith(("產品", "貨品", "有冇")) and len(cand) > 2:
         cand = cand[2:]
     if cand and _st != "ok":
         sub = [d for d in agg if cand in _norm(d) or _norm(d) in cand]
@@ -1716,7 +1980,7 @@ def _product_answer(q, tables, period):
                 f"{i+1}. {d}：{_fmt(agg[d]['currency'], agg[d]['amount'])}"
                 for i, d in enumerate(sorted(sub))))
         sims = [d for d in agg if _common_prefix(cand, _norm(d)) >= 2]
-        return (f"資料入面搵唔到產品「{cand}」嘅銷售紀錄，"
+        return (f"資料入面冇「{cand}」呢樣產品，搵唔到佢嘅銷售紀錄，"
                 "唔會用全部產品銷售代替。"
                 + (f"你係咪指：{'、'.join(sorted(sims)[:5])}？" if sims else ""))
     _tot = sum(a["amount"] for _, a in ranked)
@@ -1786,6 +2050,282 @@ def _dept_resolve(raw, tables):
         return ("ok", raw, raw)
     known = sorted(set(_DEPT_ALIAS.values()) | known_vals)
     return ("notfound", raw, known)
+
+
+# ---- 口語意圖執行 (固定規則計數) ----
+def _all_order_states(q, tables, period=None):
+    """[(row, kind, label, state, inv_date, due_date)] 全部訂單+付款狀態。"""
+    s = _norm(q)
+    rmap = receipts_by_invoice(tables.get("收款紀錄") or [])
+    out = []
+    for kind, label, rows in _order_kinds(s, tables):
+        for row in rows:
+            d = _inv_date(row, kind)
+            if period and not _in_period(d, period):
+                continue
+            out.append((row, kind, label, payment_state(row, rmap),
+                        d, _due_date(row, kind)))
+    return out
+
+
+def _cust_of(row):
+    return _s(_first(row, ("Customer", "客戶", "客戶名稱"))) or "（未填客戶）"
+
+
+def _slowest_payer_answer(q, tables, period, today):
+    """俾錢最慢: 按平均收款日數 (發票日->收款日, 金額加權) 排名,
+    附逾期最耐資料。冇收款日期紀錄就按逾期日數講明。"""
+    s = _norm(q)
+    status, value = _resolve_customer(s, tables)
+    block = _customer_block_message(status, value)
+    if block:
+        return block
+    per = {}
+    for row, kind, _lab, st, d, due in _all_order_states(q, tables, period):
+        co = _cust_of(row)
+        e = per.setdefault(co, {"w_days": 0.0, "w_amt": 0.0, "n": 0,
+                                "overdue_days": 0, "remaining": 0.0})
+        if d:
+            for rec in st["receipts"]:
+                rd = _parse_date(rec["date"])
+                if rd and rec["amount"]:
+                    e["w_days"] += max((rd - d).days, 0) * rec["amount"]
+                    e["w_amt"] += rec["amount"]
+                    e["n"] += 1
+        if st["remaining"] > 0:
+            e["remaining"] += st["remaining"]
+            if due and due < today:
+                e["overdue_days"] = max(e["overdue_days"],
+                                        (today - due).days)
+    if status == "ok":
+        per = {k: v for k, v in per.items()
+               if _core_name(k) in {_core_name(c) for c in value}}
+    ranked = [(co, e, e["w_days"] / e["w_amt"])
+              for co, e in per.items() if e["w_amt"] > 0]
+    if not ranked:
+        od = sorted(((co, e) for co, e in per.items()
+                      if e["overdue_days"] > 0),
+                    key=lambda kv: -kv[1]["overdue_days"])
+        if od:
+            co, e = od[0]
+            return (f"冇收款日期紀錄計平均收款日數；按逾期計，"
+                    f"{co} 逾期最耐 {e['overdue_days']} 日，"
+                    f"未付 {_fmt('HKD', e['remaining'])}。"
+                    "（由訂單表直接計算，唔經 AI。）")
+        return ("冇收款日期紀錄，計唔到邊個客俾錢最慢，唔會估。"
+                "（由訂單表直接查，唔經 AI。）")
+    ranked.sort(key=lambda x: -x[2])
+    co, e, avg = ranked[0]
+    lines = [f"{_period_label(period)}俾錢最慢係 {co}："
+             f"平均收款日數 {avg:.1f} 日（{e['n']} 筆收款，"
+             f"發票日至收款日、金額加權）"
+             + (f"，現時逾期最耐 {e['overdue_days']} 日、"
+                f"未付 {_fmt('HKD', e['remaining'])}"
+                if e["overdue_days"] else
+                f"，現時未付 {_fmt('HKD', e['remaining'])}") + "。"]
+    for co2, e2, avg2 in ranked[1:5]:
+        lines.append(f"- {co2}：平均 {avg2:.1f} 日（{e2['n']} 筆收款）")
+    lines.append("（平均收款日數=每筆收款(收款日-發票日)按金額加權，"
+                 "由訂單表直接計算，唔經 AI。）")
+    return "\n".join(lines)
+
+
+def _longest_overdue_answer(q, tables, period, today):
+    """拖最耐: 逾期日數最長嗰張未付單; 冇逾期就講明+最耐未付嗰張。"""
+    rows = [(row, st, d, due) for row, _k, _l, st, d, due
+            in _all_order_states(q, tables, period)
+            if st["remaining"] > 0]
+    if not rows:
+        return "冇未付訂單，冇單拖緊。（由訂單表直接查，唔經 AI。）"
+    overdue = [(row, st, d, due, (today - due).days)
+               for row, st, d, due in rows if due and due < today]
+    if overdue:
+        overdue.sort(key=lambda x: -x[4])
+        lines = ["拖最耐（逾期最耐）嘅訂單："]
+        for row, st, d, due, days in overdue[:5]:
+            lines.append(
+                f"- {_s(_first(row, ('Invoice No.', 'INV NO.', '單號')))}"
+                f"：{_cust_of(row)}，剩餘 {_fmt(_currency(row), st['remaining'])}，"
+                f"到期日 {due.isoformat()}，逾期 {days} 日")
+        lines.append("（逾期日數=今日-付款到期日，由訂單表直接計算，唔經 AI。）")
+        return "\n".join(lines)
+    rows.sort(key=lambda x: (x[2] or date.max))
+    row, st, d, due = rows[0]
+    age = (today - d).days if d else 0
+    return (f"冇逾期訂單。最耐未付嗰張係 "
+            f"{_s(_first(row, ('Invoice No.', 'INV NO.', '單號')))}"
+            f"：{_cust_of(row)}，剩餘 {_fmt(_currency(row), st['remaining'])}，"
+            f"發票日期 {d.isoformat() if d else '冇日期'}（{age} 日），未到期。"
+            "（由訂單表直接計算，唔經 AI。）")
+
+
+def _dormant_customer_answer(q, tables, period, today):
+    """冇再買過: 最後一張訂單日期最舊嘅客戶排先。"""
+    last = {}
+    for row, _k, _l, _st, d, _due in _all_order_states(q, tables):
+        if not d:
+            continue
+        co = _cust_of(row)
+        prev_d, prev_n = last.get(co, (d, 0))
+        last[co] = (max(prev_d, d), prev_n + 1)
+    if not last:
+        return "訂單表冇有日期嘅訂單，計唔到邊個客最耐冇買，唔會估。"
+    ranked = sorted(last.items(), key=lambda kv: kv[1][0])
+    co, (d, n) = ranked[0]
+    lines = [f"最耐冇訂單係 {co}：最後一張訂單 {d.isoformat()}"
+             f"（{(today - d).days} 日前，共 {n} 張）。"]
+    for co2, (d2, n2) in ranked[1:5]:
+        lines.append(f"- {co2}：最後訂單 {d2.isoformat()}"
+                     f"（{(today - d2).days} 日前，共 {n2} 張）")
+    _no_order = sorted({_s(_first(r, ("客戶名稱", "Customer")))
+                        for r in tables.get("CRM") or []}
+                       - {""} - set(last))
+    if _no_order:
+        lines.append(f"（另有 CRM 客戶未有訂單紀錄："
+                     f"{'、'.join(_no_order[:5])}，唔計入排名。）")
+    lines.append("（按每間客戶最後發票日期，由訂單表直接計算，唔經 AI。）")
+    return "\n".join(lines)
+
+
+def _settled_check_answer(q, tables, period, today):
+    """X搞掂未: 該客戶未付狀態; 冇指名就澄清邊間。"""
+    s = _norm(q)
+    status, value = _resolve_customer(s, tables)
+    block = _customer_block_message(status, value)
+    if block:
+        return block
+    if status != "ok":
+        _names = sorted({_s(_first(r, ("客戶名稱", "Customer")))
+                         for r in tables.get("CRM") or []} - {""})
+        return ("【需要揀選】\n你問邊間公司搞掂未？\n" +
+                "\n".join(f"{i+1}. {n}" for i, n in enumerate(_names[:10])) +
+                "\n揀一間，我先查佢未付狀態，唔會估。")
+    lines = []
+    for canon in value:
+        mine = [(row, st) for row, _k, _l, st, _d, _due
+                in _all_order_states(q, tables, period)
+                if _core_name(_cust_of(row)) == _core_name(canon)]
+        unpaid = [(row, st) for row, st in mine if st["remaining"] > 0]
+        if not mine:
+            lines.append(f"{canon}：冇訂單紀錄，冇未付數。")
+        elif not unpaid:
+            total = sum(st["amount"] for _r, st in mine)
+            lines.append(f"{canon} 已搞掂：{len(mine)} 張訂單全部付清，"
+                         f"合共 {_fmt('HKD', total)}，未付 HK$0.00。")
+        else:
+            remain = sum(st["remaining"] for _r, st in unpaid)
+            invs = "、".join(
+                _s(_first(r, ("Invoice No.", "INV NO.", "單號")))
+                for r, _st in unpaid[:10])
+            lines.append(f"{canon} 未搞掂：仲有 {len(unpaid)} 張未付清"
+                         f"（{invs}），未付 {_fmt('HKD', remain)}。")
+    lines.append("（按訂單付款狀態直接計算，唔經 AI。）")
+    return "\n".join(lines)
+
+
+def _status_count_answer(q, tables, period, today):
+    """狀態口徑: 已付/未付/部分付款張數+金額, 按訂單狀態計,
+    唔係收款筆數。"""
+    s = _norm(q)
+    status, value = _resolve_customer(s, tables)
+    block = _customer_block_message(status, value)
+    if block:
+        return block
+    groups = {"已付": [], "未付": [], "部分付款": []}
+    for row, _k, _l, st, _d, _due in _all_order_states(q, tables, period):
+        if status == "ok" and _core_name(_cust_of(row)) not in {
+                _core_name(c) for c in value}:
+            continue
+        if st["amount"] > 0:
+            groups[st["status"]].append((row, st))
+    who = "、".join(value) + " " if status == "ok" else ""
+    want = []
+    if _has(s, ("已付款", "狀態已付", "已付狀態")):
+        want.append("已付")
+    if _has(s, ("未付款", "狀態未付", "未付狀態")):
+        want.append("未付")
+    if "部分付款" in s:
+        want.append("部分付款")
+    if not want:
+        want = ["已付", "未付", "部分付款"]
+    lines = []
+    for name in want:
+        rows = groups[name]
+        if name == "已付":
+            amt = sum(st["amount"] for _r, st in rows)
+            lines.append(f"{_period_label(period)}{who}狀態「已付」"
+                         f"共 {len(rows)} 張，訂單金額合共 "
+                         f"{_fmt('HKD', amt)}。")
+        else:
+            remain = sum(st["remaining"] for _r, st in rows)
+            total = sum(st["amount"] for _r, st in rows)
+            lines.append(f"{_period_label(period)}{who}狀態「{name}」"
+                         f"共 {len(rows)} 張，未付金額 "
+                         f"{_fmt('HKD', remain)}"
+                         f"（訂單金額合共 {_fmt('HKD', total)}）。")
+    _other = [n for n in groups if n not in want]
+    if _other:
+        lines.append("（" + "；".join(
+            f"狀態「{n}」{len(groups[n])} 張" for n in _other) +
+            "，唔計入上面張數。）")
+    lines.append("（按訂單付款狀態計張數，唔係收款筆數；"
+                 "部分付款唔當已付亦唔當未付。直接計算，唔經 AI。）")
+    return "\n".join(lines)
+
+
+def _expense_category_answer(q, tables, period):
+    """支出邊度使最多: 按支出類別排名。薪金/強積金金額唔出
+    (查詢頁薪金拒絕政策), 排除排名並講明, 唔用排名洩露金額。"""
+    totals = {}
+    for key, cols in _EXPENSE_COLS.items():
+        amt = 0.0
+        for row in tables.get("Finance") or []:
+            if _in_period(_fin_date(row), period):
+                amt += sum(max(_num(row.get(c)), 0.0) for c in cols)
+        if amt:
+            totals[key] = amt
+    ranked = sorted(((k, v) for k, v in totals.items()
+                     if k not in ("薪金", "強積金")),
+                    key=lambda kv: -kv[1])
+    if not ranked:
+        return (f"{_period_label(period)}支出：Finance 報表冇"
+                "（薪金／強積金以外）支出紀錄。（直接計算，唔經 AI。）")
+    lines = [f"{_period_label(period)}支出使最多係「{ranked[0][0]}」："
+             f"{_fmt('HKD', ranked[0][1])}。支出類別排名："]
+    for i, (k, v) in enumerate(ranked[:10], 1):
+        lines.append(f"{i}. {k}：{_fmt('HKD', v)}")
+    lines.append("（薪金／強積金唔會喺查詢頁顯示金額，排名唔計呢兩類；"
+                 "由 Finance 報表開支欄直接計算，唔經 AI。）")
+    return "\n".join(lines)
+
+
+def _colloquial_answer(kind, q, tables, period, today):
+    if kind == "slowest_payer":
+        return _slowest_payer_answer(q, tables, period, today)
+    if kind == "longest_overdue":
+        return _longest_overdue_answer(q, tables, period, today)
+    if kind == "dormant_customer":
+        return _dormant_customer_answer(q, tables, period, today)
+    if kind == "settled_check":
+        return _settled_check_answer(q, tables, period, today)
+    if kind == "status_count":
+        return _status_count_answer(q, tables, period, today)
+    if kind == "expense_category":
+        return _expense_category_answer(q, tables, period)
+    if kind == "best_month":
+        mode = "received" if _has(_norm(q), ("收入", "收款", "已收")) \
+            else "invoiced"
+        return _orders_answer_mode(q, tables, mode, period, today,
+                                   "max", "month")
+    if kind == "owes_most":
+        return _customer_ranking_answer(
+            q + "未付", tables, period, today, "amount")
+    if kind == "rank_n":
+        _kind = "count" if _has(_norm(q), ("張數", "最多單", "訂單數量")) \
+            else "amount"
+        return _customer_ranking_answer(q, tables, period, today, _kind,
+                                        rank=_rank_n(_norm(q)))
+    return None
 
 
 def _collection_rate_answer(q, tables, period, today):
@@ -1921,6 +2461,11 @@ def answer_query(q, tables, today=None):
             return (f"「{_dept[1]}部門」嘅數字無法由現有表拆出："
                     "訂單/Finance 表冇部門欄，我唔會用全體數字冒充"
                     f"{_dept[1]}部門。")
+    # 口語通用意圖: 俾錢最慢/爭最多/搞掂未/拖最耐/生意最好/
+    # 支出邊度使最多/冇再買過/第二大/狀態張數
+    _ck = _colloquial_kind(s)
+    if _ck:
+        return _colloquial_answer(_ck, q, tables, period, today)
     # 意圖先行: 收款率/淨現金流/彙總/收入+支出 答齊金額
     _s_clean = re.sub(r"[（(]彙總\d*[）)]", "", s)
     if _has(_s_clean, ("收款率", "回款率", "collection rate")):
@@ -2126,14 +2671,17 @@ STRUCTURED_INTENTS = (
     "orders_total", "customer_ranking", "compare_customers",
     "single_order_max", "single_order_min", "recent_orders",
     "collection_rate", "net_cashflow", "summary", "expense_total",
-    "product_sales", "staff_count", "customer_lookup", "unknown")
+    "product_sales", "staff_count", "customer_lookup",
+    "slowest_payer", "longest_overdue", "dormant_customer",
+    "settled_check", "status_count", "expense_category", "best_month",
+    "unknown")
 STRUCTURED_METRICS = (
     "invoiced", "received", "outstanding", "settled", "overdue",
     "partial", "expense", "count")
 STRUCTURED_GROUP_BYS = ("month", "customer", "department", "status")
 _STRUCTURED_KEYS = {"intent", "metric", "customer", "customers",
                     "product", "department", "date_from", "date_to",
-                    "group_by", "limit"}
+                    "group_by", "limit", "rank"}
 _METRIC_WORD = {"invoiced": "開單", "received": "收入",
                 "outstanding": "未付", "settled": "已付清",
                 "overdue": "逾期未付", "partial": "部分付款",
@@ -2152,6 +2700,13 @@ _INTENT_TABLES = {
     "product_sales": ["Sales", "訂單明細", "CRM"],
     "staff_count": ["HR", "HR入職"],
     "customer_lookup": ["Sales", "Sales棺材", "CRM", "收款紀錄"],
+    "slowest_payer": ["Sales", "Sales棺材", "收款紀錄", "CRM"],
+    "longest_overdue": ["Sales", "Sales棺材", "收款紀錄", "CRM"],
+    "dormant_customer": ["Sales", "Sales棺材", "收款紀錄", "CRM"],
+    "settled_check": ["Sales", "Sales棺材", "收款紀錄", "CRM"],
+    "status_count": ["Sales", "Sales棺材", "收款紀錄", "CRM"],
+    "expense_category": ["Finance"],
+    "best_month": ["Sales", "Sales棺材", "收款紀錄", "CRM"],
 }
 _CLARIFY_DEGRADE = (
     "今次未能理解呢條問題，唔會估數字。可以試下咁問：\n"
@@ -2223,6 +2778,11 @@ def validate_structured_query(spec, tables=None, today=None):
         if isinstance(limit, bool) or not isinstance(limit, int):
             return None, _CLARIFY_DEGRADE
         limit = max(1, min(limit, 20))
+    rank = spec.get("rank")
+    if rank is not None:
+        if isinstance(rank, bool) or not isinstance(rank, int) \
+                or not (1 <= rank <= 20):
+            return None, _CLARIFY_DEGRADE
     customer = _clean_name(spec.get("customer"))
     product = _clean_name(spec.get("product"))
     department = _clean_name(spec.get("department"))
@@ -2285,7 +2845,7 @@ def validate_structured_query(spec, tables=None, today=None):
              "customers": customers, "product": product,
              "department": department,
              "date_from": dates["date_from"], "date_to": dates["date_to"],
-             "group_by": group_by, "limit": limit}
+             "group_by": group_by, "limit": limit, "rank": rank}
     return clean, None
 
 
@@ -2313,6 +2873,9 @@ def _canonical_question(clean):
             return f"{cust}{rng}訂單共幾多張"
         return f"{cust}{rng}{word}幾多錢"
     if intent == "customer_ranking":
+        if clean.get("rank") and clean["rank"] >= 2:
+            _w = "未付" if metric == "outstanding" else word
+            return f"{rng}第{clean['rank']}大客戶{_w}係邊個"
         if metric == "count":
             return f"{rng}邊個客戶最多訂單"
         if clean["limit"] and clean["limit"] > 1:
@@ -2349,6 +2912,23 @@ def _canonical_question(clean):
         return "員工共幾多位"
     if intent == "customer_lookup":
         return cust
+    if intent == "slowest_payer":
+        return f"{cust}{rng}邊個客俾錢最慢"
+    if intent == "longest_overdue":
+        return f"{rng}邊張單拖最耐"
+    if intent == "dormant_customer":
+        return "邊個客最耐冇訂單"
+    if intent == "settled_check":
+        return f"{cust}搞掂未"
+    if intent == "status_count":
+        _st = {"settled": "已付", "outstanding": "未付",
+               "partial": "部分付款"}.get(metric, "已付")
+        return f"{cust}{rng}狀態{_st}有幾多張"
+    if intent == "expense_category":
+        return f"{rng}支出邊度使最多"
+    if intent == "best_month":
+        return "邊個月生意最好" if metric != "received" \
+            else "邊個月收入最高"
     return ""
 
 
@@ -2371,7 +2951,15 @@ _NUMERIC_HINT = ("幾多", "幾錢", "多少", "總額", "金額", "收入", "�
                  "開單", "未付", "已收", "收款", "客戶", "訂單", "產品",
                  "部門", "員工", "排名", "最大", "最高", "最近", "邊個",
                  "邊間", "邊張", "邊樣", "total", "how much", "how many",
-                 "revenue", "expense", "customer", "order", "sales")
+                 "revenue", "expense", "customer", "order", "sales",
+                 # 口語業務講法: 規則認唔出都要真係去 AI 理解, 唔好
+                 # 因為冇「幾多」呢類字就跌去文件檢索估答案
+                 "合共", "一共", "總共", "搞掂", "俾錢", "爭錢", "爭我",
+                 "拖數", "拖最耐", "使錢", "使最多", "生意", "買過",
+                 "幫襯", "找數", "埋單", "欠錢", "狀態", "棺材",
+                 "邊度使", "第二大", "第二名", "有咩訂單", "有咩單")
+_DOC_HINT = ("政策", "假期", "交圖", "展覽", "攤位", "地址", "付款方式",
+             "點樣付款", "流程", "指引", "條款", "點寫", "內容係")
 
 
 def looks_like_numeric_query(q):
@@ -2379,16 +2967,20 @@ def looks_like_numeric_query(q):
     s = _norm(q)
     if sensitive_refusal(q):
         return False
+    if _colloquial_kind(s):
+        return True
+    if _has(s, _DOC_HINT) and not _has(
+            s, ("幾多", "總額", "金額", "排名", "最高", "最多")):
+        return False
     return _has(s, _NUMERIC_HINT)
 
 
-def salary_refusal(q, allowed_depts, privileged=False):
-    """薪金問題冇 Finance 權限即拒絕 (app 喺 AI/檢索之前行)。"""
-    if privileged or "Finance" in set(allowed_depts or []):
-        return None
-    if _has(_norm(q), W["salary"] + W["mpf"]):
-        return ("你冇權限查閱薪金／出糧資料，所以唔會提供呢方面嘅"
-                "數字或文件內容。如需查閱，請聯絡管理員開通 Finance 權限。")
+def salary_refusal(q, allowed_depts=None, privileged=False):
+    """薪金問題任何人 (包括管理員/Finance) 都明確拒絕, 唔出數
+    (app 喺 AI/檢索之前行)。allowed_depts/privileged 保留舊介面,
+    唔再影響結果。"""
+    if _is_salary_text(_norm(q)):
+        return _SALARY_REFUSAL
     return None
 
 
@@ -2417,7 +3009,12 @@ def answer_query_with_ai_fallback(q, tables, today=None, extract_fn=None,
         spec = None
     if not spec:
         return _CLARIFY_DEGRADE if on_ai_failure == "clarify" else None
-    return answer_structured_query(spec, tables, today=today)
+    ans = answer_structured_query(spec, tables, today=today)
+    if ans is None:
+        # AI 講 unknown 但問題似數字/業務題: 降級澄清, 唔好跌去
+        # 文件檢索估一個數字出嚟 (答錯好過唔答)。
+        return _CLARIFY_DEGRADE if on_ai_failure == "clarify" else None
+    return ans
 
 
 def monthly_invoice_total(q, sales_rows, casket_rows, today=None):

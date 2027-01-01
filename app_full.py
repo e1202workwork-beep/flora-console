@@ -20,7 +20,7 @@ import streamlit as st
 import importlib as _importlib
 
 # 版本標記: 每次推送必須更新 (Admin 頁顯示, 對照部署係咪新版)。
-VERSION = "2027.01.01-r4"
+VERSION = "2027.01.01-r5"
 DEPLOY_MARKER = "2027-01-01 r4: 啟動自檢自動重載舊模組，解決 Streamlit 混版"
 
 _IMP_DEGRADED = []  # ["mod.name", ...] 混版缺模組/函式清單, Admin banner 顯示
@@ -121,6 +121,10 @@ _FALLBACKS = {
     ("payment_tools", "receipts_by_invoice"): lambda rows: {},
     ("payment_tools", "order_amount"):
         lambda r: _fb_num((r or {}).get("Amt") or (r or {}).get("總額(自動)")),
+    ("payment_tools", "sync_due_alias"): lambda r: dict(r or {}),
+    ("payment_tools", "pending_orphans"): lambda rows, known: [],
+    ("payment_tools", "can_delete_pending"): lambda *a, **k: False,
+    ("payment_tools", "delete_pending_audit"): lambda r: "（版本不一致）",
     ("payment_tools", "payment_state"): lambda r, m=None: {
         "amount": _fb_num((r or {}).get("Amt") or (r or {}).get("總額(自動)")),
         "paid": _fb_num((r or {}).get("Paid Amount")),
@@ -540,7 +544,22 @@ def ensure_workbench(df):
     out = out.replace({"None": "", "nan": "", "NaT": ""})
     out = out[cols]
     out[NO] = range(1, len(out) + 1)
-    return strip_date_times(out)
+    out = strip_date_times(out)
+    # 工作表全部係文字格: 除 No. 外一律 object，表單改已付金額等
+    # 字串寫入數字欄唔會 LossySetitemError（新 pandas）。
+    for col in out.columns:
+        if col != NO and str(out[col].dtype) != "object":
+            out[col] = out[col].astype(object)
+    return out
+
+
+def _set_cell(df, pos, col, value):
+    """按位置寫一格: 欄唔存在補欄，數字欄先轉 object 先寫字串。"""
+    if col not in df.columns:
+        df[col] = ""
+    if str(df[col].dtype) != "object":
+        df[col] = df[col].astype(object)
+    df.iloc[pos, df.columns.get_loc(col)] = value
 
 
 DEFAULT_TRANSFER_STATION = {"名稱": "紅磡中轉站",
@@ -922,9 +941,21 @@ _WS_TTL = 300  # 同 session 表 5 分鐘失效一致, 跨用戶最多 5 分鐘�
 _WS_VERSION = {}  # 表名 -> 版本號, save 即 bump, session 比對失效
 _WS_SAVED_AT = {}
 
-def _bump_ws_version(name):
+def _bump_ws_version(name, own_save=False):
+    """表一改（開單/刪單/改單/收款… save_worksheet）即 bump 版本:
+    查詢快取鍵跟版本變，舊答案即刻失效；同時清走 session AI
+    答案快取，唔好開完單仲答舊數。own_save=自己 session 儲存，
+    session 表版本跟返新版，唔好俾版本檢查當舊表清走啱啱開嘅單。"""
     _WS_VERSION[name] = _WS_VERSION.get(name, 0) + 1
     _WS_SAVED_AT[name] = _time.time()
+    try:
+        for _ck in ("ai_answer_cache", "_ai_fallback_cache"):
+            st.session_state.pop(_ck, None)
+        if own_save:
+            st.session_state[f"_dept_ver_{name}"] = _WS_VERSION[name]
+            st.session_state[f"_dept_ts_{name}"] = _time.time()
+    except Exception:
+        pass
 
 
 def _drive_worksheet(action, name, csv_text=None):
@@ -935,7 +966,7 @@ def _drive_worksheet(action, name, csv_text=None):
         if action == "save_worksheet":
             # 示範沙盒開新單都要 bump 版本, 否則查詢快取鍵不變,
             # 未付總數會繼續答舊數。
-            _bump_ws_version(name)
+            _bump_ws_version(name, own_save=True)
         return _res
     if action == "get_worksheet":
         _hit = _WS_CACHE.get(name)
@@ -945,7 +976,10 @@ def _drive_worksheet(action, name, csv_text=None):
         import requests as _rq
         from drive_upload import _secret
         url, token = _secret("APPS_SCRIPT_UPLOAD_URL"), _secret("APPS_SCRIPT_UPLOAD_TOKEN")
-        if not url or not token: return None
+        if not url or not token:
+            if action == "save_worksheet":
+                _bump_ws_version(name, own_save=True)
+            return None
         payload={"token":token,"action":action,"name":name}
         if csv_text is not None: payload["csv"]=csv_text
         r=_rq.post(url,json=payload,timeout=60)
@@ -960,11 +994,11 @@ def _drive_worksheet(action, name, csv_text=None):
                 _WS_CACHE[name] = (_time.time(), {"ok": True, "csv": csv_text or ""})
             # 儲存成功與否都要 bump: session 表已經係新內容,
             # 快取鍵唔變就會答返儲存前嘅舊數。
-            _bump_ws_version(name)
+            _bump_ws_version(name, own_save=True)
         return _res
     except Exception:
         if action == "save_worksheet":
-            _bump_ws_version(name)
+            _bump_ws_version(name, own_save=True)
         return None
 
 _TPL_CACHE = {}
@@ -1134,14 +1168,16 @@ def sync_order_payment(dept, idx_list, invoice):
     first = df.loc[idx_list[0]].to_dict() if idx_list else {}
     stt = payment_state({**first, "Amt": total_amt, "Invoice No.": invoice}, rmap)
     for pos, idx in enumerate(idx_list):
+        _pos = df.index.get_loc(idx)
         for col, val in (("Status", stt["status"]), ("Paid", stt["status"]),
                          ("Paid date", stt["latest_date"]),
                          ("付款日期", stt["latest_date"])):
             if col in df.columns:
-                df.at[idx, col] = val
+                _set_cell(df, _pos, col, val)
         for col in ("Paid Amount", "付款金額"):
             if col in df.columns:
-                df.at[idx, col] = f"{stt['paid']:,.2f}" if pos == 0 and stt["paid"] else ""
+                _set_cell(df, _pos, col,
+                          f"{stt['paid']:,.2f}" if pos == 0 and stt["paid"] else "")
     st.session_state[f"dept_{dept}"] = ensure_workbench(df)
     _drive_worksheet("save_worksheet", dept,
                      st.session_state[f"dept_{dept}"].to_csv(index=False))
@@ -1609,7 +1645,13 @@ elif st.session_state.get("session_token"):
 def _perm(page):
     return "可編輯" if _is_admin else _user_pages.get(page, "無")
 def _dept_perm(dept):
-    return "可編輯" if _is_admin else _user_dept_pages.get(dept, "無")
+    if _is_admin:
+        return "可編輯"
+    # 示範沙盒開放跨部門流程部門（採購/HR/Admin）俾人試批核流程，
+    # 數據只存 session；真帳戶照舊跟 per-email 權限。
+    if _demo_mode() and dept in ("Procurement", "HR", "Admin"):
+        return "可編輯"
+    return _user_dept_pages.get(dept, "無")
 # 部門顯示名稱 (公司自訂, 內部 ID 不變): Admin 設定改名, 全系統跟住變
 _DEPT_LABELS = {}
 try:
@@ -1740,11 +1782,16 @@ if _allowed_depts and (_is_admin or _demo_mode() or st.session_state.get("sessio
     if _logged_ok_now or _is_admin:
         st.session_state["_desired_dept"] = _dept_view
 def _wf_ctx():
+    # 示範沙盒任改: 批核當管理員示範，批核人寫「示範用戶」唔好空白/
+    # 未登入；真帳戶照舊跟登入 email 同 admin 權限。
     return {"st": st, "pd": pd, "ensure": ensure_workbench,
             "duplicate": duplicate_row, "drive": _drive_worksheet,
-            "log": _log_action, "email": _current_email,
-            "dept_perm": _dept_perm, "admin": _is_admin, "dept_labels": _DEPT_LABELS,
+            "log": _log_action,
+            "email": (lambda: "示範用戶") if _demo_mode() else _current_email,
+            "dept_perm": _dept_perm,
+            "admin": _is_admin or _demo_mode(), "dept_labels": _DEPT_LABELS,
             "demo": _demo_mode, "load_dept": load_dept_df,
+            "ws_version": lambda name: _WS_VERSION.get(name, 0),
             "attachment": _drive_attachment,
             "att_downloads": _attachment_downloads}
 if (_logged_in_alerts := (_is_admin or bool(st.session_state.get("session_token")))) and _pkg_has("station_alerts"):
@@ -2089,10 +2136,20 @@ if _show(1):
                                                       _agg_allowed,
                                                       TABLE_DEPT)):
                 _agg_data = {}
+                _sync_due = _fn("payment_tools", "sync_due_alias")
+                _ord_amt = _fn("payment_tools", "order_amount")
                 for _nm in _load_tables:
                     _df = load_dept_df(_nm)
                     _recs = (_df.to_dict("records")
                              if _df is not None else [])
+                    if _nm in ("Sales", "Sales棺材"):
+                        # 表單保存嘅 Payment due 補齊付款到期日/到期日
+                        # 別名，查詢引擎認邊個名都唔會空白；Amt 空白
+                        # 用數量×單價補，唔好答 0。
+                        _recs = [_sync_due(r) for r in _recs]
+                        for _r in _recs:
+                            if not _safe_num(_r.get("Amt")) and _ord_amt(_r):
+                                _r["Amt"] = f"{_ord_amt(_r):,.2f}"
                     if _recs and all(
                             not str(_v or "").strip()
                             for _r in _recs for _v in _r.values()):
@@ -2795,15 +2852,27 @@ if _show(3):
     _sel = st.radio("選擇", ["銷售 — 其他產品 / 服務", "銷售 — 棺材"], horizontal=True, key="query_orders_sel")
     _sd, _label = ("Sales", "銷售 — 其他產品 / 服務") if _sel == "銷售 — 其他產品 / 服務" else ("Sales棺材", "銷售 — 棺材")
     st.markdown("**" + _label + "**")
+    # 用版本檢查載入: 開/刪單 save bump 版本後，查詢唔好讀 session
+    # 舊表（新單唔見/刪咗仲喺度/到期日空白）；版本啱嘅 session 表
+    # （含未儲存編輯）照用，唔俾 TTL 清走。
     _sdf = st.session_state.get(f"dept_{_sd}")
-    if _sdf is None:
-        _dr = _drive_worksheet("get_worksheet", _sd)
-        if _dr and _dr.get("csv"):
-            import io as _io2
-            _sdf = ensure_workbench(pd.read_csv(_io2.StringIO(_dr["csv"]), dtype=str).fillna(""))
-            st.session_state[f"dept_{_sd}"] = _sdf
-    if _sdf is not None and len(_sdf):
+    if (_sdf is None or st.session_state.get(f"_dept_ver_{_sd}", -1)
+            != _WS_VERSION.get(_sd, 0)):
+        _sdf = load_dept_df(_sd)
+    if _sdf is not None and len(_sdf) and any(
+            str(v or "").strip() not in ("", "nan", "None")
+            for r in _sdf.to_dict("records")
+            for k, v in r.items() if k not in MANAGED_COLS):
         _sdf = _sdf.copy()
+        # 到期日欄補齊 + 別名互補: 表單保存咗就要喺查詢見到
+        for _dc in ("Payment due", "付款到期日"):
+            if _dc not in _sdf.columns:
+                _sdf[_dc] = ""
+        _due_fill = [str(a or "").strip() or str(b or "").strip()
+                     for a, b in zip(_sdf["Payment due"], _sdf["付款到期日"])]
+        _sdf["Payment due"] = _due_fill
+        _sdf["付款到期日"] = _due_fill
+        _sdf = _sdf.drop(columns=["付款到期日"])  # 顯示只出一個到期日
         # Finance 要改到四項付款資料；舊表冇嘅欄位即時補上，儲存時一併寫回 Drive。
         _pay_schema = ({"status": "Status", "date": "Paid date", "amount": "Paid Amount", "method": "Payment Method"}
                        if _sd == "Sales" else
@@ -3273,6 +3342,14 @@ if _show(7):
             if _d != "Finance":
                 st.subheader(_title)
             _key = f"dept_{_d}"
+            # 版本失效（其他頁/用戶 save bump）: 清走舊 session 表重載，
+            # 自己 save 嗰陣版本已同步，唔會清走啱啱開嘅單。
+            if (_key in st.session_state
+                    and st.session_state.get(f"_dept_ver_{_d}", -1)
+                    != _WS_VERSION.get(_d, 0)
+                    and st.session_state.get(f"drive_loaded_{_d}") is True):
+                st.session_state.pop(_key, None)
+                st.session_state.pop(f"drive_loaded_{_d}", None)
             if _key not in st.session_state or st.session_state.get(f"drive_loaded_{_d}") is not True:
                 st.session_state[f"drive_loaded_{_d}"] = True
                 _drive = _drive_worksheet("get_worksheet", _d)
@@ -3290,6 +3367,8 @@ if _show(7):
                     st.session_state[_key] = pd.DataFrame(_rows)
                 else:
                     st.session_state[_key] = pd.DataFrame([{c: "" for c in _cols}])
+                st.session_state[f"_dept_ver_{_d}"] = _WS_VERSION.get(_d, 0)
+                st.session_state[f"_dept_ts_{_d}"] = _time.time()
             if _d == "CRM" and "客戶名稱" not in st.session_state[_key].columns:
                 _crm_map = {"Customer":"客戶名稱","Address":"地址","Address 2":"地址2","Country":"國家/地區","Tel":"電話","Email":"電郵","Attn":"聯絡人"}
                 _cdf = st.session_state[_key].rename(columns=_crm_map)
@@ -3474,13 +3553,12 @@ if _show(7):
                             or round(_safe_num(_r.get("Qty")) *
                                      _safe_num(_r.get("Unit Price")), 2)
                         if _calc:
-                            _df_amt.iloc[_i, _df_amt.columns.get_loc("Amt")] = \
-                                f"{_calc:,.2f}"
+                            _set_cell(_df_amt, _i, "Amt", f"{_calc:,.2f}")
                     st.session_state[_key] = _df_amt
             if _d == "Sales棺材":
                 st.session_state[_key] = ensure_workbench(ensure_columns(
                     st.session_state[_key],
-                    _dept_pages["Sales棺材"][1] + ["項目名稱",
+                    _dept_pages["Sales棺材"][1] + ["項目名稱", "Payment due",
                                                    "單價（自動）", "總額（自動）"]))
                 # 總額半形/全形括號欄同步，邊邊有數列表都唔出 0
                 _df_c = st.session_state[_key]
@@ -3488,11 +3566,9 @@ if _show(7):
                     _half = _safe_num(_r.get("總額(自動)"))
                     _full = _safe_num(_r.get("總額（自動）"))
                     if _half and not _full:
-                        _df_c.iloc[_i, _df_c.columns.get_loc("總額（自動）")] = \
-                            f"{_half:,.2f}"
+                        _set_cell(_df_c, _i, "總額（自動）", f"{_half:,.2f}")
                     elif _full and not _half:
-                        _df_c.iloc[_i, _df_c.columns.get_loc("總額(自動)")] = \
-                            f"{_full:,.2f}"
+                        _set_cell(_df_c, _i, "總額(自動)", f"{_full:,.2f}")
                 st.session_state[_key] = _df_c
             if _d in ("Sales", "Sales棺材") and len(st.session_state[_key]):
                 from pivot_tools import enrich_payment as _enrich_wb
@@ -3597,7 +3673,7 @@ if _show(7):
                     if _fresh:
                         _store[_tx_id], _added = merge_attachments(_store.get(_tx_id, []), _fresh)
                         _df_att = st.session_state[_key].copy()
-                        _df_att.iloc[_att_pos, _df_att.columns.get_loc(ATTACHMENT)] = attachment_names(_store[_tx_id])
+                        _set_cell(_df_att, _att_pos, ATTACHMENT, attachment_names(_store[_tx_id]))
                         st.session_state[_key] = _df_att
                         _log_action(f"{_d} 加 transaction 附件",
                                     f"No. {int(_att_row)} | " + ", ".join(_fn for _fn, _ in _fresh))
@@ -3614,7 +3690,7 @@ if _show(7):
                         if _rm_col.button(T("remove"), key=f"attrm_{_d}_{_tx_id}_{file_key(_fn, _fb)[:12]}"):
                             _store[_tx_id] = [(n, b) for n, b in _store[_tx_id] if file_key(n, b) != file_key(_fn, _fb)]
                             _df_att = st.session_state[_key].copy()
-                            _df_att.iloc[_att_pos, _df_att.columns.get_loc(ATTACHMENT)] = attachment_names(_store[_tx_id])
+                            _set_cell(_df_att, _att_pos, ATTACHMENT, attachment_names(_store[_tx_id]))
                             st.session_state[_key] = _df_att
                             _log_action(f"{_d} 刪除 transaction 附件", f"No. {int(_att_row)} | {_fn}")
                             st.rerun()
@@ -3636,7 +3712,7 @@ if _show(7):
                     if _d == "CRM" and "Sub" in _newrow.columns:
                         _base = str(_newrow.iloc[0].get("簡稱") or _newrow.iloc[0].get("客戶名稱") or "").strip()
                         _n = sum(1 for v in st.session_state[_key].get("簡稱", []) if str(v).strip() == _base) + 1
-                        _newrow.iloc[0, _newrow.columns.get_loc("Sub")] = f"{_base}_{_n}"
+                        _set_cell(_newrow, 0, "Sub", f"{_base}_{_n}")
                     st.session_state[_key]=ensure_workbench(pd.concat([st.session_state[_key],_newrow],ignore_index=True))
                     st.rerun()
             if _d == "月結":
@@ -3943,7 +4019,7 @@ if _show(7):
                             for _fn, _fb in _fresh:
                                 _drive_attachment("upload_tx_attachment", _d, _att_tx,
                                                   filename=_fn, content_b64=_b64s.b64encode(_fb).decode())
-                            st.session_state[_key].iloc[_row_idx, st.session_state[_key].columns.get_loc(ATTACHMENT)] = attachment_names(_store[_att_tx])
+                            _set_cell(st.session_state[_key], _row_idx, ATTACHMENT, attachment_names(_store[_att_tx]))
                             _drive_worksheet("save_worksheet", _d, st.session_state[_key].to_csv(index=False))
                             _log_action(f"{_d} 上載訂單附件", f"第 {_row_no} 行")
                             if _fresh:
@@ -3953,7 +4029,7 @@ if _show(7):
                         _dd = {"中轉站":["", DEFAULT_TRANSFER_STATION["名稱"]],"款式":list(STYLE_PRICE),"箱形":list(BOX_PRICE),"尺寸":list(SIZE_PRICE),"瞻仰鏡架":list(MIRROR_PRICE),"棺材保護套":list(COVER_PRICE),"名牌":["要","不要"],"把手":["要","不要"],"襯布":["白色","香檳色","黃色","白色 / 香檳色"]}
                         _ORDER = {
                             "Sales": ["Invoice Date","Customer","Sub","Attn","Tel","Email","Address","Address 2","Country","Delivery Attn","Delivery Address","Invoice No.","Delivery Note No.","PO No.","General description","Item","Description","Unit Price","Qty","Amt","Currency","Payment due","Paid date","Paid Amount","Status"],
-                            "Sales棺材": ["訂購日期","客戶","Sub","聯絡人","電話","款式","箱形","尺寸","把手","瞻仰鏡架","名牌","襯布","棺材保護套","數量","單價(自動)","單價（自動）","總額(自動)","總額（自動）","先人名字","轉運站/送貨","中轉站","送貨地址","送貨日期","時間","提貨日期","Date of INV","INV NO.","生產單編號","Remarks","Paid"],
+                            "Sales棺材": ["訂購日期","客戶","Sub","聯絡人","電話","款式","箱形","尺寸","把手","瞻仰鏡架","名牌","襯布","棺材保護套","數量","單價(自動)","單價（自動）","總額(自動)","總額（自動）","先人名字","轉運站/送貨","中轉站","送貨地址","送貨日期","時間","提貨日期","Date of INV","INV NO.","生產單編號","Remarks","Payment due","Paid"],
                         }.get(_d, [])
                         # widget key 綁 Transaction ID：排序/刪除後同一行號換咗
                         # 另一張單，舊值（尤其到期日）唔會黐住新單儲存。
@@ -4137,9 +4213,12 @@ if _show(7):
                                 st.session_state[_key] = ensure_workbench(pd.concat([st.session_state[_key], pd.DataFrame([_vals])], ignore_index=True))
                                 _saved_idx = len(st.session_state[_key]) - 1
                             else:
+                                # 改已付金額等字串寫入數字欄: _set_cell
+                                # 先轉 object，唔好 LossySetitemError。
                                 for _c, _v in _vals.items():
                                     if _c in st.session_state[_key].columns:
-                                        st.session_state[_key].iloc[int(_row_idx), st.session_state[_key].columns.get_loc(_c)] = _v
+                                        _set_cell(st.session_state[_key],
+                                                  int(_row_idx), _c, _v)
                                 _saved_idx = int(_row_idx)
                             _drive_worksheet("save_worksheet", _d, st.session_state[_key].to_csv(index=False))
                             if _d == "Sales" and _line_records is not None:
@@ -4295,12 +4374,95 @@ if _show(7):
                     _wf_payables(_wf_ctx())
                 if _fin_page=="待確認收款":
                     _pend = st.session_state.get("dept_待確認收款")
+                    if (_pend is not None and st.session_state.get(
+                            "_dept_ver_待確認收款", -1)
+                            != _WS_VERSION.get("待確認收款", 0)):
+                        _pend = None  # 版本失效，唔好用舊表
                     if _pend is None:
                         _drp = _drive_worksheet("get_worksheet", "待確認收款")
                         import io as _iop
                         _pend = ensure_workbench(pd.read_csv(_iop.StringIO(_drp["csv"]), dtype=str).fillna("")) if _drp and _drp.get("csv") else ensure_workbench(pd.DataFrame(columns=["客戶","單號","金額","貨幣","日期","方法","狀態","配對銀行紀錄","備註"]))
                         st.session_state["dept_待確認收款"] = _pend
+                        st.session_state["_dept_ver_待確認收款"] = \
+                            _WS_VERSION.get("待確認收款", 0)
+                    for _pc in ("客戶", "單號", "金額", "貨幣", "日期",
+                                "方法", "狀態", "配對銀行紀錄", "備註"):
+                        if _pc not in _pend.columns:
+                            _pend[_pc] = ""
                     display_df(st, strip_date_times(_pend[_pend["狀態"]!="已確認"] if "狀態" in _pend else _pend), use_container_width=True, hide_index=True)
+                    # 孤兒紀錄（單號喺訂單表搵唔到/空白，永遠配唔到）:
+                    # 兩步確認 + Finance 可編輯權限 + audit，先俾刪。
+                    _orphans_fn = _fn("payment_tools", "pending_orphans")
+                    _can_del_pend = _fn("payment_tools", "can_delete_pending")
+                    _pend_audit = _fn("payment_tools", "delete_pending_audit")
+                    _known_invs = []
+                    for _odf in order_dfs().values():
+                        for _icol in ("Invoice No.", "INV NO."):
+                            if _icol in _odf.columns:
+                                _known_invs += [str(v).strip()
+                                                for v in _odf[_icol]]
+                    _orphans = _orphans_fn(_pend.to_dict("records"),
+                                           _known_invs)
+                    # 空白行唔算孤兒，唔好俾人刪空氣
+                    _orphans = [(i, r) for i, r in _orphans if any(
+                        str(r.get(c) or "").strip()
+                        for c in ("客戶", "單號", "金額", "日期"))]
+                    if _orphans:
+                        st.warning(f"有 {len(_orphans)} 筆孤兒待確認收款"
+                                   "（單號喺訂單表搵唔到，可能訂單已刪或"
+                                   "入錯單號），配唔到銀行紀錄。")
+                        if _can_del_pend(_dept_perm("Finance"), _is_admin):
+                            _orph_opts = {
+                                _pend_audit(r): i for i, r in _orphans}
+                            _orph_pick = st.selectbox(
+                                "揀一筆孤兒紀錄刪除", list(_orph_opts),
+                                key="pend_orphan_pick")
+                            _orph_idx = _orph_opts[_orph_pick]
+                            _orph_tx = str(_pend.iloc[_orph_idx].get(
+                                TX_ID, "") or "")
+                            _oc1, _oc2 = st.columns([2, 1])
+                            _orph_confirm = _oc1.checkbox(
+                                "我確認刪除呢筆孤兒紀錄，明白唔可以復原",
+                                key=f"pend_orphan_confirm_{_orph_tx}")
+                            if _oc2.button(
+                                    "確認刪除孤兒紀錄",
+                                    key=f"pend_orphan_del_{_orph_tx}",
+                                    disabled=not _orph_confirm):
+                                # 撳掣嗰刻再驗權限 + 仍然係孤兒
+                                _still = [i for i, r in _orphans_fn(
+                                    _pend.to_dict("records"), _known_invs)
+                                    if i == _orph_idx]
+                                if not _can_del_pend(
+                                        _dept_perm("Finance"), _is_admin):
+                                    st.error("你冇 Finance 可編輯權限，"
+                                             "唔可以刪除待確認收款。")
+                                elif not _still:
+                                    st.error("呢筆已經唔係孤兒（訂單搵得返"
+                                             "或已確認），未刪除。")
+                                else:
+                                    _deleted_pend = _pend.iloc[
+                                        _orph_idx].to_dict()
+                                    _pend = ensure_workbench(
+                                        _pend.drop(
+                                            index=_pend.index[_orph_idx])
+                                        .reset_index(drop=True))
+                                    st.session_state["dept_待確認收款"] = _pend
+                                    _sv_pend = _drive_worksheet(
+                                        "save_worksheet", "待確認收款",
+                                        _pend.to_csv(index=False))
+                                    _log_action(
+                                        "刪除待確認收款孤兒紀錄",
+                                        _pend_audit(_deleted_pend))
+                                    if _sv_pend and _sv_pend.get("ok"):
+                                        st.success("已刪除孤兒紀錄，"
+                                                   "audit 已記錄。")
+                                    else:
+                                        st.warning("已喺畫面刪除，但未確認"
+                                                   "存入 Drive，請再儲存。")
+                                    st.rerun()
+                        else:
+                            st.caption("刪除孤兒紀錄要 Finance 可編輯權限"
+                                       "或管理員。")
                     with st.expander("入 Invoice No. 搜尋訂單，再入待確認", expanded=True):
                         _inv_info2 = _fn("finance_tools", "invoice_info")
                         _split_inv = _fn("finance_tools", "split_invoice_nos")
@@ -4649,15 +4811,29 @@ if _show(6):
                                  order_metrics as _pv_metrics, pivot as _pv_pivot,
                                  views_from_csv as _pv_from_csv,
                                  views_to_csv as _pv_to_csv)
+        from pivot_tools import (combined_orders as _pv_combined,
+                                 pivot_basis as _pv_basis)
         from datetime import date as _date_cls
         _pv_tables = [t for t in _PV_TDEPT
                       if _is_admin or _demo_mode() or _dept_perm(_PV_TDEPT[t]) != "無"]
         # 預設儀表板: 市面 SME ERP/會計常用 widget, 真數據直接計
         from dashboard_tools import build_dashboard as _build_dash
-        _dash_tables = {t: load_dept_df(t) for t in _pv_tables}
+        _dash_tables = {t: load_dept_df(t) for t in _pv_tables
+                        if t != "全部訂單"}  # 合併表只俾樞紐，唔係真 worksheet
         _dash = _build_dash(_dash_tables, _date_cls.today())
         st.caption(f"訂單 {_dash['order_count']} 張｜客戶 {_dash['customer_count']} 個｜"
                    f"平均訂單 HK${_dash['avg_order']:,.0f}")
+        # 張數口徑拆開講明: 銷售 + 棺材 = 總數，唔好同產品透視對唔上
+        _comb_dash = _pv_combined(_dash_tables.get("Sales"),
+                                  _dash_tables.get("Sales棺材"),
+                                  receipts_df().to_dict("records"))
+        if len(_comb_dash):
+            _src_counts = _comb_dash["來源表"].value_counts().to_dict()
+            st.caption("訂單口徑：銷售訂單 "
+                       f"{_src_counts.get('銷售訂單', 0)} 張＋棺材訂單 "
+                       f"{_src_counts.get('棺材訂單', 0)} 張＝"
+                       f"{len(_comb_dash)} 張（產品透視揀「全部訂單」"
+                       "就係呢個口徑；揀單一表就只計嗰張表）。")
         st.caption(_dash.get("basis", ""))
         for _row_start in (0, 4):
             _kcols = st.columns(4)
@@ -4742,10 +4918,17 @@ if _show(6):
                 "資料表", _pv_tables,
                 index=_pv_tables.index(_cfg["table"]) if _cfg.get("table") in _pv_tables else 0,
                 format_func=lambda t: _PV_TLAB.get(t, t), key=f"pv_table_{_vk}")
-            _df = _pv_enrich(load_dept_df(_table))
-            if _table in ("Sales", "Sales棺材"):
-                from pivot_tools import enrich_payment as _pv_pay
-                _df = _pv_pay(_df, receipts_df().to_dict("records"))
+            if _table == "全部訂單":
+                # 銷售＋棺材統一口徑，產品透視唔再漏棺材嗰幾張
+                _df = _pv_enrich(_pv_combined(
+                    load_dept_df("Sales"), load_dept_df("Sales棺材"),
+                    receipts_df().to_dict("records")))
+            else:
+                _df = _pv_enrich(load_dept_df(_table))
+                if _table in ("Sales", "Sales棺材"):
+                    from pivot_tools import enrich_payment as _pv_pay
+                    _df = _pv_pay(_df, receipts_df().to_dict("records"))
+            st.caption(_pv_basis(_table, len(_df)))
             _cols = [c for c in _df.columns if c not in ("Transaction ID", "Attachment")]
             _numcols = _pv_numcols(_df)
             def _idx(opts, val, default=0):

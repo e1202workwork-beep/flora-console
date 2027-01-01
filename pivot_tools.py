@@ -13,6 +13,7 @@ NONE = "（無）"
 
 # 表 -> 需要邊個部門權限
 TABLE_DEPT = {
+    "全部訂單": "Sales",
     "Sales": "Sales", "Sales棺材": "Sales", "CRM": "Sales",
     "Finance": "Finance", "待確認收款": "Finance",
     "Procurement入貨": "Procurement", "Procurement出貨": "Procurement",
@@ -21,7 +22,8 @@ TABLE_DEPT = {
     "收款紀錄": "Finance",
 }
 TABLE_LABELS = {
-    "Sales": "銷售訂單", "Sales棺材": "棺材訂單", "CRM": "客戶 CRM",
+    "全部訂單": "全部訂單（銷售＋棺材）",
+    "Sales": "銷售訂單（其他產品／服務）", "Sales棺材": "棺材訂單", "CRM": "客戶 CRM",
     "Finance": "財務報表", "待確認收款": "待確認收款",
     "Procurement入貨": "採購入貨", "Procurement出貨": "採購出貨",
     "Procurement": "採購紀錄", "HR入職": "HR 入職", "HR": "員工／考勤",
@@ -37,6 +39,8 @@ DEFAULT_VIEWS = [
      "col": "Currency", "value": "Amt", "agg": "sum", "filters": []},
     {"name": "每月已收款", "table": "收款紀錄", "row": "收款日期·年月",
      "col": NONE, "value": "收款金額", "agg": "sum", "filters": []},
+    {"name": "產品透視（全部訂單）", "table": "全部訂單", "row": "產品/項目",
+     "col": NONE, "value": "金額", "agg": "sum", "filters": []},
 ]
 
 _DATE_RE = re.compile(r"^(\d{4})[-/](\d{1,2})[-/](\d{1,2})")
@@ -206,8 +210,69 @@ def enrich_payment(df, receipts_rows=None):
     out["累計已收"] = [s["paid"] for s in states]
     out["剩餘金額"] = [s["remaining"] for s in states]
     out["付款狀態"] = [s["status"] for s in states]
+    # 列表金額唔好出 0: 表頭 Amt/總額空白或 0 但數量×單價有數，
+    # 顯示回填推導金額（真源明細/數量單價唔郁）。
+    for _amt_col in ("Amt", "總額(自動)", "總額（自動）"):
+        if _amt_col in out.columns:
+            out[_amt_col] = [
+                v if num(v) else (f"{s['amount']:,.2f}" if s["amount"] else v)
+                for v, s in zip(out[_amt_col], states)]
     # 舊狀態欄唔再信舊值: 一律覆寫做推導付款狀態, 全 app 一致唔重複唔矛盾
     for _legacy in ("Status", "Paid", "狀態"):
         if _legacy in out.columns:
             out[_legacy] = out["付款狀態"]
     return out
+
+
+def pivot_basis(table, row_count=None):
+    """樞紐口徑標示: 揀邊張表就計邊張，唔好同總訂單數對唔上
+    又唔知差邊度（例：銷售表唔包棺材，張數自然少棺材嗰幾張）。"""
+    scope = {
+        "全部訂單": "全部訂單（銷售訂單＋棺材訂單合計）",
+        "Sales": "只計銷售訂單（其他產品／服務），唔包棺材訂單；"
+                 "要兩邊一齊計揀「全部訂單（銷售＋棺材）」",
+        "Sales棺材": "只計棺材訂單，唔包銷售訂單（其他產品／服務）；"
+                     "要兩邊一齊計揀「全部訂單（銷售＋棺材）」",
+    }.get(table, f"只計「{TABLE_LABELS.get(table, table)}」呢張表")
+    n = f"，共 {row_count} 行" if row_count is not None else ""
+    return f"口徑：{scope}{n}。"
+
+
+def combined_orders(sales_df, casket_df, receipts_rows=None):
+    """銷售＋棺材統一成一張訂單表俾樞紐用: 同一口徑計產品/客戶/
+    狀態，唔會漏棺材嗰幾張。金額 Amt/總額空白用數量×單價補。"""
+    import pandas as pd
+    from payment_tools import (due_date_text, order_amount, payment_state,
+                               receipts_by_invoice)
+    rmap = receipts_by_invoice(receipts_rows or [])
+    rows = []
+    for source, df in (("銷售訂單", sales_df), ("棺材訂單", casket_df)):
+        if df is None or not len(df):
+            continue
+        for r in df.to_dict("records"):
+            inv = _s(r.get("Invoice No.")) or _s(r.get("INV NO."))
+            amt = order_amount(r)
+            if not inv and not amt:
+                continue  # 空白行唔計張數
+            stt = payment_state({**r, "Amt": amt,
+                                 "Invoice No.": inv}, rmap)
+            rows.append({
+                "來源表": source,
+                "客戶": _s(r.get("Customer")) or _s(r.get("客戶")),
+                "單號": inv,
+                "開單日": (_s(r.get("Invoice Date"))
+                           or _s(r.get("Date of INV"))
+                           or _s(r.get("訂購日期")))[:10],
+                "產品/項目": (_s(r.get("Item")) or _s(r.get("Description"))
+                              or _s(r.get("General description"))
+                              or _s(r.get("款式")) or _s(r.get("項目名稱"))),
+                "金額": amt,
+                "貨幣": _s(r.get("Currency")) or "HKD",
+                "累計已收": stt["paid"],
+                "剩餘金額": stt["remaining"],
+                "付款狀態": stt["status"],
+                "付款到期日": due_date_text(r),
+            })
+    cols = ["來源表", "客戶", "單號", "開單日", "產品/項目", "金額",
+            "貨幣", "累計已收", "剩餘金額", "付款狀態", "付款到期日"]
+    return pd.DataFrame(rows, columns=cols)

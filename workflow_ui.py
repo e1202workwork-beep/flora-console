@@ -9,7 +9,7 @@ import datetime
 import importlib as _importlib
 
 # 防混版標記: 必須同 app_full.VERSION 一致, Admin 頁逐模組檢查。
-MODULE_VERSION = "2027.01.01-r4"
+MODULE_VERSION = "2027.01.01-r5"
 DEGRADED = []  # 缺模組/函式清單; 頁面頂部顯示警告, 唔靜默降級
 
 def _imp(mod, name, fallback):
@@ -29,6 +29,62 @@ def _num(v):
         return float(str(v or "").replace(",", "").strip() or 0)
     except (TypeError, ValueError):
         return 0.0
+
+# ctx 容錯: email/admin/dept_perm/demo 傳 callable 或值都得。
+# 之前假設全部 callable，傳咗字串/bool 就 TypeError 成頁冧，
+# 批核人又寫唔入。統一經呢度拎，拎唔到俾安全預設唔爆。
+def _ctx_call(ctx, key, default=None, *args):
+    v = (ctx or {}).get(key, default)
+    try:
+        return v(*args) if callable(v) else v
+    except Exception:
+        return default
+
+def _ctx_email(ctx):
+    email = _s(_ctx_call(ctx, "email", ""))
+    if email and email != "未登入":
+        return email
+    return "示範用戶" if _ctx_demo(ctx) else (email or "未登入")
+
+def _ctx_admin(ctx):
+    return bool(_ctx_call(ctx, "admin", False))
+
+def _ctx_demo(ctx):
+    return bool(_ctx_call(ctx, "demo", False))
+
+def _ctx_perm(ctx, dept):
+    return _s(_ctx_call(ctx, "dept_perm", "無", dept)) or "無"
+
+def _approver_stamp(ctx):
+    """批核人/日期蓋章: 永遠有值，唔好批完先發現批核人空白。"""
+    return f"{_ctx_email(ctx)} {today()}"
+
+# 批核欄 -> 批核人/日期欄: 任何路徑改批核狀態都要連批核人一齊寫
+APPROVER_COLS = {
+    "老闆批核": "批核人/日期",
+    "部門Head批核": "部門Head批核人/日期",
+    "老闆付款批核": "老闆付款批核人/日期",
+    "Admin Review": "Admin Review人/日期",
+    "老闆Approval": "老闆Approval人/日期",
+}
+APPROVED_VALUES = {"已批核", "不批核", "已Review"}
+
+def _norm_ctx(ctx):
+    """ctx 型別統一: email/demo/dept_perm 一律 callable、admin 一律
+    bool。邊個 caller 傳值邊個傳函式都唔會 TypeError。"""
+    ctx = dict(ctx or {})
+    _email, _admin = _ctx_email(ctx), _ctx_admin(ctx)
+    _demo, _perm = _ctx_demo(ctx), ctx.get("dept_perm")
+    ctx["email"] = lambda: _email
+    ctx["admin"] = _admin
+    ctx["demo"] = lambda: _demo
+    if callable(_perm):
+        ctx["dept_perm"] = lambda d: _s(_perm(d)) or "無"
+    elif isinstance(_perm, dict):
+        ctx["dept_perm"] = lambda d: _s(_perm.get(d)) or "無"
+    else:
+        ctx["dept_perm"] = lambda d: "無"
+    return ctx
 
 clearable_date_input = _imp(
     "date_widgets", "clearable_date_input",
@@ -126,6 +182,10 @@ def _ensure_sheet_cols(ctx, name, df):
 def _set_cell(df, idx, col, value):
     if col not in df.columns:
         df[col] = ""
+    # 數字欄寫字串（金額 "1,200.00"/批核人）喺新 pandas 會
+    # LossySetitemError: 寫入前將該欄轉 object，值原樣保留。
+    if str(df[col].dtype) != "object":
+        df[col] = df[col].astype(object)
     df.iloc[idx, df.columns.get_loc(col)] = value
 
 
@@ -133,6 +193,12 @@ def load_sheet(ctx, name):
     st, pd = ctx["st"], ctx["pd"]
     key = f"dept_{name}"
     if not isinstance(st.session_state.get(key), pd.DataFrame):
+        st.session_state.pop(key, None)
+        st.session_state.pop(f"drive_loaded_{name}", None)
+    # 版本失效: 其他頁/用戶 save 咗（bump 版本），session 舊表唔好再用
+    _ver = _ctx_call(ctx, "ws_version", None, name)
+    if (_ver is not None and key in st.session_state
+            and st.session_state.get(f"_dept_ver_{name}", -1) != _ver):
         st.session_state.pop(key, None)
         st.session_state.pop(f"drive_loaded_{name}", None)
     if key not in st.session_state or st.session_state.get(f"drive_loaded_{name}") is not True:
@@ -144,6 +210,8 @@ def load_sheet(ctx, name):
         else:
             df = pd.DataFrame(columns=SHEETS[name])
         st.session_state[key] = _ensure_sheet_cols(ctx, name, df)
+        if _ver is not None:
+            st.session_state[f"_dept_ver_{name}"] = _ver
     else:
         # 已載入都要再補欄：舊 session / 其他頁改過張表都唔可以缺欄爆 KeyError
         st.session_state[key] = _ensure_sheet_cols(
@@ -161,6 +229,12 @@ def save_sheet(ctx, name, df, action):
     df = ctx["ensure"](df)
     st.session_state[f"dept_{name}"] = df
     res = ctx["drive"]("save_worksheet", name, df.to_csv(index=False))
+    # save 即 bump 版本（app _drive_worksheet 做），session 版本跟返，
+    # 唔好俾自己啱啱儲存嘅表俾版本檢查當舊表清走。
+    _ver = _ctx_call(ctx, "ws_version", None, name)
+    if _ver is not None:
+        st.session_state[f"_dept_ver_{name}"] = _ver
+        st.session_state[f"drive_loaded_{name}"] = True
     ctx["log"](action, name)
     if res and res.get("ok"):
         return True
@@ -257,6 +331,14 @@ def _edit_expander(ctx, name, df, idx, cols, can_edit, refresh=None):
                              f"wf_edit_{name}_{_tx}_{c}")
         c1, c2 = st.columns(2)
         if c1.button("儲存修改", key=f"wf_save_{name}_{_tx}"):
+            # 人手喺表單改批核狀態: 批核人空白/未改就自動蓋章，
+            # 唔好出現「已批核但冇批核人」。
+            for _col, _who in APPROVER_COLS.items():
+                if _col in vals and _who in vals \
+                        and _s(vals.get(_col)) in APPROVED_VALUES \
+                        and _s(vals.get(_col)) != s(df.iloc[idx].get(_col)) \
+                        and _s(vals.get(_who)) == s(df.iloc[idx].get(_who)):
+                    vals[_who] = _approver_stamp(ctx)
             for c, v in vals.items():
                 if c not in READONLY_COLS:
                     _set_cell(df, idx, c, v)
@@ -330,6 +412,12 @@ def _csv_tools(ctx, name, df, can_edit):
 
 def _apply(ctx, name, df, idx, updates, action, refresh=None):
     st = ctx["st"]
+    updates = dict(updates or {})
+    # 批核狀態一改，批核人/日期自動蓋章（呼叫方冇俾都唔會空白）
+    for _col, _who in APPROVER_COLS.items():
+        if _s(updates.get(_col)) in APPROVED_VALUES \
+                and not _s(updates.get(_who)):
+            updates[_who] = _approver_stamp(ctx)
     for c, v in updates.items():
         if c not in df.columns:
             df[c] = ""
@@ -380,6 +468,7 @@ def _attachments(ctx, name, df, idx, can_edit, label):
 
 # ---------------- Procurement 入貨 ----------------
 def render_inbound(ctx):
+    ctx = _norm_ctx(ctx)
     _degraded_banner(ctx)
     st = ctx["st"]
     name = "Procurement入貨"
@@ -539,6 +628,7 @@ def inbound_amounts_text(row):
 
 # ---------------- Procurement 出貨 ----------------
 def render_outbound(ctx):
+    ctx = _norm_ctx(ctx)
     _degraded_banner(ctx)
     st, pd = ctx["st"], ctx["pd"]
     name = "Procurement出貨"
@@ -607,6 +697,7 @@ def _my_depts(ctx):
 
 
 def render_onboard(ctx, admin_view=False):
+    ctx = _norm_ctx(ctx)
     _degraded_banner(ctx)
     st = ctx["st"]
     name = "HR入職"
@@ -707,6 +798,7 @@ def render_onboard(ctx, admin_view=False):
 
 # ---------------- Admin 合約 + Procurement Quotation ----------------
 def render_contracts(ctx, quotation_view=False):
+    ctx = _norm_ctx(ctx)
     _degraded_banner(ctx)
     st = ctx["st"]
     name = "Admin合約"
@@ -834,6 +926,7 @@ def render_contracts(ctx, quotation_view=False):
 
 # ---------------- Finance 待付款 ----------------
 def render_payables(ctx):
+    ctx = _norm_ctx(ctx)
     _degraded_banner(ctx)
     st, pd = ctx["st"], ctx["pd"]
     inbound = load_sheet(ctx, "Procurement入貨")
@@ -914,6 +1007,7 @@ def _amt(row, *cols):
 def sidebar_alerts(ctx):
     """登入後 sidebar 跨部門提醒 (第一批 alert 補齊 + 催辦):
     只俾有權處理嘅人, 撳入去嗰筆紀錄, 處理完狀態變咗自動消失。"""
+    ctx = _norm_ctx(ctx)
     st = ctx["st"]
     try:
         onboard = _rows(load_sheet(ctx, "HR入職"))

@@ -5,7 +5,7 @@ API key 存放於 Streamlit Secrets（OPENROUTER_API_KEY），不寫入程式碼
 不記錄 key、問題或資料內容。"""
 
 # 防混版標記: 必須同 app_full.VERSION 一致, Admin 頁逐模組檢查。
-MODULE_VERSION = "2027.01.01-r4"
+MODULE_VERSION = "2027.01.01-r5"
 import os
 import threading
 
@@ -404,8 +404,39 @@ def _detect_language(question, lang_override=None):
     return lang_override or lang
 
 
+def filter_contexts_for_ai(question, contexts):
+    """送 AI / 降級顯示之前過濾無關個人資料: 電郵、電話、身份證
+    號碼一律遮蔽; 薪金/證件行成行剔走。查詢頁本身拒絕呢啲問題,
+    片段入面順帶出現都唔可以俾模型/用戶睇到。業務內容照保留。"""
+    import re as _re
+    out = []
+    for c in contexts or []:
+        text = str(c.get("text", "") or "")
+        kept = []
+        for line in text.splitlines() or [text]:
+            low = line.lower()
+            if any(k in low for k in ("薪金", "薪酬", "工資", "工资",
+                                      "出糧", "出粮", "糧單", "salary",
+                                      "payroll", "身份證", "身分證",
+                                      "身份证", "證件號碼", "hkid")):
+                continue
+            line = _re.sub(r"[\w.+-]+@[\w-]+\.[\w.]+",
+                           "[電郵已隱藏]", line)
+            line = _re.sub(r"\b[A-Za-z]{1,2}\d{6}\(?[0-9A]\)?\b",
+                           "[身份證已隱藏]", line)
+            line = _re.sub(r"(?<!\d)(?:\+852[-\s]?)?[235689]\d{3}"
+                           r"[-\s]?\d{4}(?!\d)", "[電話已隱藏]", line)
+            kept.append(line)
+        nc = dict(c)
+        nc["text"] = "\n".join(kept).strip()
+        if nc["text"]:
+            out.append(nc)
+    return out
+
+
 def _build_prompt(question, contexts, lang_override=None):
     import datetime
+    contexts = filter_contexts_for_ai(question, contexts)
     parts, budget = [], 16000
     for c in (contexts or [])[:8]:
         if budget <= 0:
@@ -429,6 +460,7 @@ def build_retrieval_fallback(question, contexts, lang_override=None):
     講明未經 AI 改寫，不會留白，亦不會把原文冒充 AI 答案。"""
     lang = _detect_language(question, lang_override)
     english = lang == "English"
+    contexts = filter_contexts_for_ai(question, contexts)
     seen, snippets = set(), []
     for c in (contexts or []):
         doc = str(c.get("doc", "")).strip()
@@ -646,20 +678,31 @@ _INTENT_SYSTEM_PROMPT = (
     "\"customers\": [str]|null, \"product\": str|null, "
     "\"department\": str|null, \"date_from\": \"YYYY-MM-DD\"|null, "
     "\"date_to\": \"YYYY-MM-DD\"|null, \"group_by\": str|null, "
-    "\"limit\": int|null}. "
+    "\"limit\": int|null, \"rank\": int|null}. "
     "intent must be one of: orders_total, customer_ranking, "
     "compare_customers, single_order_max, single_order_min, recent_orders, "
     "collection_rate, net_cashflow, summary, expense_total, product_sales, "
-    "staff_count, customer_lookup, unknown. "
+    "staff_count, customer_lookup, slowest_payer, longest_overdue, "
+    "dormant_customer, settled_check, status_count, expense_category, "
+    "best_month, unknown. "
     "metric must be one of: invoiced, received, outstanding, settled, "
     "overdue, partial, expense, count, null. "
     "group_by must be one of: month, customer, department, status, null. "
+    "Colloquial concepts: slowest to pay / average collection days = "
+    "slowest_payer; owes us the most = customer_ranking metric "
+    "outstanding; has X settled yet = settled_check with customer X; "
+    "longest-dragging order = longest_overdue; best business month = "
+    "best_month; where is expense spent most = expense_category; "
+    "has not bought for longest = dormant_customer; second/third "
+    "largest customer = customer_ranking with rank 2/3; count by "
+    "paid/unpaid status = status_count metric settled/outstanding. "
     "Rules: copy customer/product/department names exactly as the user "
     "wrote them; never invent a name the user did not mention; never output "
-    "any amount, total or answer number (dates and limit only); "
-    "document/policy/exhibition/general-knowledge questions and anything "
-    "you cannot map confidently must be intent unknown; "
-    "salary/phone/password questions must be intent unknown."
+    "any amount, total or answer number (dates, limit and rank only); "
+    "document/policy/exhibition/company-address/payment-method/"
+    "general-knowledge questions and anything you cannot map "
+    "confidently must be intent unknown; salary/phone/password/"
+    "customer-email/ID-card questions must be intent unknown."
 )
 _INTENT_CACHE = {}
 _INTENT_CACHE_MAX = 256
@@ -677,8 +720,11 @@ def _call_model_messages(messages, key, model, timeout, max_tokens):
 def extract_query_intent(question, api_key=None, timeout=8.0):
     """問題 -> 結構化查詢 dict (未驗證) 或 None (失敗/冷卻/冇 key)。
 
-    只送問題文字; 每題一個模型; timeout 上限 10 秒; 同一問題快取
-    結構結果唔重打; 失敗分類同冷卻跟 ask_llm 同一套, 唔記錄問題內容。
+    只送問題文字; timeout 上限 10 秒; 同一問題快取結構結果唔重打;
+    失敗分類同冷卻跟 ask_llm 同一套, 唔記錄問題內容。診斷: 之前
+    每題只打第一個免費模型, 嗰個模型不存在/冇零保留端點就全線
+    「未能理解」入冷卻; 而家呢兩類先試第二個 (路由器), 限流/額度/
+    逾時就即停入冷卻, 唔串行燒免費額度。
     """
     q = str(question or "").strip()
     if not q or len(q) > 500:
@@ -698,21 +744,31 @@ def extract_query_intent(question, api_key=None, timeout=8.0):
         _record_failure("busy", attempts=0)
         return None
     started = _time.monotonic()
-    model = _models_to_try()[0]  # 每題一模型, 唔串行燒額度
+    resp, model, attempts = None, None, 0
     try:
-        resp = _call_model_messages(
-            [{"role": "system", "content": _INTENT_SYSTEM_PROMPT},
-             {"role": "user", "content": q}],
-            key, model, timeout=min(max(float(timeout), 1.0), 10.0),
-            max_tokens=220)
-    except ImportError:
-        _record_failure("sdk_missing", model=model, attempts=1)
-        return None
-    except Exception as exc:
-        category, status = _classify_error(exc)
-        _record_failure(category, model=model, status=status, attempts=1,
-                        elapsed_ms=int((_time.monotonic() - started) * 1000))
-        return None
+        for model in _models_to_try()[:2]:
+            attempts += 1
+            try:
+                resp = _call_model_messages(
+                    [{"role": "system", "content": _INTENT_SYSTEM_PROMPT},
+                     {"role": "user", "content": q}],
+                    key, model,
+                    timeout=min(max(float(timeout), 1.0), 10.0),
+                    max_tokens=220)
+                break
+            except ImportError:
+                _record_failure("sdk_missing", model=model,
+                                attempts=attempts)
+                return None
+            except Exception as exc:
+                category, status = _classify_error(exc)
+                if category in _RETRY_NEXT_MODEL and attempts < 2:
+                    continue  # 模型不存在/冇合規端點先值得試路由器
+                _record_failure(
+                    category, model=model, status=status,
+                    attempts=attempts,
+                    elapsed_ms=int((_time.monotonic() - started) * 1000))
+                return None
     finally:
         _LLM_GATE.release()
     choices = getattr(resp, "choices", None) or []
@@ -723,17 +779,17 @@ def extract_query_intent(question, api_key=None, timeout=8.0):
     import re as _re
     m = _re.search(r"\{.*\}", str(content), flags=_re.S)
     if not m:
-        _record_failure("empty_response", model=model, attempts=1)
+        _record_failure("empty_response", model=model, attempts=attempts)
         return None
     try:
         spec = _json.loads(m.group(0))
     except Exception:
-        _record_failure("bad_request", model=model, attempts=1)
+        _record_failure("bad_request", model=model, attempts=attempts)
         return None
     if not isinstance(spec, dict):
-        _record_failure("bad_request", model=model, attempts=1)
+        _record_failure("bad_request", model=model, attempts=attempts)
         return None
-    _record_success(model, 1, int((_time.monotonic() - started) * 1000))
+    _record_success(model, attempts, int((_time.monotonic() - started) * 1000))
     if len(_INTENT_CACHE) >= _INTENT_CACHE_MAX:
         _INTENT_CACHE.pop(next(iter(_INTENT_CACHE)))
     _INTENT_CACHE[cache_key] = dict(spec)

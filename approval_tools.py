@@ -4,7 +4,7 @@
 基本批核所有版本; 流程圖+模擬 Growth; 自訂門檻/委派 Pro。"""
 
 # 防混版標記: 必須同 app_full.VERSION 一致, Admin 頁逐模組檢查。
-MODULE_VERSION = "2027.01.01-r4"
+MODULE_VERSION = "2027.01.01-r5"
 import copy
 
 REQUEST_TYPES = ["採購", "付款", "假期", "報銷", "其他"]

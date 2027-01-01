@@ -6,7 +6,7 @@
 """
 
 # 防混版標記: 必須同 app_full.VERSION 一致, Admin 頁逐模組檢查。
-MODULE_VERSION = "2027.01.01-r4"
+MODULE_VERSION = "2027.01.01-r5"
 import math
 import re
 from collections import defaultdict
@@ -36,10 +36,43 @@ def invoice_no(row):
 
 
 def order_amount(row):
+    """訂單金額統一口徑: 表頭 Amt/總額有數用表頭; 空白/0 就
+    數量×單價（新單明細合計未回填表頭嗰陣列表唔好出 0）。"""
+    row = row or {}
     for c in ("Amt", "總額(自動)", "總額（自動）", "金額", "Total"):
         if num(row.get(c)):
             return round(num(row.get(c)), 2)
+    qty = num(row.get("Qty")) or num(row.get("數量"))
+    price = (num(row.get("Unit Price")) or num(row.get("單價(自動)"))
+             or num(row.get("單價（自動）")) or num(row.get("單價")))
+    if qty and price:
+        return round(qty * price, 2)
     return 0.0
+
+
+DUE_COLS = ("Payment due", "付款到期日", "到期日", "付款到期", "Due Date")
+
+
+def due_date_text(row):
+    """付款到期日/條款: 邊個欄名有值就用邊個（表單 Payment due、
+    舊表付款到期日/到期日都認，查詢唔好空白）。"""
+    row = row or {}
+    for c in DUE_COLS:
+        if clean(row.get(c)):
+            return clean(row.get(c))
+    return ""
+
+
+def sync_due_alias(row):
+    """回傳 copy: Payment due/付款到期日/到期日 三個名互相補齊，
+    俾查詢引擎（認唔同欄名）都搵到表單保存嘅到期日。"""
+    out = dict(row or {})
+    due = due_date_text(out)
+    if due:
+        for c in ("Payment due", "付款到期日", "到期日"):
+            if not clean(out.get(c)):
+                out[c] = due
+    return out
 
 
 def legacy_paid(row):
@@ -106,3 +139,41 @@ def payment_state(row, receipts_map=None):
     return {"amount": amt, "paid": paid, "remaining": remaining,
             "status": status, "receipts": receipts,
             "latest_date": max(dates) if dates else ""}
+
+
+# ---------- 待確認收款孤兒紀錄 ----------
+def split_pending_invoices(text):
+    """待確認「單號」欄拆單號: 逗號/分號/頓號分隔。"""
+    return [x.strip() for x in re.split(r"[,，;；、]", clean(text))
+            if x.strip()]
+
+
+def pending_orphans(rows, known_invoices):
+    """孤兒 = 未確認 + 單號空白或全部單號喺訂單表搵唔到
+    （訂單已刪/入錯單號，永遠配唔到銀行紀錄）。
+    回傳 [(index, row), ...]，index 係 rows 入面位置。"""
+    known = {clean(v) for v in (known_invoices or []) if clean(v)}
+    out = []
+    for i, r in enumerate(rows or []):
+        if clean(r.get("狀態")) == "已確認":
+            continue
+        invs = split_pending_invoices(r.get("單號"))
+        if not invs or not any(v in known for v in invs):
+            out.append((i, r))
+    return out
+
+
+def can_delete_pending(perm, is_admin=False):
+    """刪待確認孤兒要 Finance「可編輯」或管理員；只讀/無唔俾。"""
+    return bool(is_admin) or clean(perm) == "可編輯"
+
+
+def delete_pending_audit(row):
+    """刪除 audit 文字: 單號/客戶/金額/日期/方法/TX，刪完查得返。"""
+    row = row or {}
+    return (f"單號 {clean(row.get('單號')) or '（空白）'}｜"
+            f"客戶 {clean(row.get('客戶')) or '（未填）'}｜"
+            f"{clean(row.get('貨幣')) or 'HKD'} {clean(row.get('金額')) or '0'}｜"
+            f"日期 {clean(row.get('日期')) or '（未填）'}｜"
+            f"方法 {clean(row.get('方法')) or '（未填）'}｜"
+            f"TX {clean(row.get('Transaction ID')) or '（無）'}")
