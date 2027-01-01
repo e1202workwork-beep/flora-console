@@ -4,6 +4,9 @@
 真源係「收款紀錄」表。舊數據未有明細嗰陣, 用舊 Paid Amount/date
 合成一筆 legacy 收款, 唔會重複計。
 """
+
+# 防混版標記: 必須同 app_full.VERSION 一致, Admin 頁逐模組檢查。
+MODULE_VERSION = "2027.01.01-r3"
 import math
 import re
 from collections import defaultdict

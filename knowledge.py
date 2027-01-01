@@ -3,6 +3,9 @@
 原則: 入庫嗰陣做一次, 問嗰陣只查索引, 唔好重讀成份 PDF。
 Confidential 內容有獨立 level 欄位, 搜尋前先按權限過濾, 未解鎖完全唔會出現。
 """
+
+# 防混版標記: 必須同 app_full.VERSION 一致, Admin 頁逐模組檢查。
+MODULE_VERSION = "2027.01.01-r3"
 import os
 import re
 import sqlite3

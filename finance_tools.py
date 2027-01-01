@@ -1,5 +1,8 @@
 """Finance 工作台計算: 收款追蹤、出糧、balance sheet、bank statement 對欄。
 純 pandas, 唔靠 Streamlit, 可以獨立測試。"""
+
+# 防混版標記: 必須同 app_full.VERSION 一致, Admin 頁逐模組檢查。
+MODULE_VERSION = "2027.01.01-r3"
 import math
 
 import pandas as pd

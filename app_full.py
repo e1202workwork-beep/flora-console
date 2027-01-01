@@ -20,8 +20,8 @@ import streamlit as st
 import importlib as _importlib
 
 # 版本標記: 每次推送必須更新 (Admin 頁顯示, 對照部署係咪新版)。
-VERSION = "2027.01.01-r2"
-DEPLOY_MARKER = "2027-01-01 全面修復: 查詢同義/裸名/拒絕 + 版本防禦 + 跳頁還原"
+VERSION = "2027.01.01-r3"
+DEPLOY_MARKER = "2027-01-01 全面修復 r3: 防混版模組版本檢查 + 缺函式警告 + 展覽會兩段式 + AI失敗出片段"
 
 _IMP_DEGRADED = []  # ["mod.name", ...] 混版缺模組/函式清單, Admin banner 顯示
 def _imp(mod, name, fallback):
@@ -103,6 +103,21 @@ _FALLBACKS = {
     ("order_lines", "apply_lines_to_order"): lambda order, lines: (
         order, lines, sum(_fb_num((l or {}).get("Amt")) for l in lines or [])),
     ("order_lines", "product_sales"): lambda *a, **k: {},
+    ("order_lines", "meaningful_lines"): lambda lines: [
+        l for l in (lines or [])
+        if str((l or {}).get("Description") or "").strip()
+        and str((l or {}).get("Description")).strip() != "其他"
+        or _fb_num((l or {}).get("Amt"))],
+    ("finance_tools", "parse_bank_statement_pdf"):
+        lambda *a, **k: pd.DataFrame(),
+    ("finance_tools", "receivables"): lambda *a, **k: pd.DataFrame(
+        columns=["訂單編號", "客戶名稱", "金額", "日期", "收款狀態", "已過日數"]),
+    ("finance_tools", "payroll"): lambda rows=None, *a, **k: rows
+        if rows is not None else pd.DataFrame(),
+    ("finance_tools", "balance_summary"): lambda *a, **k: (
+        pd.DataFrame(), {"收入": 0, "支出": 0, "結餘": 0}),
+    ("finance_tools", "report_amount_currency"):
+        lambda *a, **k: (0.0, "HKD", ""),
     ("payment_tools", "receipts_by_invoice"): lambda rows: {},
     ("payment_tools", "order_amount"):
         lambda r: _fb_num((r or {}).get("Amt") or (r or {}).get("總額(自動)")),
@@ -151,6 +166,9 @@ _FALLBACKS = {
     ("aggregate_tools", "agg_cache_stats"): lambda *a, **k: {},
     ("aggregate_tools", "TABLE_DEPT"): {},
     ("aggregate_tools", "sensitive_refusal"): lambda q: None,
+    ("aggregate_tools", "salary_refusal"): lambda *a, **k: None,
+    ("aggregate_tools", "looks_like_numeric_query"): lambda q: False,
+    ("aggregate_tools", "answer_query_with_ai_fallback"): lambda *a, **k: None,
     ("aggregate_tools", "is_bare_name_query"): lambda q: False,
     ("workflow_ui", "sidebar_alerts"): lambda ctx: None,
     ("workflow_ui", "load_sheet"): lambda ctx, name: None,
@@ -161,11 +179,11 @@ _FALLBACKS = {
     ("finance_tools", "invoice_info"): lambda *a, **k: None,
     ("finance_tools", "allocate_amount"): lambda *a, **k: [],
     ("finance_tools", "FINANCE_COLS"): [],
-    ("workflow_ui", "render_contracts"): lambda ctx: None,
-    ("workflow_ui", "render_inbound"): lambda ctx: None,
-    ("workflow_ui", "render_onboard"): lambda ctx: None,
-    ("workflow_ui", "render_outbound"): lambda ctx: None,
-    ("workflow_ui", "render_payables"): lambda ctx: None,
+    ("workflow_ui", "render_contracts"): lambda ctx, **k: None,
+    ("workflow_ui", "render_inbound"): lambda ctx, **k: None,
+    ("workflow_ui", "render_onboard"): lambda ctx, **k: None,
+    ("workflow_ui", "render_outbound"): lambda ctx, **k: None,
+    ("workflow_ui", "render_payables"): lambda ctx, **k: None,
     ("approval_tools", "REQUEST_TYPES"): ["採購", "付款", "假期", "報銷", "其他"],
     ("approval_tools", "flow_html"): lambda *a, **k: "⚠ 版本不一致，批核流程圖未能載入",
     ("approval_tools", "flow_text"): lambda *a, **k: "⚠ 版本不一致",
@@ -197,11 +215,77 @@ def _fn(mod, name):
 
 # 頂層預載關鍵模組: 混版一開 app 就知邊啲缺, Admin banner 即刻顯示,
 # 唔使等用戶撳開單/刪單先爆。
-for _cm in ("order_lines", "payment_tools", "finance_tools",
-            "aggregate_tools", "workflow_tools", "workflow_ui",
-            "approval_tools", "access_settings", "company_config",
-            "package_settings", "org_tools", "knowledge", "auth"):
-    _mod(_cm)
+# 每個關鍵模組必須定義 MODULE_VERSION = VERSION (推送時一齊更新);
+# 未標記/唔一致即混版, Admin 頁逐個列出, 唔靜默。
+_CRITICAL_MODULES = ("order_lines", "payment_tools", "finance_tools",
+                     "aggregate_tools", "workflow_tools", "workflow_ui",
+                     "approval_tools", "access_settings", "company_config",
+                     "package_settings", "org_tools", "knowledge", "auth",
+                     "llm_qa")
+_EXPECTED_FUNCS = {
+    "order_lines": ("LINE_COLS", "can_delete_order", "delete_order_rows",
+                    "delete_order_audit", "collect_order_lines",
+                    "legacy_line", "order_lines", "lines_by_tx",
+                    "expand_order_rows", "is_blank_line", "normalize_line",
+                    "lines_total", "apply_lines_to_order", "meaningful_lines",
+                    "line_rows_for_table", "product_sales"),
+    "workflow_ui": ("render_inbound", "render_outbound", "render_onboard",
+                    "render_contracts", "render_payables", "sidebar_alerts",
+                    "load_sheet", "_rows"),
+    "workflow_tools": ("INBOUND_COLS", "OUTBOUND_COLS", "ONBOARD_COLS",
+                       "CONTRACT_COLS", "inbound_status", "refresh_inbound",
+                       "build_alerts", "payable_rows"),
+    "approval_tools": ("REQUEST_TYPES", "flow_html", "flow_text", "rules_for",
+                       "eligible_approvers", "suggest_approver",
+                       "default_simulation_applicant", "simulation_notice"),
+    "knowledge": ("search", "scope_options", "permission_refusal",
+                  "sensitive_refusal", "entity_candidates", "needs_two_stage",
+                  "is_exhibition_question", "doc_visible_to",
+                  "agg_permission_ok", "scope_agg_tables"),
+    "llm_qa": ("ask_llm", "ask_llm_stream", "build_retrieval_fallback",
+               "is_retrieval_fallback", "parse_clarification",
+               "resolve_choice_input"),
+    "aggregate_tools": ("needed_tables", "answer_query", "TABLE_DEPT",
+                        "sensitive_refusal", "salary_refusal",
+                        "looks_like_numeric_query",
+                        "answer_query_with_ai_fallback"),
+    "finance_tools": ("FINANCE_COLS", "split_invoice_nos", "invoice_info"),
+    "access_settings": ("load_settings", "save_settings", "is_admin",
+                        "pages_for", "dept_pages_for"),
+}
+def _module_version_report():
+    """逐模組版本一致檢查: 回 [{模組, 模組版本, 狀態, 缺函式}]。
+    狀態: 一致 / 版本不一致 / 未標記（舊版）/ 未能載入。"""
+    rows = []
+    for name in _CRITICAL_MODULES:
+        m = _mod(name)
+        if m is None:
+            rows.append({"模組": name, "模組版本": "—",
+                         "狀態": "未能載入", "缺函式": "成個模組"})
+            continue
+        mv = getattr(m, "MODULE_VERSION", None)
+        missing = [f for f in _EXPECTED_FUNCS.get(name, ())
+                   if not hasattr(m, f)]
+        if mv is None:
+            status = "未標記（舊版）"
+        elif str(mv) != VERSION:
+            status = "版本不一致"
+        elif missing:
+            status = "版本不一致"
+        else:
+            status = "一致"
+        rows.append({"模組": name, "模組版本": str(mv or "—"),
+                     "狀態": status, "缺函式": "、".join(missing)})
+    return rows
+
+for _cm in _CRITICAL_MODULES:
+    _m0 = _mod(_cm)
+    if _m0 is not None:
+        for _f0 in _EXPECTED_FUNCS.get(_cm, ()):
+            if not hasattr(_m0, _f0):
+                _tag0 = f"{_cm}.{_f0}"
+                if _tag0 not in _IMP_DEGRADED:
+                    _IMP_DEGRADED.append(_tag0)
 def _stub_none(*a, **k):
     return None
 def _stub_false(*a, **k):
@@ -229,7 +313,39 @@ scope_options = _imp("knowledge", "scope_options",
                      lambda allowed: ["以上全部"] + list(allowed or []) + ["展覽會", "其他"])
 scope_agg_tables = _imp("knowledge", "scope_agg_tables", lambda tables, *a, **k: [])
 agg_permission_ok = _imp("knowledge", "agg_permission_ok", _stub_false)
-permission_refusal = _imp("knowledge", "permission_refusal", _stub_none)
+def _local_retrieval_fallback(question, contexts, lang_override=None):
+    """AI 失敗/模組混版時嘅 app 層降級: 出檢索原文片段+出處, 唔空白。
+    contexts 只可以係已過權限過濾嘅段落 (呼叫方負責)。"""
+    parts = ["AI 暫時未能作答，以下係檢索到嘅相關原文片段（附出處），"
+             "請先參考；稍後可撳「再問一次」。"]
+    seen = 0
+    for c in contexts or []:
+        text = str((c or {}).get("text") or "").strip()
+        if not text:
+            continue
+        doc = str((c or {}).get("doc") or "來源").strip()
+        parts.append(f"**{doc}**\n\n{text[:800]}")
+        seen += 1
+        if seen >= 5:
+            break
+    if not seen:
+        return ("AI 暫時未能作答，檢索亦未搵到相關片段。"
+                "請換關鍵字再試，或去「增加知識」頁補充文件。")
+    return "\n\n---\n\n".join(parts)
+
+def _fb_ask_llm(question, contexts=None, **k):
+    return _local_retrieval_fallback(question, contexts), None
+
+def _fb_ask_llm_stream(question, contexts=None, **k):
+    yield _local_retrieval_fallback(question, contexts)
+
+def _is_generic_exhibition_attr(question):
+    """問展覽會通用屬性 (開放時間/日期/地點…) 而冇指明邊場。"""
+    q = str(question or "")
+    return any(k in q for k in ("開放時間", "開放", "幾時", "日期", "地點",
+                                "地址", "入場", "門票", "opening", "when",
+                                "where", "venue"))
+
 def _sens_fallback(q):
     s = str(q or "").lower()
     if any(k in s for k in ("密碼", "password", "驗證碼", "otp")):
@@ -239,6 +355,28 @@ def _sens_fallback(q):
         return "唔會喺查詢頁提供電話號碼（就算文件有都唔出）。"
     return None
 sensitive_refusal = _imp("knowledge", "sensitive_refusal", _sens_fallback)
+def _permission_refusal_fallback(question, tables, allowed_depts,
+                                 table_dept, privileged=False):
+    """knowledge 舊版缺 permission_refusal 時嘅 app 層權限閘:
+    敏感/薪金/部門數字問題喺檢索同 AI 之前明確拒絕, 唔經 AI。"""
+    _sens = _sens_fallback(question)
+    if _sens:
+        return _sens
+    if privileged:
+        return None
+    allowed = set(allowed_depts or [])
+    q = str(question or "").lower()
+    if any(k in q for k in ("薪金", "薪酬", "工資", "工资", "人工",
+                            "出糧", "出粮", "糧單", "salary", "payroll",
+                            "強積金", "mpf")) and "Finance" not in allowed:
+        return ("你冇權限查閱薪金／出糧資料，所以唔會提供呢方面嘅"
+                "數字或文件內容。如需查閱，請聯絡管理員開通 Finance 權限。")
+    if tables and not agg_permission_ok(tables, allowed, table_dept):
+        return ("你冇權限查閱呢條問題涉及嘅部門資料，所以唔會提供"
+                "數字或文件內容。如需查閱，請聯絡管理員開通權限。")
+    return None
+permission_refusal = _imp("knowledge", "permission_refusal",
+                          _permission_refusal_fallback)
 is_exhibition_question = _imp("knowledge", "is_exhibition_question",
                               lambda q: any(k in str(q or "") for k in
                                             ("展覽", "展會", "exhibition", "expo")))
@@ -246,10 +384,11 @@ doc_visible_to = _imp("knowledge", "doc_visible_to", _stub_false)
 entity_candidates = _imp("knowledge", "entity_candidates", _stub_empty_list)
 needs_two_stage = _imp("knowledge", "needs_two_stage",
                        lambda scope, q, c, confidence="medium": confidence == "low" and len(c or []) >= 2)
-ask_llm = _imp("llm_qa", "ask_llm", lambda *a, **k: "正在處理，請稍候再試。")
+ask_llm = _imp("llm_qa", "ask_llm", _fb_ask_llm)
 build_effective_question = _imp("llm_qa", "build_effective_question", _stub_identity)
 build_retry_question = _imp("llm_qa", "build_retry_question", _stub_identity)
-build_retrieval_fallback = _imp("llm_qa", "build_retrieval_fallback", _stub_empty_str)
+build_retrieval_fallback = _imp("llm_qa", "build_retrieval_fallback",
+                                _local_retrieval_fallback)
 diagnose_llm_config = _imp("llm_qa", "diagnose_llm_config", lambda *a, **k: {})
 get_api_key = _imp("llm_qa", "get_api_key", _stub_empty_str)
 is_incomplete_answer = _imp("llm_qa", "is_incomplete_answer", _stub_false)
@@ -257,7 +396,7 @@ is_retrieval_fallback = _imp("llm_qa", "is_retrieval_fallback", _stub_false)
 not_found_message = _imp("llm_qa", "not_found_message", lambda *a, **k: "搵唔到相關資料。")
 parse_clarification = _imp("llm_qa", "parse_clarification", _stub_none)
 resolve_choice_input = _imp("llm_qa", "resolve_choice_input", _stub_none)
-ask_llm_stream = _imp("llm_qa", "ask_llm_stream", lambda *a, **k: iter(()))
+ask_llm_stream = _imp("llm_qa", "ask_llm_stream", _fb_ask_llm_stream)
 strip_clarification_marker = _imp("llm_qa", "strip_clarification_marker", _stub_identity)
 upload_to_drive = _imp("drive_upload", "upload_to_drive", _stub_none)
 drive_configured = _imp("drive_upload", "drive_configured", _stub_false)
@@ -1706,6 +1845,13 @@ _active_page = st.radio("頁面", _visible, horizontal=True, key="active_page",
 import contextlib as _ctx
 t1 = t2 = t3 = t4 = t5 = t6 = t7 = _ctx.nullcontext()
 _show = lambda n: n == _active_page
+if _IMP_DEGRADED:
+    # 缺函式唔靜默降級: 每頁頂部出警告; 管理員睇到邊啲模組/函式缺。
+    if _is_admin:
+        st.error(_version_warning())
+    else:
+        st.warning("⚠ 系統版本更新中，部分功能暫時降級或停用以保護數據，"
+                   "請稍後重新整理；如持續出現請通知管理員。")
 if (_logged_ok_now or _is_admin) and _active_page in (3, 5, 6, 7):
     st.session_state["_desired_page"] = _active_page
 
@@ -1773,30 +1919,51 @@ if _show(1):
         _WS_CACHE.clear()
         fetch_knowledge_from_drive.clear()
         st.rerun()
-    # 數字問題確定性計算: 所有 CSV 表直接計, 唔經 AI (模型唔可用都答到)。
-    # 按問題拎需要嘅表, 跟部門權限; 示範沙盒用合成數據。
-    if q_input and sensitive_refusal(q_input):
-        # 電話/密碼: 檢索/AI 之前明確拒絕, Shared 文件都唔出
-        st.markdown("**回答**")
-        st.warning(sensitive_refusal(q_input))
-        q_input = ""
+    # 路二查詢管線: 規則固定計算先行 (快取), 認唔出先經
+    # aggregate_tools.answer_query_with_ai_fallback 用 AI 抽意圖、
+    # 再固定規則計數; ans 有值 (答案/澄清/拒絕/降級) 直接顯示,
+    # ans=None 先交下面文件檢索。敏感/薪金喺檢索同 AI 之前拒絕。
+    _agg_sensitive_refusal = _fn("aggregate_tools", "sensitive_refusal")
+    _agg_salary_refusal = _fn("aggregate_tools", "salary_refusal")
+    if q_input:
+        # 電話/密碼 + 薪金: aggregate 同 knowledge 兩層都行,
+        # Shared 文件都唔出, 唔送 AI。
+        _pre_refusal = (_agg_sensitive_refusal(q_input)
+                        or sensitive_refusal(q_input)
+                        or _agg_salary_refusal(q_input, _real_depts,
+                                               privileged=_privileged)
+                        or permission_refusal(q_input, [], _real_depts, {},
+                                              privileged=_privileged))
+        if _pre_refusal:
+            st.markdown("**回答**")
+            st.warning(_pre_refusal)
+            q_input = ""
     if q_input:
         needed_tables = _fn("aggregate_tools", "needed_tables")
-        answer_query = _fn("aggregate_tools", "answer_query")
         TABLE_DEPT = _fn("aggregate_tools", "TABLE_DEPT")
         _agg_tables = needed_tables(q_input)
-        if _fn("aggregate_tools", "is_bare_name_query")(q_input) and \
-                _q_scope not in ("以上全部", "Sales", "Finance"):
+        _bare_name = _fn("aggregate_tools", "is_bare_name_query")(q_input)
+        if _bare_name and _q_scope not in ("以上全部", "Sales", "Finance"):
             _agg_tables = []  # 展覽會/其他範圍裸關鍵字照查文件
+        _looks_numeric = _fn("aggregate_tools",
+                             "looks_like_numeric_query")(q_input)
+        # 入口: 規則認到要用邊啲表, 或者似數字題但口語講法規則認唔出
+        # (交 AI 理解); 純文件題唔入, 直接文件檢索, 唔燒 AI 額度唔載表。
+        # 展覽會/其他範圍冇數字表, 口語數字題都照查文件, 唔跨範圍。
+        _enter_agg = bool(_agg_tables) or (
+            _looks_numeric and not _bare_name
+            and _q_scope not in ("展覽會", "其他"))
         # 權限閘喺檢索/AI 之前: 薪金只俾 Finance; 冇權嘅數字問題
         # 明確拒絕, 唔跌去 AI 估、唔用「暫時不可用」含糊帶過。
         _refusal = permission_refusal(q_input, _agg_tables, _real_depts,
-                                      TABLE_DEPT, privileged=_privileged)
+                                      TABLE_DEPT, privileged=_privileged) \
+            if _enter_agg else None
         if _refusal:
             st.markdown("**回答**")
             st.warning(_refusal)
             q_input = ""
             _agg_tables = []
+            _enter_agg = False
         if _q_scope != "以上全部" and _agg_tables:
             # 範圍保留成組相依表 (訂單+收款紀錄一齊計), 唔斬表:
             # Sales 未付要扣部分收款, Finance 收入/未付要有訂單表,
@@ -1811,43 +1978,102 @@ if _show(1):
                         "q": q_input, "scope": "以上全部"}
                     st.rerun()
                 q_input = ""
+                _enter_agg = False
             _agg_tables = _in_scope
         _agg_allowed = list(_real_depts)
         if _perm("查詢訂單") != "無" and "Sales" not in _agg_allowed:
             _agg_allowed.append("Sales")
-        if _agg_tables and (_privileged or agg_permission_ok(
-                _agg_tables, _agg_allowed, TABLE_DEPT)):
-            _agg_data = {}
-            for _nm in _agg_tables:
-                _df = load_dept_df(_nm)
-                _agg_data[_nm] = _df.to_dict("records") if _df is not None else []
-            # 全 app 共享快取, 鍵綁每張表版本+範圍+部門顯示名:
-            # 數據一改版本 bump, 舊答案即刻失效, 唔會答舊數。
-            answer_query_cached = _fn("aggregate_tools", "answer_query_cached")
-            agg_cache_stats = _fn("aggregate_tools", "agg_cache_stats")
-            _agg_vkey = (tuple(sorted((_nm, _WS_VERSION.get(_nm, 0))
-                                      for _nm in _agg_tables)),
-                         _q_scope, tuple(sorted(_DEPT_LABELS.items())))
-            _hits_before = agg_cache_stats().get("hit", 0)
-            _t0 = _time.perf_counter()
-            _agg_ans = answer_query_cached(q_input, _agg_data, _agg_vkey)
-            _agg_ms = int((_time.perf_counter() - _t0) * 1000)
-            _agg_hit = agg_cache_stats().get("hit", 0) > _hits_before
-            _log_action("查詢計時", f"數字 {_agg_ms}ms")
-            try:
-                from perf_tools import record as _perf_rec
-                _perf_rec("numeric", ms=(_time.perf_counter()-_t0)*1000)
-            except Exception:
-                pass
-            if _agg_ans:
-                st.markdown("**回答**")
-                st.markdown(_agg_ans)
-                st.caption(f"耗時 {_agg_ms} ms · "
-                           + ("快取命中" if _agg_hit else "快取未命中（即時計算）"))
-                if st.session_state.get("_last_logged_query") != q_input:
-                    st.session_state["_last_logged_query"] = q_input
-                    _log_action("查詢", q_input)
-                q_input = ""
+        # 表按權限載入: 有權先俾 key (冇紀錄俾 []), 冇權唔俾 key,
+        # 引擎見缺 key 就明確拒絕, 唔靠提示詞自律。訂單組
+        # (Sales/Sales棺材/收款紀錄) Sales 或 Finance 任一權限都用得,
+        # 同 agg_permission_ok 一致; CRM 嚴格 Sales, 唔藉整合放寬。
+        _order_group = ("Sales", "Sales棺材", "收款紀錄")
+        def _table_allowed(_nm):
+            return (_privileged
+                    or TABLE_DEPT.get(_nm) in _agg_allowed
+                    or (_nm in _order_group
+                        and bool(set(_agg_allowed) & {"Sales", "Finance"})))
+        if _enter_agg and q_input:
+            if _q_scope == "以上全部":
+                # AI 意圖未抽之前唔知要用邊張表: 有權嘅表全部載入,
+                # 意圖去到冇權部門就因缺 key 拒絕。
+                _load_tables = [_nm for _nm in TABLE_DEPT
+                                if _table_allowed(_nm)]
+            elif _agg_tables:
+                _load_tables = [_nm for _nm in _agg_tables
+                                if _table_allowed(_nm)]
+            else:
+                # 口語數字題 + 指定部門範圍: 只載嗰個部門嘅表加訂單
+                # 相依組, AI 意圖去到範圍外部門會缺 key 拒絕, 唔跨範圍答。
+                _load_tables = [
+                    _nm for _nm in TABLE_DEPT
+                    if _table_allowed(_nm)
+                    and (TABLE_DEPT.get(_nm) == _q_scope
+                         or (_q_scope in ("Sales", "Finance")
+                             and _nm in _order_group))]
+            if _load_tables and (not _agg_tables or _privileged
+                                 or agg_permission_ok(_agg_tables,
+                                                      _agg_allowed,
+                                                      TABLE_DEPT)):
+                _agg_data = {}
+                for _nm in _load_tables:
+                    _df = load_dept_df(_nm)
+                    _recs = (_df.to_dict("records")
+                             if _df is not None else [])
+                    if _recs and all(
+                            not str(_v or "").strip()
+                            for _r in _recs for _v in _r.values()):
+                        _recs = []  # 有權冇紀錄: key 喺度, 值 []
+                    _agg_data[_nm] = _recs
+                # 全 app 共享快取, 鍵綁每張表版本+載入表組 (權限)+範圍
+                # +部門顯示名+示範旗: 數據一改版本 bump, 舊答案即刻
+                # 失效; 唔同權限載入表組唔同, 唔會跨權限命中舊答案。
+                answer_query_cached = _fn("aggregate_tools",
+                                          "answer_query_cached")
+                agg_cache_stats = _fn("aggregate_tools", "agg_cache_stats")
+                _agg_vkey = (tuple(sorted((_nm, _WS_VERSION.get(_nm, 0))
+                                          for _nm in _load_tables)),
+                             tuple(sorted(_agg_allowed)), _privileged,
+                             _demo_mode(), _q_scope,
+                             tuple(sorted(_DEPT_LABELS.items())))
+                _hits_before = agg_cache_stats().get("hit", 0)
+                _t0 = _time.perf_counter()
+                _agg_ans = answer_query_cached(q_input, _agg_data, _agg_vkey)
+                _agg_hit = agg_cache_stats().get("hit", 0) > _hits_before
+                _agg_ai = False
+                if not _agg_ans:
+                    # 路二: 規則認唔出先 AI 抽意圖, 數字仍固定規則計;
+                    # 澄清/拒絕/降級都係 ans 直接顯示, None 先文件檢索。
+                    # 示範沙盒唔打真 AI, 回 None 交示範答案。
+                    _fallback = _fn("aggregate_tools",
+                                    "answer_query_with_ai_fallback")
+                    if _demo_mode():
+                        _agg_ans = _fallback(
+                            q_input, _agg_data,
+                            extract_fn=lambda _q: None,
+                            on_ai_failure="none")
+                    else:
+                        _agg_ans = _fallback(q_input, _agg_data)
+                    _agg_ai = bool(_agg_ans)
+                _agg_ms = int((_time.perf_counter() - _t0) * 1000)
+                _log_action("查詢計時", f"數字 {_agg_ms}ms")
+                try:
+                    from perf_tools import record as _perf_rec
+                    _perf_rec("numeric", ms=(_time.perf_counter()-_t0)*1000)
+                except Exception:
+                    pass
+                if _agg_ans:
+                    st.markdown("**回答**")
+                    st.markdown(_agg_ans)
+                    st.caption(f"耗時 {_agg_ms} ms · "
+                               + ("快取命中" if _agg_hit and not _agg_ai
+                                  else "快取未命中（AI理解意圖，固定規則計算）"
+                                  if _agg_ai
+                                  else "快取未命中（即時計算）"))
+                    if st.session_state.get("_last_logged_query") != q_input:
+                        st.session_state["_last_logged_query"] = q_input
+                        _log_action("查詢", q_input)
+                    q_input = ""
     if _demo_mode() and q_input:
         from demo_data import demo_answer
         st.markdown("**AI 回答（示範）**")
@@ -1998,7 +2224,31 @@ if _show(1):
                 _cand_names = [n for n in _cand_names
                                if classify_doc(n) == "展覽會"]
             _cands = entity_candidates(search_q, _cand_names)
-            if needs_two_stage(_q_scope, search_q, _cands, _conf_level):
+            _exh_scope = (_q_scope == "展覽會" or
+                          (_q_scope == "以上全部"
+                           and is_exhibition_question(search_q)))
+            if _exh_scope and len(_cands) < 2 and \
+                    _is_generic_exhibition_attr(search_q):
+                # 檢索只中一場/冇中唔代表得一場: 問開放時間呢類通用
+                # 屬性要由全部展覽會文件出選擇清單, 唔估邊場。
+                try:
+                    _all_names = [
+                        (e.splitlines() or [""])[0].strip()
+                        for e in all_index_entries()
+                        if classify_doc((e.splitlines() or [""])[0])
+                        == "展覽會"
+                        and doc_visible_to(
+                            (e.splitlines() or [""])[0], _real_depts,
+                            privileged=_privileged)]
+                except Exception:
+                    _all_names = []
+                _cands_all = entity_candidates(search_q, _all_names)
+                if len(_cands_all) >= 2:
+                    _cands = _cands_all
+            _enum_q = any(k in search_q for k in
+                          ("全部", "所有", "逐項", "列出", "list all", "every"))
+            if needs_two_stage(_q_scope, search_q, _cands, _conf_level) or \
+                    (_exh_scope and len(_cands) >= 2 and not _enum_q):
                 _scope_gate = True
                 st.markdown("**你問緊邊一個？揀咗我先針對嗰個範圍查，答得快啲準啲。**")
                 _qid2 = hashlib.md5(q.encode("utf-8")).hexdigest()[:8]
@@ -2232,6 +2482,11 @@ if _show(1):
                            f"{_lf.get('elapsed_ms')}ms）" if _lf else "")
                         + (f"；冷卻中 {_diag['cooldown_remaining_s']}s"
                            if _diag["cooldown_remaining_s"] else ""))
+                if err or not str(answer or "").strip():
+                    # AI 失敗/回空白: 出檢索片段+出處, 唔留白唔淨係警告句
+                    answer = _local_retrieval_fallback(q, contexts)
+                    err = None
+                    _streamed = False
                 if err:
                     st.warning(err)
                 else:
@@ -4514,6 +4769,16 @@ if _show(5):
                        "即係仲行緊舊快取，等部署完成再重新整理。）")
         else:
             st.caption("模組完整：冇降級，版本一致。")
+        _mv_rows = _module_version_report()
+        _mv_bad = [r for r in _mv_rows if r["狀態"] != "一致"]
+        if _mv_bad:
+            st.warning("⚠ 模組版本未完全一致（混版或未標記 MODULE_VERSION）："
+                       + "、".join(f"{r['模組']}={r['模組版本']}"
+                                   f"（{r['狀態']}）" for r in _mv_bad)
+                       + f"。app 版本係 {VERSION}；推送時各模組要一齊更新"
+                         " MODULE_VERSION，等部署完成後重新整理再檢查。")
+        st.dataframe(pd.DataFrame(_mv_rows), hide_index=True,
+                     use_container_width=True)
         st.markdown("### 🧾 操作紀錄")
         st.caption("記錄每位用戶的登入、查詢、上載、修改、儲存及下載。只有管理員可檢視。"
                    "紀錄暫存喺伺服器，app restart / redeploy 之後會清空，未駁 Drive 永久保存。")
@@ -5285,11 +5550,22 @@ if _show(5):
                 st.markdown(_apr_html(settings, _apr_org, _apr_applicant, _apr_type, _apr_amt),
                             unsafe_allow_html=True)
                 st.caption(_apr_text(settings, _apr_org, _apr_applicant, _apr_type, _apr_amt))
-                st.caption(f"Default approver：{_apr_def or '冇'}"
-                           + (f"（{_apr_note}）" if _apr_note else "")
-                           + "。提交前後（未批之前）可改 approver，要填原因，通知新舊 approver，催辦由更改日起重新計；已批核要撤回重交。")
+                if _apr_def:
+                    st.caption(f"Default approver：{_apr_def}"
+                               + (f"（{_apr_note}）" if _apr_note else "")
+                               + "。提交前後（未批之前）可改 approver，要填原因，通知新舊 approver，催辦由更改日起重新計；已批核要撤回重交。")
+                else:
+                    st.warning("暫時未有 Default approver"
+                               + (f"：{_apr_note}" if _apr_note else "")
+                               + "。管理員唔可以批自己嘅申請（自批政策不變）；"
+                                 "新增員工或多一位管理員之後，員工申請會自動"
+                                 "去管理員／上一層批核。想睇員工流程，揀一位"
+                                 "非管理員員工做模擬申請人。")
                 _apr_elig_list = _apr_elig(settings, _apr_org, _apr_applicant)
-                st.caption("合資格 approver：" + (", ".join(_apr_elig_list) or "冇"))
+                st.caption("合資格 approver："
+                           + (", ".join(_apr_elig_list)
+                              or "暫時未有（申請人係唯一管理員或未有上一層；"
+                                 "新增員工／多一位管理員後會自動出現）"))
                 _apr_r = _apr_rules(_apr_org, _apr_type)
                 st.caption(f"門檻：經理批到 HK${_apr_r['manager_up_to']:,.0f}，"
                            f"Head 批到 HK${_apr_r['head_up_to']:,.0f}，之上老闆；催辦 {_apr_r['chase_days']} 日。")

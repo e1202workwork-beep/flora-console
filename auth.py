@@ -7,6 +7,9 @@ Confidential 閘口: Email + 6位數 OTP
 - 所有嘗試都寫入 append-only audit log
 生產環境要將 send_otp() 接 Gmail SMTP / Gmail API, 唔好用 demo mode。
 """
+
+# 防混版標記: 必須同 app_full.VERSION 一致, Admin 頁逐模組檢查。
+MODULE_VERSION = "2027.01.01-r3"
 import hashlib
 import hmac
 import json

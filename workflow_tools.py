@@ -13,6 +13,9 @@ Eric 2026-12-30 定案：
   (即時 / milestone / monthly / 完工後)。
 流程狀態由欄位自動推導，唔靠人手打，狀態一眼睇明。
 """
+
+# 防混版標記: 必須同 app_full.VERSION 一致, Admin 頁逐模組檢查。
+MODULE_VERSION = "2027.01.01-r3"
 import datetime
 
 DEPARTMENTS = ["Sales", "Marketing", "Finance", "Procurement", "HR", "Admin"]

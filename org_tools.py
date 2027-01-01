@@ -5,6 +5,9 @@
 權限逐頁/部門 無/只讀/可編輯, 跟 access_settings 同一口徑。
 純邏輯, 唔掂 Streamlit/Drive, 方便測試。
 """
+
+# 防混版標記: 必須同 app_full.VERSION 一致, Admin 頁逐模組檢查。
+MODULE_VERSION = "2027.01.01-r3"
 import copy
 import datetime
 import re

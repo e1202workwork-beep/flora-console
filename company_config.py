@@ -10,6 +10,9 @@
 Eric 本來就係 admin, 系統認得係原有部署, 照舊運作唔鎖死佢。
 新公司設定檔冇 Eric admin, 就唔會俾 Eric 任何權限, 亦唔入佢文件。
 """
+
+# 防混版標記: 必須同 app_full.VERSION 一致, Admin 頁逐模組檢查。
+MODULE_VERSION = "2027.01.01-r3"
 import json
 import os
 

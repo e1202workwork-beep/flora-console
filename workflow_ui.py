@@ -6,18 +6,86 @@
 權限跟現有 per-email 部門 無/只讀/可編輯；老闆批核只限管理員帳戶。
 """
 import datetime
+import importlib as _importlib
 
-from date_widgets import clearable_date_input, strip_date_times
-from csv_safety import csv_download_bytes, unguard_df
-from table_display import display_df, show_table
+# 防混版標記: 必須同 app_full.VERSION 一致, Admin 頁逐模組檢查。
+MODULE_VERSION = "2027.01.01-r3"
+DEGRADED = []  # 缺模組/函式清單; 頁面頂部顯示警告, 唔靜默降級
 
-from workflow_tools import (CONTRACT_COLS, DEPARTMENTS, INBOUND_COLS,
-                            inbound_amounts,
-                            ONBOARD_COLS, OUTBOUND_COLS, PAYMENT_TERMS,
-                            RECEIVING_DEPTS, contract_alerts, contract_status,
-                            fmt, inbound_status, num, onboard_alerts,
-                            onboard_status, outbound_status, payable_rows,
-                            refresh_inbound, s, today)
+def _imp(mod, name, fallback):
+    try:
+        return getattr(_importlib.import_module(mod), name)
+    except Exception:
+        tag = f"{mod}.{name}"
+        if tag not in DEGRADED:
+            DEGRADED.append(tag)
+        return fallback
+
+def _s(v):
+    return "" if v is None else str(v).strip()
+
+def _num(v):
+    try:
+        return float(str(v or "").replace(",", "").strip() or 0)
+    except (TypeError, ValueError):
+        return 0.0
+
+clearable_date_input = _imp(
+    "date_widgets", "clearable_date_input",
+    lambda st, parent, label, value=None, **k: parent.date_input(
+        label, value=value, key=k.get("key")))
+strip_date_times = _imp("date_widgets", "strip_date_times", lambda x: x)
+csv_download_bytes = _imp(
+    "csv_safety", "csv_download_bytes",
+    lambda df, *a, **k: df.to_csv(index=False).encode("utf-8-sig"))
+unguard_df = _imp("csv_safety", "unguard_df", lambda x: x)
+display_df = _imp("table_display", "display_df", lambda st, df, **k: st.dataframe(df))
+show_table = _imp("table_display", "show_table",
+                  lambda st, df, *a, **k: st.dataframe(df))
+
+# workflow_tools 缺/舊版: 欄位用最小集補齊 (唔 KeyError), 狀態函式回
+# 「版本不一致」而唔係亂估狀態; 批核/找數呢啲寫入動作喺降級時停用
+# (見 _degraded_banner + 各 render 嘅 DEGRADED 檢查)。
+CONTRACT_COLS = _imp("workflow_tools", "CONTRACT_COLS", ["合約編號", "事項/合約名稱", "供應商", "到期日", "流程狀態"])
+DEPARTMENTS = _imp("workflow_tools", "DEPARTMENTS",
+                   ["Sales", "Marketing", "Finance", "Procurement", "HR", "Admin"])
+INBOUND_COLS = _imp("workflow_tools", "INBOUND_COLS",
+                    ["申請編號", "申請部門", "申請人", "供應商", "項目", "數量",
+                     "收貨部門", "貨幣", "申請金額", "應付金額", "差額待下批",
+                     "老闆批核", "流程狀態"])
+ONBOARD_COLS = _imp("workflow_tools", "ONBOARD_COLS",
+                    ["員工姓名", "部門", "職位", "到位日期", "流程狀態"])
+OUTBOUND_COLS = _imp("workflow_tools", "OUTBOUND_COLS",
+                     ["Sales訂單/Invoice No.", "客戶", "項目", "備貨狀態", "流程狀態"])
+PAYMENT_TERMS = _imp("workflow_tools", "PAYMENT_TERMS", ["即時", "30日", "60日"])
+RECEIVING_DEPTS = _imp("workflow_tools", "RECEIVING_DEPTS", DEPARTMENTS)
+contract_alerts = _imp("workflow_tools", "contract_alerts", lambda *a, **k: [])
+contract_status = _imp("workflow_tools", "contract_status",
+                       lambda r, on=None: _s((r or {}).get("流程狀態")) or "版本不一致")
+fmt = _imp("workflow_tools", "fmt", lambda v: f"{_num(v):,.2f}")
+inbound_status = _imp("workflow_tools", "inbound_status",
+                      lambda r: _s((r or {}).get("流程狀態")) or "版本不一致")
+num = _imp("workflow_tools", "num", _num)
+onboard_alerts = _imp("workflow_tools", "onboard_alerts", lambda *a, **k: [])
+onboard_status = _imp("workflow_tools", "onboard_status",
+                      lambda r: _s((r or {}).get("流程狀態")) or "版本不一致")
+outbound_status = _imp("workflow_tools", "outbound_status",
+                       lambda r: _s((r or {}).get("備貨狀態")) or "版本不一致")
+payable_rows = _imp("workflow_tools", "payable_rows", lambda *a, **k: [])
+refresh_inbound = _imp("workflow_tools", "refresh_inbound", lambda r: dict(r or {}))
+s = _imp("workflow_tools", "s", _s)
+today = _imp("workflow_tools", "today",
+             lambda: datetime.date.today().isoformat())
+
+def _degraded_banner(ctx):
+    """混版警告: 顯示俾用戶睇, 唔靜默降級。回 True 表示降級中。"""
+    if not DEGRADED:
+        return False
+    ctx["st"].error(
+        "⚠ 版本不一致：以下模組/函式未能載入（部署快取混版），"
+        "相關流程已降級顯示、寫入動作停用以保護數據，"
+        "請等部署完成後重新整理：" + "、".join(DEGRADED))
+    return True
 
 SHEETS = {"Procurement入貨": INBOUND_COLS, "Procurement出貨": OUTBOUND_COLS,
           "HR入職": ONBOARD_COLS, "Admin合約": CONTRACT_COLS}
@@ -85,6 +153,11 @@ def load_sheet(ctx, name):
 
 def save_sheet(ctx, name, df, action):
     st = ctx["st"]
+    if DEGRADED:
+        # 混版降級: 停寫入保護數據, 唔好用舊邏輯覆寫 Drive
+        st.error("⚠ 版本不一致，寫入已停用，未儲存。請等部署完成後"
+                 "重新整理再試：" + "、".join(DEGRADED))
+        return False
     df = ctx["ensure"](df)
     st.session_state[f"dept_{name}"] = df
     res = ctx["drive"]("save_worksheet", name, df.to_csv(index=False))
@@ -307,6 +380,7 @@ def _attachments(ctx, name, df, idx, can_edit, label):
 
 # ---------------- Procurement 入貨 ----------------
 def render_inbound(ctx):
+    _degraded_banner(ctx)
     st = ctx["st"]
     name = "Procurement入貨"
     df = load_sheet(ctx, name)
@@ -457,13 +531,15 @@ def render_inbound(ctx):
 
 
 def inbound_amounts_text(row):
-    from workflow_tools import inbound_amounts
+    inbound_amounts = _imp("workflow_tools", "inbound_amounts",
+                           lambda r: (0, 0, 0))
     a, p, d = inbound_amounts(row)
     return fmt(a), fmt(p), fmt(d) if d else ""
 
 
 # ---------------- Procurement 出貨 ----------------
 def render_outbound(ctx):
+    _degraded_banner(ctx)
     st, pd = ctx["st"], ctx["pd"]
     name = "Procurement出貨"
     df = load_sheet(ctx, name)
@@ -531,6 +607,7 @@ def _my_depts(ctx):
 
 
 def render_onboard(ctx, admin_view=False):
+    _degraded_banner(ctx)
     st = ctx["st"]
     name = "HR入職"
     df = load_sheet(ctx, name)
@@ -630,6 +707,7 @@ def render_onboard(ctx, admin_view=False):
 
 # ---------------- Admin 合約 + Procurement Quotation ----------------
 def render_contracts(ctx, quotation_view=False):
+    _degraded_banner(ctx)
     st = ctx["st"]
     name = "Admin合約"
     df = load_sheet(ctx, name)
@@ -756,6 +834,7 @@ def render_contracts(ctx, quotation_view=False):
 
 # ---------------- Finance 待付款 ----------------
 def render_payables(ctx):
+    _degraded_banner(ctx)
     st, pd = ctx["st"], ctx["pd"]
     inbound = load_sheet(ctx, "Procurement入貨")
     contracts = load_sheet(ctx, "Admin合約")
@@ -842,7 +921,8 @@ def sidebar_alerts(ctx):
         inbound = _rows(load_sheet(ctx, "Procurement入貨"))
     except Exception:
         return
-    from workflow_tools import build_alerts
+    build_alerts = _imp("workflow_tools", "build_alerts",
+                        lambda *a, **k: [])
     try:
         email = ctx["email"]() or ""
     except Exception:

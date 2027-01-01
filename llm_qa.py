@@ -3,6 +3,9 @@
 API key 存放於 Streamlit Secrets（OPENROUTER_API_KEY），不寫入程式碼。
 生成失敗時降級呈列檢索原文，失敗分類記錄於 LAST_LLM_FAILURE 及日誌，
 不記錄 key、問題或資料內容。"""
+
+# 防混版標記: 必須同 app_full.VERSION 一致, Admin 頁逐模組檢查。
+MODULE_VERSION = "2027.01.01-r3"
 import os
 import threading
 
@@ -629,3 +632,109 @@ def ask_llm_stream(question, contexts, api_key=None, lang_override=None):
         yield piece
     if not produced:
         yield build_retrieval_fallback(question, contexts, lang_override)
+
+
+# --- 路二 AI 理解: 只抽結構化意圖, 唔掂金額/數據 ---------------------------
+# 規則認唔出先由 app 叫呢度: 只送問題文字 (唔送訂單/金額/客戶名單),
+# 零保留私隱路由同一套; 每題只打一個模型、短超時、失敗入冷卻降級澄清,
+# 唔串行試多個模型燒額度。回傳未驗證 dict, 白名單驗證喺
+# aggregate_tools.validate_structured_query 做, AI 講咩都唔可以直接執行。
+_INTENT_SYSTEM_PROMPT = (
+    "You convert a Hong Kong SME user's question into a structured query. "
+    "Output ONLY one JSON object, no markdown, no explanation. "
+    "Schema: {\"intent\": str, \"metric\": str|null, \"customer\": str|null, "
+    "\"customers\": [str]|null, \"product\": str|null, "
+    "\"department\": str|null, \"date_from\": \"YYYY-MM-DD\"|null, "
+    "\"date_to\": \"YYYY-MM-DD\"|null, \"group_by\": str|null, "
+    "\"limit\": int|null}. "
+    "intent must be one of: orders_total, customer_ranking, "
+    "compare_customers, single_order_max, single_order_min, recent_orders, "
+    "collection_rate, net_cashflow, summary, expense_total, product_sales, "
+    "staff_count, customer_lookup, unknown. "
+    "metric must be one of: invoiced, received, outstanding, settled, "
+    "overdue, partial, expense, count, null. "
+    "group_by must be one of: month, customer, department, status, null. "
+    "Rules: copy customer/product/department names exactly as the user "
+    "wrote them; never invent a name the user did not mention; never output "
+    "any amount, total or answer number (dates and limit only); "
+    "document/policy/exhibition/general-knowledge questions and anything "
+    "you cannot map confidently must be intent unknown; "
+    "salary/phone/password questions must be intent unknown."
+)
+_INTENT_CACHE = {}
+_INTENT_CACHE_MAX = 256
+
+
+def _call_model_messages(messages, key, model, timeout, max_tokens):
+    client = _openrouter_client(key, timeout)
+    return client.chat.completions.create(
+        model=model, stream=False, temperature=0, max_tokens=max_tokens,
+        messages=messages,
+        extra_body={"provider": dict(OPENROUTER_PROVIDER_PREFS),
+                    "reasoning": {"effort": "low", "exclude": True}})
+
+
+def extract_query_intent(question, api_key=None, timeout=8.0):
+    """問題 -> 結構化查詢 dict (未驗證) 或 None (失敗/冷卻/冇 key)。
+
+    只送問題文字; 每題一個模型; timeout 上限 10 秒; 同一問題快取
+    結構結果唔重打; 失敗分類同冷卻跟 ask_llm 同一套, 唔記錄問題內容。
+    """
+    q = str(question or "").strip()
+    if not q or len(q) > 500:
+        return None
+    cache_key = " ".join(q.lower().split())
+    if cache_key in _INTENT_CACHE:
+        return dict(_INTENT_CACHE[cache_key])
+    key = api_key or get_api_key()
+    if not key:
+        _record_failure("no_api_key", attempts=0)
+        return None
+    if _time.monotonic() < _cooldown_until:
+        _record_failure(_cooldown_category or "rate_limited", attempts=0,
+                        extend_cooldown=False)
+        return None
+    if not _LLM_GATE.acquire(timeout=2.0):
+        _record_failure("busy", attempts=0)
+        return None
+    started = _time.monotonic()
+    model = _models_to_try()[0]  # 每題一模型, 唔串行燒額度
+    try:
+        resp = _call_model_messages(
+            [{"role": "system", "content": _INTENT_SYSTEM_PROMPT},
+             {"role": "user", "content": q}],
+            key, model, timeout=min(max(float(timeout), 1.0), 10.0),
+            max_tokens=220)
+    except ImportError:
+        _record_failure("sdk_missing", model=model, attempts=1)
+        return None
+    except Exception as exc:
+        category, status = _classify_error(exc)
+        _record_failure(category, model=model, status=status, attempts=1,
+                        elapsed_ms=int((_time.monotonic() - started) * 1000))
+        return None
+    finally:
+        _LLM_GATE.release()
+    choices = getattr(resp, "choices", None) or []
+    content = ""
+    if choices:
+        content = getattr(choices[0].message, "content", "") or ""
+    import json as _json
+    import re as _re
+    m = _re.search(r"\{.*\}", str(content), flags=_re.S)
+    if not m:
+        _record_failure("empty_response", model=model, attempts=1)
+        return None
+    try:
+        spec = _json.loads(m.group(0))
+    except Exception:
+        _record_failure("bad_request", model=model, attempts=1)
+        return None
+    if not isinstance(spec, dict):
+        _record_failure("bad_request", model=model, attempts=1)
+        return None
+    _record_success(model, 1, int((_time.monotonic() - started) * 1000))
+    if len(_INTENT_CACHE) >= _INTENT_CACHE_MAX:
+        _INTENT_CACHE.pop(next(iter(_INTENT_CACHE)))
+    _INTENT_CACHE[cache_key] = dict(spec)
+    return spec

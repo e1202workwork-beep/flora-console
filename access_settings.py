@@ -1,6 +1,9 @@
 """每個 verified email 嘅 access right, 存喺 Flora Drive (經 Apps Script)。
 格式: {email: {"folders": ["confidential/orders", ...], "admin": bool}}
 未設定 / 讀唔到嗰陣用預設值。"""
+
+# 防混版標記: 必須同 app_full.VERSION 一致, Admin 頁逐模組檢查。
+MODULE_VERSION = "2027.01.01-r3"
 import os
 import time
 
