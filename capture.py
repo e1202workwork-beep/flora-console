@@ -6,13 +6,14 @@
 import os
 from datetime import datetime
 
-from knowledge import index_text
+from knowledge import index_text, sanitize_knowledge_text
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 
 
 def save_note(title, text, level="Shared", target="local"):
     """target: local / Work Drive / Personal Drive / OneDrive (原型先寫 local inbox, 正式接 API)"""
+    text = sanitize_knowledge_text(f"{title}.txt", text)
     safe_title = "".join(c for c in title if c.isalnum() or c in (" ", "-", "_")).strip() or "note"
     folder = os.path.join(BASE, "inbox", level.lower(), target.replace(" ", "_"))
     os.makedirs(folder, exist_ok=True)

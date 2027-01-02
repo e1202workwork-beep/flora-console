@@ -9,5 +9,5 @@ class R11(unittest.TestCase):
   self.assertNotIn("quota_exhausted_daily",llm_qa._RETRY_NEXT_MODEL)
  def test_app_hooks(self):
   s=open("app_full.py",encoding="utf-8").read()
-  for x in ["clicked_tx_","_snapshot_restored_for","_sup_map","2027.01.02-r22"]:self.assertIn(x,s)
+  for x in ["clicked_tx_","_snapshot_restored_for","_sup_map","2027.01.02-r23"]:self.assertIn(x,s)
 if __name__=="__main__":unittest.main()

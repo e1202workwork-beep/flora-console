@@ -9,7 +9,7 @@ import datetime
 import importlib as _importlib
 
 # 防混版標記: 必須同 app_full.VERSION 一致, Admin 頁逐模組檢查。
-MODULE_VERSION = "2027.01.02-r22"
+MODULE_VERSION = "2027.01.02-r23"
 DEGRADED = []  # 缺模組/函式清單; 頁面頂部顯示警告, 唔靜默降級
 
 def _imp(mod, name, fallback):

@@ -5,7 +5,7 @@ API key 存放於 Streamlit Secrets（OPENROUTER_API_KEY），不寫入程式碼
 不記錄 key、問題或資料內容。"""
 
 # 防混版標記: 必須同 app_full.VERSION 一致, Admin 頁逐模組檢查。
-MODULE_VERSION = "2027.01.02-r22"
+MODULE_VERSION = "2027.01.02-r23"
 import os
 import threading
 
@@ -618,9 +618,9 @@ def filter_contexts_for_ai(question, contexts):
     之前只遮電郵電話身份證信用卡: 銀行戶口、護照、冇冒號嘅住址、
     「陳大文電話…住將軍澳」呢類行全部漏出摘錄。"""
     try:
-        from knowledge import (is_personal_doc, is_salary_doc,
+        from knowledge import (is_code_doc, is_personal_doc, is_salary_doc,
                                looks_personal_text, mask_personal_text,
-                               personal_doc_named)
+                               personal_doc_named, strip_code_comments)
     except Exception:
         # 混版缺新函數: 保守遮蔽, 唔好原封不動送出
         def mask_personal_text(t):
@@ -630,13 +630,23 @@ def filter_contexts_for_ai(question, contexts):
                        "[電話已隱藏]", t)
             return t
         is_personal_doc = is_salary_doc = lambda d, s="": False
+        is_code_doc = lambda d, s="": str(d or "").lower().endswith(
+            (".py", ".js", ".ts", ".java", ".gs"))
+        def strip_code_comments(t):
+            import re as _r
+            return "\n".join(
+                ln for ln in str(t or "").splitlines()
+                if not _r.match(r"^\s*(?:#|//|def\s|class\s|import\s|from\s+\S+\s+import\s)", ln))
         looks_personal_text = lambda t: False
         personal_doc_named = lambda q, d: False
     out = []
     for c in contexts or []:
         doc = str(c.get("doc", "") or "")
         text = str(c.get("text", "") or "")
-        if is_salary_doc(doc):
+        if is_code_doc(doc) or is_salary_doc(doc):
+            continue
+        text = strip_code_comments(text)
+        if not text:
             continue
         if (is_personal_doc(doc) or looks_personal_text(text)) \
                 and not personal_doc_named(question, doc):
@@ -858,9 +868,10 @@ def _mask_answer(answer, question=""):
     """AI 答案最後遮蔽: 就算模型抄咗段落入面嘅個人資料出嚟,
     出街之前都要遮走 (同摘錄同一套規則)。"""
     try:
-        from knowledge import mask_personal_text
-        return strip_internal_notes(question,
-                                    mask_personal_text(str(answer or "")))
+        from knowledge import mask_personal_text, strip_code_comments
+        return strip_internal_notes(
+            question, strip_code_comments(
+                mask_personal_text(str(answer or ""))))
     except Exception:
         return str(answer or "")
 
@@ -947,6 +958,11 @@ def build_retrieval_fallback(question, contexts, lang_override=None):
     for doc, excerpt in snippets:
         if not doc:
             continue
+        try:
+            from knowledge import strip_code_comments as _scc
+            excerpt = _scc(excerpt)
+        except Exception:
+            pass
         excerpt = strip_internal_notes(question, excerpt)
         if excerpt:
             lines.append(f"【來源：{doc}】\n{excerpt}")

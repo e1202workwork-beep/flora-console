@@ -1,12 +1,4 @@
-"""完整 Streamlit 控制台 (4 個分頁) - 管理員用
-跑法: pip install -r requirements.txt; streamlit run app_full.py
-分頁:
-1. 知識搜尋與問答 (本地 FTS5, 先過濾權限, 再檢索 Top 5, 附出處)
-2. 快速入庫 (Notes / 檔案上傳, 寫入 + 索引 + 50 字摘要)
-3. Excel 搵單與 Mail Merge (篩選 -> 核對 -> 預覽 -> 批量 .docx/.zip)
-4. Confidential 驗證與存取紀錄 (Email + OTP, Audit Log)
-公開快速問答唔用呢個, 要另外用 FastAPI 輕量前台。
-"""
+"""AllDesk application."""
 import io
 import os
 import re
@@ -20,8 +12,8 @@ import streamlit as st
 import importlib as _importlib
 
 # 版本標記: 每次推送必須更新 (Admin 頁顯示, 對照部署係咪新版)。
-VERSION = "2027.01.02-r22"
-DEPLOY_MARKER = "2027-01-02 r22: 答案上方無標籤摘錄/meta行唔出"
+VERSION = "2027.01.02-r23"
+DEPLOY_MARKER = "2027-01-02 r23: code/docstring唔入知識索引/摘錄"
 
 _IMP_DEGRADED = []  # ["mod.name", ...] 混版缺模組/函式清單, Admin banner 顯示
 def _imp(mod, name, fallback):
@@ -433,7 +425,7 @@ scope_options = _imp("knowledge", "scope_options",
 scope_agg_tables = _imp("knowledge", "scope_agg_tables", lambda tables, *a, **k: [])
 agg_permission_ok = _imp("knowledge", "agg_permission_ok", _stub_false)
 def _clean_source_label(value):
-    """r18: 查詢結果顯示名淨化, 唔出內部資料夾/WhatsApp/文字來源。"""
+    """AllDesk."""
     _fn = globals().get("clean_source_label")
     if _fn is not None:
         try:
@@ -452,9 +444,16 @@ def _clean_source_label(value):
 
 
 def _clean_query_render(text):
-    """r18: 所有查詢結果渲染前最後過濾 (連快取舊答案),
-    內部資料夾/WhatsApp/文字來源一律唔出。"""
+    """AllDesk."""
     import re as _re
+    # r23: code/docstring/comment 永不渲染做查詢摘錄
+    try:
+        from knowledge import strip_code_comments as _scc
+        text = _scc(str(text or ""))
+    except Exception:
+        text = "\n".join(
+            _ln for _ln in str(text or "").splitlines()
+            if not _re.match(r"^\s*(?:#|//|def\s|class\s|import\s|from\s+\S+\s+import\s)", _ln))
     # r21: app 層先獨立移除授權說明行 (唔靠 llm_qa 版本, 防混版漏出),
     # 之後先交 llm_qa 過濾, 最後再行一次本地過濾。冇替代文字。
     def _local_strip(_t):
@@ -519,10 +518,7 @@ def _clean_query_render(text):
 
 
 def _local_retrieval_fallback(question, contexts, lang_override=None):
-    """AI 失敗/模組混版時嘅 app 層降級: 只出相關檢索原文片段+出處。
-    優先用 llm_qa.build_retrieval_fallback (個人資料遮蔽+相關性過濾+
-    冇答案明講冇); 模組缺失嗰陣用下面保守版, 都唔可以原封不動
-    倒頭 5 段原文出嚟 (之前個人文件/無關文件會直接漏出)。"""
+    """AllDesk."""
     _delegate = globals().get("build_retrieval_fallback")
     if _delegate is not None and _delegate is not _local_retrieval_fallback:
         try:
@@ -551,6 +547,14 @@ def _local_retrieval_fallback(question, contexts, lang_override=None):
         doc = str((c or {}).get("doc") or "").strip().replace("\\", "/").rsplit("/", 1)[-1]
         doc = _re.sub(r"whats\s*app|confidential|shared|folder|資料夾|文件夾|檔案夾|文字來源|訊息來源|內部(?:溝通|通訊|訊息|備註|文字|來源)?",
                       " ", doc, flags=_re.I).strip(" -–—/|:：")
+        try:
+            from knowledge import is_code_doc as _icd, strip_code_comments as _scc2
+            if _icd(doc):
+                continue
+            text = _scc2(text)
+        except Exception:
+            if doc.lower().endswith((".py", ".js", ".ts", ".java", ".gs")):
+                continue
         if not text or any(k in doc.lower() for k in _personal_doc):
             continue
         if _terms and not any(t in (doc + " " + text).lower()
@@ -637,8 +641,7 @@ def _sens_fallback(q):
 sensitive_refusal = _imp("knowledge", "sensitive_refusal", _sens_fallback)
 def _permission_refusal_fallback(question, tables, allowed_depts,
                                  table_dept, privileged=False):
-    """knowledge 舊版缺 permission_refusal 時嘅 app 層權限閘:
-    敏感/薪金/部門數字問題喺檢索同 AI 之前明確拒絕, 唔經 AI。"""
+    """AllDesk."""
     _sens = _sens_fallback(question)
     if _sens:
         return _sens
@@ -1178,11 +1181,7 @@ elif st.session_state.get("session_token"):
         st.divider()
 
 def ensure_seed_knowledge():
-    """開 app 自動入庫: 逐份檢查 knowledge_docs/ 嘅文件, 未入庫先入庫。
-    舊版只係睇「退貨」搵唔搵到, 庫入面有舊文件就以為入晒, 新加嘅文件永遠唔會入庫 —
-    呢個就係「搭建」喺 live app 搵唔到嘅原因。
-    每個 session 只檢查一次, 避免 Streamlit 每次 rerun 都重寫索引。
-    正式用時換成你 Drive Shared 嘅文件, Confidential 文件唔會喺呢度自動入庫。"""
+    """AllDesk."""
     if st.session_state.get("seeded_knowledge"):
         return
     st.session_state.seeded_knowledge = True
@@ -1214,6 +1213,12 @@ def ensure_seed_knowledge():
             fpath = os.path.join(KNOWLEDGE_DOCS_DIR, fname)
             with open(fpath, encoding="utf-8") as f:
                 content = f.read()
+            try:
+                from knowledge import is_code_doc as _icd_seed
+                if _icd_seed(fname):
+                    continue
+            except Exception:
+                pass
             digest = "seed:" + hashlib.md5(content.encode("utf-8")).hexdigest()
             if existing.get(fname) == digest:
                 continue
@@ -1224,8 +1229,7 @@ def ensure_seed_knowledge():
 
 @st.cache_data(ttl=600)
 def fetch_knowledge_from_drive():
-    """由 Google Drive flora_knowledge folder 拎最新知識檔, 寫入本地 knowledge_docs。
-    之後同步唔使再推 GitHub, 唔使批准。失敗就用 repo 入面嘅舊版。"""
+    """AllDesk."""
     try:
         import requests as _rq
         from drive_upload import _secret
@@ -1257,10 +1261,7 @@ _WS_VERSION = {}  # 表名 -> 版本號, save 即 bump, session 比對失效
 _WS_SAVED_AT = {}
 
 def _bump_ws_version(name, own_save=False):
-    """表一改（開單/刪單/改單/收款… save_worksheet）即 bump 版本:
-    查詢快取鍵跟版本變，舊答案即刻失效；同時清走 session AI
-    答案快取，唔好開完單仲答舊數。own_save=自己 session 儲存，
-    session 表版本跟返新版，唔好俾版本檢查當舊表清走啱啱開嘅單。"""
+    """AllDesk."""
     _WS_VERSION[name] = _WS_VERSION.get(name, 0) + 1
     _WS_SAVED_AT[name] = _time.time()
     # 訂單/收款一改（開單/改單/刪單/新增或刪除收款/待確認配對），
@@ -1673,7 +1674,7 @@ fetch_knowledge_from_drive()
 ensure_seed_knowledge()
 
 def granted_folders():
-    """已驗證 session 有權嘅 Confidential folder, 例如 confidential/whatsapp。"""
+    """AllDesk."""
     if not st.session_state.session_token:
         return []
     chk = check_session(st.session_state.session_token)
@@ -1703,9 +1704,7 @@ def is_unlocked(folder=None):
 
 @st.cache_data(ttl=600)
 def fetch_confidential_knowledge(folder):
-    """拎一個 Confidential folder 嘅 txt/md。只可以喺確認 session 有呢個
-    folder 權之後先叫; 內容唔寫入 knowledge_docs (嗰度會當 Shared 入庫),
-    只入索引做嗰個 folder 嘅 level, 未授權嘅 session 完全搜尋唔到。"""
+    """AllDesk."""
     try:
         import requests as _rq
         from drive_upload import _secret
@@ -1725,11 +1724,20 @@ def fetch_confidential_knowledge(folder):
 def confidential_contexts():
     if _demo_mode():
         return []
-    """已授權 Confidential 文件嘅相關段落來源 (r18 行為)。"""
     contexts = []
     for folder in granted_folders():
         for name, text in sorted(fetch_confidential_knowledge(folder).items()):
-            label = name  # 唔將內部資料夾名放入查詢上下文/來源標籤
+            try:
+                from knowledge import is_code_doc as _icd, strip_code_comments as _scc
+                if _icd(name):
+                    continue
+                text = _scc(text)
+            except Exception:
+                if name.lower().endswith((".py", ".js", ".ts", ".java", ".gs")):
+                    continue
+            if not text:
+                continue
+            label = name
             text = text[:min(len(text), 120000)]
             _parts = [text[i:i + 12000]
                       for i in range(0, len(text), 12000)] or [""]
@@ -1744,8 +1752,7 @@ TRAINING_FILE = os.path.join(BASE, "knowledge_docs", "Raw_Space_Contractor_Train
 
 
 def search_index_entries(q):
-    """先查 2nd_Brain_Master 索引: 每條得日期 / 來源 / 主旨 / 摘要, 唔含內文。
-    問到先拎詳細內容, 唔係每次問都讀成份文件。"""
+    """AllDesk."""
     entries = all_index_entries()
     if not entries:
         return []
@@ -1794,7 +1801,7 @@ def all_index_entries():
 
 
 def format_index_entry(entry):
-    """索引條目排版: 第一行做標題, 【欄位】逐行列, 易讀好多。"""
+    """AllDesk."""
     lines = [ln.strip() for ln in entry.splitlines() if ln.strip()]
     if not lines:
         return entry
@@ -1832,8 +1839,7 @@ def _all_full_entries():
 
 
 def get_detail_for_entry(entry_text):
-    """俾晒成個內容 (Flora 決定唔使解鎖): 用索引條目標題喺全文檔搵返嗰條,
-    成條俾晒; 訓練 PDF 嗰條俾抽出文字頭 3000 字。"""
+    """AllDesk."""
     if "Raw Space Contractor Training" in entry_text and os.path.exists(TRAINING_FILE):
         with open(TRAINING_FILE, encoding="utf-8") as f:
             return f.read()[:3000] + "\n\n…（詳細內容在 Drive 原件，呢度先顯示頭 3000 字）"
@@ -1854,8 +1860,7 @@ def get_detail_for_entry(entry_text):
 
 
 def search_orders_for_query(q):
-    """「查詢」頁同時搜訂單: 單號 (如 ORD-1001)、客戶名或 Email 有對上就回傳嗰幾行。
-    訂單檔係 Shared 示範檔, 唔涉及 Confidential 解鎖。"""
+    """AllDesk."""
     if "orders_df" in st.session_state and not st.session_state.orders_df.empty:
         df = st.session_state.orders_df
     elif not os.path.exists(SAMPLE_EXCEL):
@@ -2848,8 +2853,16 @@ if _show(1):
                         continue
                     path = os.path.join("knowledge_docs", fn)
                     if os.path.getsize(path) <= 20000:
+                        try:
+                            from knowledge import is_code_doc as _icd_sf, strip_code_comments as _scc_sf
+                            if _icd_sf(fn):
+                                continue
+                        except Exception:
+                            _scc_sf = lambda t: t
                         with open(path, encoding="utf-8", errors="ignore") as f:
-                            small_files.append({"doc": fn, "text": f.read()})
+                            _txt = _scc_sf(f.read())
+                        if _txt:
+                            small_files.append({"doc": fn, "text": _txt})
             except Exception:
                 pass
             if _sf_sig and small_files:
@@ -2870,6 +2883,15 @@ if _show(1):
                 contexts.append(c)
                 if len(contexts) >= 8:
                     break
+            try:
+                from knowledge import is_code_doc as _icd_ctx, strip_code_comments as _scc_ctx
+                contexts = [{"doc": c.get("doc", ""), "text": _scc_ctx(c.get("text", ""))}
+                            for c in contexts if not _icd_ctx(c.get("doc", ""))]
+                contexts = [c for c in contexts if c["text"]]
+            except Exception:
+                contexts = [c for c in contexts
+                            if not str(c.get("doc", "")).lower().endswith(
+                                (".py", ".js", ".ts", ".java", ".gs"))]
             contexts = contexts[:8]
             _resolved_ctx = st.session_state.get("qa_resolved") or {}
             if q != q_input and _resolved_ctx.get("choice"):

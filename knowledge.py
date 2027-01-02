@@ -5,7 +5,7 @@ Confidential 內容有獨立 level 欄位, 搜尋前先按權限過濾, 未解�
 """
 
 # 防混版標記: 必須同 app_full.VERSION 一致, Admin 頁逐模組檢查。
-MODULE_VERSION = "2027.01.02-r22"
+MODULE_VERSION = "2027.01.02-r23"
 import os
 import re
 import sqlite3
@@ -745,6 +745,73 @@ def needs_two_stage(scope, question, candidates, confidence="medium",
     return confidence == "low"
 
 
+
+# r23: code/docstring/comments are not knowledge content.
+_CODE_EXTS = (".py", ".pyw", ".js", ".jsx", ".ts", ".tsx", ".java",
+              ".c", ".h", ".cpp", ".hpp", ".cs", ".go", ".rb", ".php",
+              ".swift", ".kt", ".scala", ".sh", ".bash", ".zsh", ".ps1",
+              ".bat", ".cmd", ".sql", ".html", ".htm", ".css", ".scss")
+_CODE_BASENAMES = {
+    "app_full", "app", "llm_qa", "knowledge", "capture", "auth",
+    "access_settings", "aggregate_tools", "approval_tools",
+    "browser_session", "company_config", "dashboard_tools",
+    "finance_tools", "order_lines", "org_tools", "package_settings",
+    "payment_tools", "workflow_tools", "workflow_ui", "drive_upload",
+    "otp_sender", "sales_docs", "i18n", "requirements", "render",
+    "dockerfile", "code.gs",
+}
+_CODE_LINE = re.compile(
+    r"^\s*(?:#|//|/\*|\*/?\s|<!--|def\s+\w+\s*\(|class\s+\w+|"
+    r"(?:async\s+)?def\s|import\s+[\w.]+|from\s+[\w.]+\s+import\s|"
+    r"return\b|if\s+.*:\s*$|elif\s+.*:\s*$|else\s*:\s*$|"
+    r"for\s+.*:\s*$|while\s+.*:\s*$|try\s*:\s*$|except\b.*:\s*$|"
+    r"with\s+.*:\s*$|@\w+(?:\.\w+)*(?:\(.*\))?\s*$|"
+    r"[A-Za-z_]\w*(?:\.\w+)*\s*(?:=|\+=|-=)\s*.+|"
+    r"(?:st|self|conn|cur|os|re|json)\.\w+\(.*\)\s*$)")
+_TRIPLE = re.compile(r"^\s*(?:[rubfRUBF]{0,2})(" + chr(34)*3 + "|" + chr(39)*3 + ")")
+
+def is_code_doc(doc_name, source=""):
+    name = str(doc_name or "").strip().replace("\\", "/").lower()
+    base = name.rsplit("/", 1)[-1]
+    stem = re.sub(r"\.(?:txt|md|markdown)$", "", base)
+    if base.endswith(_CODE_EXTS) or stem in _CODE_BASENAMES:
+        return True
+    if re.search(r"(?:^|/)(?:app_full|llm_qa|knowledge|capture)(?:\.|$)", name):
+        return True
+    src = str(source or "").lower()
+    return bool(re.search(r"\.(?:py|js|ts|java|gs)(?:\b|[:/])", src))
+
+def strip_code_comments(text):
+    out, in_triple = [], None
+    for line in str(text or "").splitlines():
+        stripped = line.strip()
+        if in_triple:
+            if in_triple in line:
+                in_triple = None
+            continue
+        m = _TRIPLE.match(line)
+        if m:
+            marker = m.group(1)
+            if marker not in line[m.end():]:
+                in_triple = marker
+            continue
+        if stripped.startswith(("```", "~~~")):
+            in_triple = stripped[:3]
+            continue
+        if _CODE_LINE.match(line):
+            continue
+        if " #" in line:
+            line = re.sub(r"\s+#\s+.*$", "", line)
+        if line.strip():
+            out.append(line.rstrip())
+    return "\n".join(out).strip()
+
+def sanitize_knowledge_text(doc_name, text, source=""):
+    if is_code_doc(doc_name, source):
+        return ""
+    return strip_code_comments(text)
+
+
 def chunk_text(text, size=CHUNK_SIZE, overlap=CHUNK_OVERLAP):
     # 保留換行: WhatsApp 對話逐行入索引, 唔好壓成一串冇段落。
     text = re.sub(r"[ \t]+", " ", text or "").strip()
@@ -832,12 +899,18 @@ def make_summary(text, length=50):
 def index_text(doc_name, text, level="Shared", source="manual", db_path=DB_PATH,
                category=None):
     """level: Shared 或 Confidential。category 唔俾就按檔名/來源推斷。"""
+    text = sanitize_knowledge_text(doc_name, text, source)
     conn = init_db(db_path)
     conn.execute("DELETE FROM chunks WHERE doc_name=?", (doc_name,))
     conn.execute("DELETE FROM chunks_fast WHERE doc_name=?", (doc_name,))
     conn.execute("INSERT OR REPLACE INTO docs VALUES (?,?,?,?)",
                  (doc_name, level, source,
                   category or classify_doc(doc_name, source)))
+    if not text:
+        conn.execute("DELETE FROM docs WHERE doc_name=?", (doc_name,))
+        conn.commit(); conn.close()
+        _SEARCH_CACHE.clear(); _TITLE_DOCS.clear(); _ENSURED.clear()
+        return 0
     for chunk in chunk_text(text):
         conn.execute("INSERT INTO chunks(doc_name, level, chunk_text, summary) VALUES (?,?,?,?)",
                      (doc_name, level, chunk, make_summary(chunk)))
@@ -888,6 +961,9 @@ def list_knowledge_entries(db_path=DB_PATH, allowed_levels=("Shared",),
         conn.close()
     out = []
     for doc, level, n_chunks, summary in rows:
+        if is_code_doc(doc):
+            continue
+        summary = strip_code_comments(summary or "")
         if not doc_visible_to(doc, allowed_depts or [],
                               privileged=privileged):
             continue
@@ -1166,6 +1242,16 @@ def search(query, allowed_levels=("Shared",), top_n=5, db_path=DB_PATH,
             _cat = {}
         rows = [r for r in rows
                 if (_cat.get(r[0]) or classify_doc(r[0])) == scope]
+    _clean_rows = []
+    for _r in rows:
+        if is_code_doc(_r[0]):
+            continue
+        _txt = strip_code_comments(_r[2])
+        if not _txt:
+            continue
+        _clean_rows.append((_r[0], _r[1], _txt,
+                            strip_code_comments(_r[3] or "")) + tuple(_r[4:]))
+    rows = _clean_rows
     _exact_terms = [t.lower() for t in simp_terms]
     _syn_terms = [t.lower() for t in extra_terms]
     # 屬性意圖加分: 問日期/地點/費用/地址/付款/流程嗰陣, 段落真係有
