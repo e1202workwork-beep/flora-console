@@ -1,11 +1,13 @@
-"""AI 問答：只把最相關的檢索段落連同問題送往模型，不傳送整份文件。
+"""AI 問答：一般文件只送最相關檢索段落；用戶已授權 folder 嘅全文
+（authorized_full）成段分段送模型，唔俾關鍵字/字數預算截斷，
+WhatsApp 對話要睇晒成段先俾意見。來源標籤只喺答案渲染時移除。
 只使用 OpenRouter 免費型號，並以零保留及不收集資料的私隱路由呼叫；
 API key 存放於 Streamlit Secrets（OPENROUTER_API_KEY），不寫入程式碼。
 生成失敗時降級呈列檢索原文，失敗分類記錄於 LAST_LLM_FAILURE 及日誌，
 不記錄 key、問題或資料內容。"""
 
 # 防混版標記: 必須同 app_full.VERSION 一致, Admin 頁逐模組檢查。
-MODULE_VERSION = "2027.01.02-r18"
+MODULE_VERSION = "2027.01.02-r19"
 import os
 import threading
 
@@ -604,13 +606,21 @@ def filter_contexts_for_ai(question, contexts):
         text = str(c.get("text", "") or "")
         if is_salary_doc(doc):
             continue
-        if (is_personal_doc(doc) or looks_personal_text(text)) \
+        if not c.get("authorized_full") and \
+                (is_personal_doc(doc) or looks_personal_text(text)) \
                 and not personal_doc_named(question, doc):
             continue
         nc = dict(c)
         nc["doc"] = clean_source_label(doc)
-        nc["text"] = strip_internal_notes(question,
-                                          mask_personal_text(text))
+        if c.get("authorized_full"):
+            # r19 Eric 授權: folder 全文成段俾 AI。對話內容入面提到
+            # WhatsApp/folder 係內容本身, 唔可以當內部註刪走, 否則
+            # 成段對話俾唔到意見。個人資料照遮蔽; 來源標籤只喺
+            # 答案渲染 (_mask_answer) 移除, 唔喺送 AI 前刪內容。
+            nc["text"] = mask_personal_text(text)
+        else:
+            nc["text"] = strip_internal_notes(question,
+                                              mask_personal_text(text))
         if nc["text"]:
             out.append(nc)
     return out
@@ -743,6 +753,14 @@ def rank_contexts(question, contexts, limit=8):
     列清單/逐項問題保留全部 (條目本身就係答案, 關鍵字未必對中)。
     之前降級原文照單全收頭 3 段: 問退款會出茶水間通告。"""
     contexts = filter_contexts_for_ai(question, contexts)
+    # r19: 授權全文全部保留、按原序, 唔經關鍵字相關性/limit 截斷。
+    # 後段冇關鍵字都係對話脈絡, 刪走就俾唔到成段意見。
+    _authorized = [c for c in contexts if c.get("authorized_full")]
+    if _authorized:
+        _authorized.sort(key=lambda c: (str(c.get("doc", "")),
+                                        c.get("seq", 0)))
+        contexts = [c for c in contexts
+                    if not c.get("authorized_full")]
     q = str(question or "")
     enum = any(k in q for k in ("全部", "所有", "逐項", "列出",
                                 "list all", "every")) or \
@@ -788,7 +806,7 @@ def rank_contexts(question, contexts, limit=8):
         if keep:
             scored.append((-rel, i, c))
     scored.sort(key=lambda x: (x[0], x[1]))
-    return [c for _r, _i, c in scored[:limit]]
+    return _authorized + [c for _r, _i, c in scored[:limit]]
 
 
 def _excerpt_window(question, text, width=600):
@@ -846,6 +864,15 @@ def _build_prompt(question, contexts, lang_override=None):
     contexts = rank_contexts(question, contexts, limit=8)
     parts, budget = [], 9000
     for c in contexts:
+        if c.get("authorized_full"):
+            # 授權全文: 原文照送, 唔摘窗口、唔扣一般預算、唔截斷。
+            # 太長嗰陣 ask_llm 會分段逐段送再綜合, 唔喺呢度斬尾。
+            _seq = c.get("seq")
+            _part = f" 第{_seq + 1}段" if isinstance(_seq, int) else ""
+            parts.append(
+                f"【文件: {clean_source_label(c.get('doc', ''))}{_part}】\n"
+                + str(c.get("text", "")))
+            continue
         if budget <= 0:
             break
         text = _excerpt_window(question, str(c.get("text", "")),
@@ -870,7 +897,7 @@ def build_retrieval_fallback(question, contexts, lang_override=None):
     english = lang == "English"
     # 只出相關段落 (個人資料已遮蔽/剔走), 摘錄圍繞相關詞;
     # 冇相關段落就一句明講冇, 唔好拎唔相關原文充數。
-    contexts = rank_contexts(question, contexts, limit=3)
+    contexts = rank_contexts(question, contexts, limit=3)[:3]
     import re as _re
     snippets = [(clean_source_label(c.get("doc", "")),
                  _re.sub(r"(?:[A-Za-z]:\\[^\s，。；：、]+|/(?:home|workspace|tmp|var|opt|Users)/[^\s，。；：、]+|(?:knowledge_docs|workspace)/[^\s，。；：、]+)", "", _excerpt_window(question, c.get("text", ""))))
@@ -1001,6 +1028,65 @@ def _answer_cache_key(question, contexts, lang_override):
     return h.hexdigest()
 
 
+_AUTHORIZED_SEGMENT_CHARS = 12000
+_AUTHORIZED_SINGLE_CALL_CHARS = 24000
+
+
+def _authorized_batches(question, contexts):
+    """授權全文切成每批 <=12000 字, 按文件/原序, 一字不漏。
+    回傳 (batches, total_chars); batches 每項係 context list。"""
+    authorized = [c for c in rank_contexts(question, contexts, limit=0)
+                  if c.get("authorized_full")]
+    batches, batch, size, total = [], [], 0, 0
+    for c in authorized:
+        text = str(c.get("text", ""))
+        total += len(text)
+        for i in range(0, len(text), _AUTHORIZED_SEGMENT_CHARS):
+            piece = dict(c)
+            piece["text"] = text[i:i + _AUTHORIZED_SEGMENT_CHARS]
+            if batch and size + len(piece["text"]) > \
+                    _AUTHORIZED_SEGMENT_CHARS:
+                batches.append(batch)
+                batch, size = [], 0
+            batch.append(piece)
+            size += len(piece["text"])
+    if batch:
+        batches.append(batch)
+    return batches, total
+
+
+def _ask_authorized_segmented(question, contexts, key, lang_override=None):
+    """授權全文太長唔可以塞一次/截斷: 分段俾 AI 逐段睇晒抽脈絡,
+    最後綜合一段答。回傳 None = 唔使分段行正常路; "" = 分段失敗
+    (唔好用截斷片段扮睇晒全文); 其他 = 最終答案。"""
+    batches, total = _authorized_batches(question, contexts)
+    if not batches or total <= _AUTHORIZED_SINGLE_CALL_CHARS:
+        return None
+    notes = []
+    for i, batch in enumerate(batches, 1):
+        seg_q = (
+            f"呢係用戶授權文件全文嘅第 {i}/{len(batches)} 段。"
+            f"原問題: {question}\n"
+            "請睇晒呢一段, 只抽同原問題有關嘅事實、對話脈絡、"
+            "語氣/態度轉折、承諾同未解決事項, 保留人名、日期同"
+            "關鍵原話重點; 呢段冇相關內容就寫「呢段冇相關內容」。"
+            "唔好俾最終意見, 唔好提文件來源/資料夾。")
+        note, _err = _ask_openrouter(
+            _build_prompt(seg_q, batch, lang_override), key)
+        if not note:
+            return ""
+        notes.append(f"第{i}段筆記:\n{note}")
+    final_q = (
+        f"{question}\n\n以下係授權全文逐段睇晒之後嘅分段筆記"
+        f"(共 {len(batches)} 段, 全文 {total} 字, 冇截斷)。"
+        "請綜合全部段落脈絡先俾答案/意見, 唔好淨靠單一段落,"
+        "唔好提文件來源/資料夾/對話平台名稱。")
+    note_ctx = [{"doc": "分段筆記", "text": "\n\n".join(notes)}]
+    answer, _err = _ask_openrouter(
+        _build_prompt(final_q, note_ctx, lang_override), key)
+    return answer or ""
+
+
 def ask_llm(question, contexts, api_key=None, lang_override=None):
     """question: 用戶問題；contexts: [{'doc': 名, 'text': 段落}, ...]。
     成功回傳 (AI 答案, None)。生成失敗時回傳 (檢索原文降級回覆, None)，
@@ -1017,9 +1103,16 @@ def ask_llm(question, contexts, api_key=None, lang_override=None):
     if hit and _time.monotonic() - hit[0] < _ANSWER_CACHE_TTL:
         _CALL_STATS["answer_cache_hits"] += 1
         return hit[1], None
-    prompt = _build_prompt(question, contexts, lang_override)
     key = api_key or get_api_key()
-    answer, _error = _ask_openrouter(prompt, key)
+    # r19: 授權全文長過單次上限就分段送, 唔截斷、唔淨靠關鍵字段落。
+    answer = _ask_authorized_segmented(question, contexts, key,
+                                       lang_override)
+    if answer == "":
+        _CALL_STATS["knowledge_failures"] += 1
+        return _PROFESSIONAL_ERROR, None
+    if answer is None:
+        prompt = _build_prompt(question, contexts, lang_override)
+        answer, _error = _ask_openrouter(prompt, key)
     if answer and parse_clarification(answer) \
             and _direct_intent(question):
         # 地址/付款/流程/單一文件唔應該彈候選: 重問一次要直接答
@@ -1129,7 +1222,9 @@ def ask_llm_stream(question, contexts, api_key=None, lang_override=None):
         _CALL_STATS["answer_cache_hits"] += 1
         yield hit[1]
         return
-    if _direct_intent(question):
+    if _direct_intent(question) or any(
+            c.get("authorized_full") for c in contexts or []):
+        # 授權全文要成段/分段睇晒先答, 串流單次 prompt 會截斷, 轉非串流。
         answer, _err = ask_llm(question, contexts, api_key=api_key,
                                lang_override=lang_override)
         yield answer

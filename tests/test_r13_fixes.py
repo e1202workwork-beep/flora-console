@@ -21,5 +21,5 @@ class R13(unittest.TestCase):
    self.assertIn(x,self.s)
  def test_supplier_delete_dropdown(self):
   self.assertIn('_d != "Procurement" or c in _cols',self.s)
- def test_version(self): self.assertIn('2027.01.02-r18',self.s)
+ def test_version(self): self.assertIn('2027.01.02-r19',self.s)
 if __name__=='__main__':unittest.main()

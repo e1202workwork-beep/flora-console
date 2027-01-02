@@ -20,8 +20,8 @@ import streamlit as st
 import importlib as _importlib
 
 # 版本標記: 每次推送必須更新 (Admin 頁顯示, 對照部署係咪新版)。
-VERSION = "2027.01.02-r18"
-DEPLOY_MARKER = "2027-01-02 r18: 查詢結果唔出內部資料夾/WhatsApp文字來源"
+VERSION = "2027.01.02-r19"
+DEPLOY_MARKER = "2027-01-02 r19: 授權folder全文分段俾AI同時入索引, 渲染唔出內部來源"
 
 _IMP_DEGRADED = []  # ["mod.name", ...] 混版缺模組/函式清單, Admin banner 顯示
 def _imp(mod, name, fallback):
@@ -1685,14 +1685,25 @@ def confidential_contexts():
     contexts = []
     for folder in granted_folders():
         for name, text in sorted(fetch_confidential_knowledge(folder).items()):
-            _h = hash((folder, name, len(text), text[:200]))
+            # 全文 hash: 尾段改咗都要重新入索引, 唔好淨睇頭 200 字。
+            import hashlib as _hl_conf
+            _h = _hl_conf.sha256(
+                (folder + "\0" + name + "\0" + text).encode("utf-8")
+            ).hexdigest()
             _seen = st.session_state.setdefault("_conf_indexed", set())
             if _h not in _seen:
+                # 同時入索引: 全文逐段入庫, 尾段關鍵字都搜尋得到。
                 index_text(name, text, level=folder, source="drive:" + folder)
                 _seen.add(_h)
-            label = name  # r18: 唔將內部資料夾名放入查詢上下文/來源標籤
-            for i in range(0, min(len(text), 120000), 12000):
-                contexts.append({"doc": label, "text": text[i:i + 12000]})
+            label = name  # 唔將內部資料夾名放入查詢上下文/來源標籤
+            # 全文分段, 冇總字數上限: 之前 120000 字斬尾, 長對話尾段
+            # 永遠入唔到 AI。authorized_full 令 llm_qa 成段保留/分段送。
+            _parts = [text[i:i + 12000]
+                      for i in range(0, len(text), 12000)] or [""]
+            for _seq, _part in enumerate(_parts):
+                contexts.append({"doc": label, "text": _part,
+                                 "authorized_full": True,
+                                 "seq": _seq, "parts": len(_parts)})
     return contexts
 
 
@@ -2778,10 +2789,18 @@ if _show(1):
             contexts += [{"doc": "知識文件",
                           "text": get_detail_for_entry(hit["entry"])}
                          for hit in index_hits[:3]]
-            # Confidential: 只送對中段落 (WhatsApp 逐項問題送多啲)
-            _conf = sorted((c for c in conf_contexts if _rel(c) > 0),
-                           key=_rel, reverse=True)
-            contexts += _conf[:8 if _enum else 4]
+            # 授權 folder 全文: 對中邊份文件就成份分段送晒, 唔淨拎
+            # 關鍵字段落 (WhatsApp 對話要成段睇先俾到意見)。
+            # 問意見/對話但冇關鍵字對中: 授權全文照送, 分段俾 AI。
+            _conf_docs = {c["doc"] for c in conf_contexts if _rel(c) > 0}
+            _opinion_q = any(k in search_q for k in (
+                "意見", "點睇", "點看", "成段", "全文", "對話",
+                "傾成點", "關係點", "應唔應該", "好唔好"))
+            if _conf_docs:
+                contexts += [c for c in conf_contexts
+                             if c["doc"] in _conf_docs]
+            elif _opinion_q and conf_contexts:
+                contexts += list(conf_contexts)
             # 細檔案/摘要: 只送對中嘅, 摘要有原文就唔重複
             _sf_sig = None
             try:
@@ -2823,9 +2842,14 @@ if _show(1):
                         c["doc"].replace("_Summary.txt", "") in _orig_docs:
                     continue
                 contexts.append(c)
-                if len(contexts) >= 8:
+                if len([x for x in contexts
+                        if not x.get("authorized_full")]) >= 8:
                     break
-            contexts = contexts[:8]
+            # 一般段落上限 8; 授權全文段落全部保留, 唔俾上限斬尾。
+            _auth_ctx = [c for c in contexts if c.get("authorized_full")]
+            _other_ctx = [c for c in contexts
+                          if not c.get("authorized_full")][:8]
+            contexts = _auth_ctx + _other_ctx
             _resolved_ctx = st.session_state.get("qa_resolved") or {}
             if q != q_input and _resolved_ctx.get("choice"):
                 # 揀咗邊個, 提到嗰個名嘅段落排先 (全部照送, 唔減完整性),
