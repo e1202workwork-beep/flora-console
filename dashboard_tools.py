@@ -11,7 +11,7 @@ KPI 卡、近12月趨勢、應收賬齡、Top 客戶、逾期清單、支出分�
 唔好列表/報表出 0 但剩餘金額又有數。
 """
 
-MODULE_VERSION = "2027.01.02-r23"
+MODULE_VERSION = "2027.01.02-r24"
 REPORT_BASIS = ("口徑：開單按發票日期計發票總額；已收款按每筆收款日期；"
                 "支出按 Finance 報表日期；收款率係累計已收÷累計開單；"
                 "逾期係未付清且過付款到期日（冇到期日按開單＋30日）。")
@@ -39,13 +39,24 @@ _DATE = re.compile(r"^(\d{4})[-/](\d{1,2})[-/](\d{1,2})")
 
 
 def _date(v):
-    m = _DATE.match(_s(v))
-    if not m:
-        return None
-    try:
-        return datetime.date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
-    except ValueError:
-        return None
+    txt = _s(v)
+    m = _DATE.match(txt)
+    if m:
+        try:
+            return datetime.date(int(m.group(1)), int(m.group(2)),
+                                 int(m.group(3)))
+        except ValueError:
+            return None
+    m = re.match(r"^(\d{1,2})/(\d{1,2})/(\d{4})", txt)
+    if m:
+        a, b, y = int(m.group(1)), int(m.group(2)), int(m.group(3))
+        # 畫面斜線日期月/日/年; 首段>12 先係日/月/年
+        mo, d = (a, b) if a <= 12 else (b, a)
+        try:
+            return datetime.date(y, mo, d)
+        except ValueError:
+            return None
+    return None
 
 
 def _rows(df):
@@ -313,4 +324,20 @@ def filter_demo_tables(tables, include_demo=False):
         keep=[not is_demo_row(r) for r in df.to_dict("records")]
         excluded += keep.count(False)
         out[name]=df[keep].reset_index(drop=True) if hasattr(df,"iloc") else df
+    return out, excluded
+
+
+def wants_demo_query(question):
+    return bool(re.search(r"\bDEMO\b|示範|示范", str(question or ""), re.I))
+
+
+def filter_demo_records(tables, include_demo=False):
+    """查詢用 records 版: 預設剔 DEMO/示範行同總覽一致。"""
+    if include_demo:
+        return dict(tables or {}), 0
+    out, excluded = {}, 0
+    for name, rows in (tables or {}).items():
+        kept = [r for r in (rows or []) if not is_demo_row(r)]
+        excluded += len(rows or []) - len(kept)
+        out[name] = kept
     return out, excluded

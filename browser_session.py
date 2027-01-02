@@ -20,7 +20,7 @@ OTP 登入, 唔會鎖死用戶, 唔出任何技術警告。
 import json
 from urllib.parse import unquote
 
-MODULE_VERSION = "2027.01.02-r23"
+MODULE_VERSION = "2027.01.02-r24"
 COOKIE_NAME = "alldesk_session"
 COOKIE_NAME_PARTITIONED = "alldesk_session_p"
 COOKIE_NAMES = (COOKIE_NAME, COOKIE_NAME_PARTITIONED)

@@ -49,7 +49,7 @@ class VersionMarkerTest(unittest.TestCase):
         # 同 app VERSION 一致, 唔准得個別模組標記。
         import importlib
         v = _app_version()
-        self.assertEqual(v, "2027.01.02-r23")
+        self.assertEqual(v, "2027.01.02-r24")
         for name in ("order_lines", "payment_tools", "finance_tools",
                      "aggregate_tools", "workflow_tools", "workflow_ui",
                      "approval_tools", "access_settings", "company_config",
@@ -64,12 +64,12 @@ class VersionMarkerTest(unittest.TestCase):
         marker = next(n.value.value for n in tree.body
                       if isinstance(n, ast.Assign)
                       and getattr(n.targets[0], "id", "") == "DEPLOY_MARKER")
-        self.assertIn("2027-01-02 r23", marker)
+        self.assertIn("2027-01-02 r24", marker)
         self.assertNotIn("r6", marker)
         with open(os.path.join(ROOT, "requirements.txt"),
                   encoding="utf-8") as f:
             req = f.read()
-        self.assertIn("# r23 redeploy marker 2027-01-02", req)
+        self.assertIn("# r24 redeploy marker 2027-01-02", req)
         self.assertNotIn("r4 redeploy marker", req)
 
     def test_query_pipeline_path2_wiring(self):

@@ -12,8 +12,8 @@ import streamlit as st
 import importlib as _importlib
 
 # 版本標記: 每次推送必須更新 (Admin 頁顯示, 對照部署係咪新版)。
-VERSION = "2027.01.02-r23"
-DEPLOY_MARKER = "2027-01-02 r23: code/docstring唔入知識索引/摘錄"
+VERSION = "2027.01.02-r24"
+DEPLOY_MARKER = "2027-01-02 r24: code/docstring唔入知識索引/摘錄"
 
 _IMP_DEGRADED = []  # ["mod.name", ...] 混版缺模組/函式清單, Admin banner 顯示
 def _imp(mod, name, fallback):
@@ -205,6 +205,7 @@ _FALLBACKS = {
     ("aggregate_tools", "looks_like_numeric_query"): lambda q: False,
     ("aggregate_tools", "answer_query_with_ai_fallback"): lambda *a, **k: None,
     ("aggregate_tools", "is_bare_name_query"): lambda q: False,
+    ("aggregate_tools", "clean_answer_text"): lambda x=None, *a, **k: x or "",
     ("workflow_ui", "sidebar_alerts"): lambda ctx: None,
     ("workflow_ui", "load_sheet"): lambda ctx, name: None,
     ("workflow_ui", "_rows"): lambda df: [],
@@ -488,6 +489,14 @@ def _clean_query_render(text):
         except Exception:
             pass
     text = _local_strip(text)
+    try:
+        _cat = _fn("aggregate_tools", "clean_answer_text")
+        text = _cat(text)
+    except Exception:
+        text = _re.sub(r"CRM\+Sales[^，。；）)]*", "客戶資料同訂單紀錄",
+                       text, flags=_re.I)
+        text = _re.sub(r"[，；、]?直接計算[，、]?唔經 AI", "", text)
+        text = text.replace("訂單表直接計算", "按訂單紀錄計算")
     out = []
     for line in str(text or "").splitlines():
         segs = _re.findall(r"[^。；;，,\n]+[。；;，,]?", line)
@@ -1208,7 +1217,7 @@ def ensure_seed_knowledge():
                 conn.close()
         import hashlib
         for fname in sorted(os.listdir(KNOWLEDGE_DOCS_DIR)):
-            if not fname.endswith(".txt"):
+            if not fname.endswith(".txt") or "TEST-R23-DOC" in fname:
                 continue
             fpath = os.path.join(KNOWLEDGE_DOCS_DIR, fname)
             with open(fpath, encoding="utf-8") as f:
@@ -1672,6 +1681,11 @@ def show_cited_page_images(answer, results=None, q=""):
 
 fetch_knowledge_from_drive()
 ensure_seed_knowledge()
+try:
+    from knowledge import purge_test_knowledge_docs as _purge_test
+    _purge_test(DB_PATH)
+except Exception:
+    pass
 
 def granted_folders():
     """AllDesk."""
@@ -2504,6 +2518,15 @@ if _show(1):
                             for _r in _recs for _v in _r.values()):
                         _recs = []  # 有權冇紀錄: key 喺度, 值 []
                     _agg_data[_nm] = _recs
+                _wants_demo = False
+                try:
+                    from dashboard_tools import (filter_demo_records as _fdr,
+                                                 wants_demo_query as _wdq)
+                    _wants_demo = _wdq(q_input)
+                    if not _demo_mode() and not _wants_demo:
+                        _agg_data, _demo_excluded_q = _fdr(_agg_data)
+                except Exception:
+                    pass
                 # 全 app 共享快取, 鍵綁每張表版本+載入表組 (權限)+範圍
                 # +部門顯示名+示範旗: 數據一改版本 bump, 舊答案即刻
                 # 失效; 唔同權限載入表組唔同, 唔會跨權限命中舊答案。
@@ -2514,6 +2537,8 @@ if _show(1):
                                           for _nm in _load_tables)),
                              tuple(sorted(_agg_allowed)), _privileged,
                              _demo_mode(), _q_scope,
+                             bool(globals().get("_wants_demo")) if False else
+                             ("DEMO" in q_input.upper() or "示範" in q_input),
                              tuple(sorted(_DEPT_LABELS.items())))
                 _hits_before = agg_cache_stats().get("hit", 0)
                 _t0 = _time.perf_counter()
@@ -2544,6 +2569,9 @@ if _show(1):
                     pass
                 if _agg_ans:
                     st.markdown("**回答**")
+                    if not _demo_mode() and ("DEMO" in q_input.upper()
+                                             or "示範" in q_input):
+                        st.caption("以下包括示範（DEMO）數據。")
                     st.markdown(_clean_query_render(_agg_ans))
                     if st.session_state.get("_last_logged_query") != q_input:
                         st.session_state["_last_logged_query"] = q_input
@@ -3227,6 +3255,36 @@ if _show(2):
                 _log_action("增加知識（語音）", f"{title} | {level} | {target}")
                 st.success(msg)
 
+    st.divider()
+    st.markdown("**管理知識文件**")
+    try:
+        from knowledge import (delete_knowledge_doc as _del_kdoc,
+                               list_knowledge_entries as _list_kdocs)
+        _kentries = _list_kdocs(
+            DB_PATH, tuple(allowed_levels()), None,
+            globals().get("_real_depts") or
+            [d for d in ("Sales", "Marketing", "Finance", "Procurement",
+                         "HR", "Admin") if _dept_perm(d) != "無"],
+            privileged=_is_admin or _demo_mode())
+        _kdocs = sorted({e["doc"] for e in _kentries})
+    except Exception:
+        _kdocs = []
+    if _kdocs and _perm("增加知識") == "可編輯":
+        _kpick = st.selectbox("揀一份知識文件刪除", _kdocs,
+                              key="knowledge_delete_pick")
+        _kconfirm = st.checkbox("我確認刪除呢份知識文件索引，明白唔可以復原",
+                                key="knowledge_delete_confirm")
+        if st.button("確認刪除知識文件", key="knowledge_delete_go",
+                     disabled=not _kconfirm):
+            _n = _del_kdoc(_kpick, db_path=DB_PATH)
+            _log_action("刪除知識文件", f"{_kpick} | 切片 {_n}")
+            st.success(f"已刪除「{_kpick}」索引（{_n} 段）。")
+            st.rerun()
+    elif _kdocs:
+        st.caption("刪除知識文件要「增加知識」可編輯權限。")
+    else:
+        st.caption("知識庫暫時冇可管理文件。")
+
 if _show(3):
   # fragment: 揀行/篩選只重行查詢訂單呢版, sidebar 同導航唔重行,
   # 詳情即刻跟返勾選嗰行, 唔再灰住等其他頁。
@@ -3280,6 +3338,19 @@ if _show(3):
                            lines_df().to_dict("records")
                            if _sd == "Sales" else None)
         _paid_mask = _sdf["付款狀態"] == "已付"
+        _include_demo_orders = _demo_mode() or st.checkbox(
+            "包括示範（DEMO）訂單", value=False, key=f"orders_demo_{_sd}",
+            help="預設只顯示真訂單，同總覽及查詢一致。")
+        if not _include_demo_orders:
+            try:
+                from dashboard_tools import is_demo_row as _is_demo_row
+                _demo_mask = [_is_demo_row(r)
+                              for r in _sdf.to_dict("records")]
+                if any(_demo_mask):
+                    st.caption(f"已隱藏 {sum(_demo_mask)} 張示範（DEMO）訂單。")
+                    _sdf = _sdf[[not x for x in _demo_mask]]
+            except Exception:
+                pass
         _f1, _f2, _f3, _f4 = st.columns(4)
         _pf = _f1.selectbox("篩選付款狀態", ["全部", "已付", "部分付款", "未付"], key=f"payfilter_{_sd}")
         _cust_col = "Customer" if "Customer" in _sdf.columns else "客戶"
@@ -4566,7 +4637,7 @@ if _show(7):
                                     st.text_input(
                                         _col_label(_c) + "（自動，收款明細累計）",
                                         value=_derived_pay,
-                                        key=f"vedit_ro_{_vk_base}_{_c}",
+                                        key=f"vedit_ro_{_vk_base}_{_c}_{_derived_pay}",
                                         disabled=True)
                                     continue
                             if _d in ("Sales", "Sales棺材") and _c in ("Status", "Paid"):
@@ -4631,7 +4702,7 @@ if _show(7):
                                     if _vmode == "修改" else "未付"
                                 _vals[_c] = _derived
                                 st.text_input("付款狀態（自動）", value=_derived,
-                                              key=f"vedit_ro_{_vk_base}_{_c}",
+                                              key=f"vedit_ro_{_vk_base}_{_c}_{_derived}",
                                               disabled=True)
                                 continue
                             if _c in _grouped:
@@ -4668,7 +4739,19 @@ if _show(7):
                                 _vals[_c] = st.selectbox(_col_label(_c), _opts, index=_opts.index(_cur) if _cur in _opts else 0, key=_vk)
                             elif _c in ("客戶","Customer") and _cust_names:
                                 _opts = [""] + _cust_names
-                                _vals[_c] = st.selectbox(_col_label(_c), _opts, index=_opts.index(_cur) if _cur in _opts else 0, key=_vk)
+                                if _cur and _cur not in _opts:
+                                    _opts.append(_cur)
+                                try:
+                                    _vals[_c] = st.selectbox(
+                                        _col_label(_c), _opts,
+                                        index=_opts.index(_cur)
+                                        if _cur in _opts else 0, key=_vk,
+                                        accept_new_options=True,
+                                        help="可以揀現有客戶，或者直接打新客戶名；儲存訂單時會同步建立客戶資料。")
+                                except TypeError:
+                                    _vals[_c] = st.text_input(
+                                        _col_label(_c), value=_cur, key=_vk,
+                                        help="現有客戶：" + "、".join(_cust_names[:20]))
                             elif any(k in str(_c).lower() for k in ("date","日期","due")):
                                 _dv = pd.to_datetime(_cur, errors="coerce")
                                 if _c == "Payment due" and _cur.strip() and pd.isna(_dv):
@@ -4713,7 +4796,7 @@ if _show(7):
                                                       "Description": l["Description"],
                                                       "Qty": _safe_num(l["Qty"]) or 1,
                                                       "Unit Price": _safe_num(l["Unit Price"]),
-                                                      "Amt": _safe_num(l["Amt"])}
+                                                      "Amt": (_safe_num(l["Qty"]) or 1) * _safe_num(l["Unit Price"]) if _safe_num(l["Unit Price"]) else _safe_num(l["Amt"])}
                                                      for l in _init_lines])
                             import hashlib as _hl_lines
                             _init_sig = _hl_lines.md5(repr(_init_lines).encode()).hexdigest()[:10]
@@ -4781,6 +4864,44 @@ if _show(7):
                                                   int(_row_idx), _c, _v)
                                 _saved_idx = int(_row_idx)
                             _drive_worksheet("save_worksheet", _d, st.session_state[_key].to_csv(index=False))
+                            # 新客戶自由輸入: 同步建立 CRM, 唔好訂單有客名
+                            # 但客戶資料冇, 之後查詢/下拉搵唔返。
+                            if _d in ("Sales", "Sales棺材"):
+                                _new_cust = str(_vals.get("Customer")
+                                                or _vals.get("客戶")
+                                                or "").strip()
+                                if _new_cust and "dept_CRM" in st.session_state:
+                                    _crm_df2 = st.session_state["dept_CRM"]
+                                    _known_cust = {
+                                        str(r.get(c) or "").strip()
+                                        for r in _crm_df2.to_dict("records")
+                                        for c in ("客戶名稱", "簡稱",
+                                                  "中文公司名稱",
+                                                  "英文公司名稱")}
+                                    if _new_cust not in _known_cust:
+                                        _crm_row = {c: "" for c in _crm_df2.columns}
+                                        for _cc in ("客戶名稱", "簡稱",
+                                                    "中文公司名稱"):
+                                            if _cc in _crm_row:
+                                                _crm_row[_cc] = _new_cust
+                                        for _src, _dst in (
+                                                ("Attn", "聯絡人"),
+                                                ("Tel", "電話"),
+                                                ("Email", "電郵"),
+                                                ("Address", "地址")):
+                                            if _dst in _crm_row:
+                                                _crm_row[_dst] = str(
+                                                    _vals.get(_src) or "")
+                                        st.session_state["dept_CRM"] = \
+                                            ensure_workbench(pd.concat(
+                                                [_crm_df2,
+                                                 pd.DataFrame([_crm_row])],
+                                                ignore_index=True))
+                                        _drive_worksheet(
+                                            "save_worksheet", "CRM",
+                                            st.session_state["dept_CRM"]
+                                            .to_csv(index=False))
+                                        _log_action("新增客戶資料", _new_cust)
                             if _d == "Sales" and _line_records is not None:
                                 replace_order_lines(st.session_state[_key].iloc[_saved_idx].to_dict(),
                                                     _line_records)
@@ -4953,7 +5074,18 @@ if _show(7):
                                 "方法", "狀態", "配對銀行紀錄", "備註"):
                         if _pc not in _pend.columns:
                             _pend[_pc] = ""
-                    display_df(st, strip_date_times(_pend[_pend["狀態"]!="已確認"] if "狀態" in _pend else _pend), use_container_width=True, hide_index=True)
+                    _pend_show = _pend[_pend["狀態"] != "已確認"] \
+                        if "狀態" in _pend else _pend
+                    _pend_show = _pend_show[[
+                        any(str(r.get(c) or "").strip() not in
+                            ("", "nan", "None")
+                            for c in ("客戶", "單號", "金額", "日期"))
+                        for r in _pend_show.to_dict("records")]]
+                    if len(_pend_show):
+                        display_df(st, strip_date_times(_pend_show),
+                                   use_container_width=True, hide_index=True)
+                    else:
+                        st.info("冇待確認收款紀錄。")
                     # 孤兒紀錄（單號喺訂單表搵唔到/空白，永遠配唔到）:
                     # 兩步確認 + Finance 可編輯權限 + audit，先俾刪。
                     _orphans_fn = _fn("payment_tools", "pending_orphans")
@@ -5133,6 +5265,9 @@ if _show(7):
                         _pend_opts={}
                         for i,r in _pend.iterrows():
                             if _clean(r.get("狀態"))=="已確認": continue
+                            if not any(_clean(r.get(c)) for c in
+                                       ("客戶", "單號", "金額", "日期")):
+                                continue
                             _label=" | ".join(x for x in [_clean(r.get("客戶")),_clean(r.get("單號")),f"{_clean(r.get('貨幣'))} {_clean(r.get('金額'))}".strip(),_clean(r.get("日期")),_clean(r.get("方法"))] if x) or "（未填資料的已知付款）"
                             _base=_label; _n=2
                             while _label in _pend_opts: _label=f"{_base}（第{_n}筆）"; _n+=1

@@ -11,7 +11,7 @@
 """
 
 # 防混版標記: 必須同 app_full.VERSION 一致, Admin 頁逐模組檢查。
-MODULE_VERSION = "2027.01.02-r23"
+MODULE_VERSION = "2027.01.02-r24"
 import math
 import re
 import re as _re
@@ -242,6 +242,25 @@ def _rank_n(s):
 
 def _colloquial_kind(s):
     """口語意圖 -> kind; 唔係回 None。順序: 具體先過一般。"""
+    if _has(s, ("逾期事項", "過期事項", "逾期工作", "逾期任務",
+                "有咩逾期事項", "邊啲事項逾期")):
+        return "overdue_tasks"
+    if _has(s, ("有咩要我批", "有咩要批", "等我批", "要我批核",
+                "申請待批准", "待批准申請", "待批申請", "有咩申請等批",
+                "邊啲申請待批", "待批核申請")):
+        return "pending_approval"
+    if _has(s, ("邊啲單要追", "邊啲單要追數", "要追邊啲單", "邊張單要追",
+                "邊啲要追數", "追數清單")):
+        return "chase_orders"
+    if _has(s, ("收咗幾多成", "收左幾多成", "收咗幾成", "收左幾成",
+                "收到幾多成", "回款幾多成")):
+        return "collection_rate_colloquial"
+    if _has(s, ("邊間客最勁", "邊個客最勁", "邊位客最勁", "邊間公司最勁",
+                "最勁嘅客", "最勁客戶")):
+        return "top_customer_amount"
+    if _has(s, ("仲有幾多錢未收", "仲有幾多未收", "仲有幾錢未收",
+                "仲欠幾多錢", "仲有幾多錢未俾", "仲有幾多未俾")):
+        return "outstanding_total"
     if _has(s, ("搞掂未", "搞掂咗未", "搞掂左未", "找清未", "俾晒未",
                 "俾曬未", "清咗未", "清左未", "埋單未", "找數未")):
         return "settled_check"
@@ -345,7 +364,7 @@ W = {
     "paid": ("已付", "已找", "已付款", "找咗數", "paid", "settled",
              "找咗", "找清", "俾咗錢", "俾咗", "比咗", "畀咗", "交咗錢",
              "付咗", "付清", "結清", "已埋單", "已交錢", "收咗錢"),
-    "overdue": ("逾期", "過期未付", "遲咗俾", "overdue", "past due"),
+    "overdue": ("逾期", "過期未付", "過期未俾錢", "過期未俾", "過咗期未俾", "到期未俾", "遲咗俾", "overdue", "past due"),
     "expense": ("支出", "開支", "使費", "費用", "成本", "expense", "spending",
                 "costs", "outgoing"),
     "payable": ("待付款", "要找數", "應付", "payable", "要俾供應商",
@@ -390,7 +409,10 @@ def _parse_date(v):
     s = _s(v)
     if not s:
         return None
-    for fmt in ("%Y-%m-%d", "%Y/%m/%d", "%d/%m/%Y", "%Y-%m-%d %H:%M:%S"):
+    # 畫面/Excel 斜線日期係月/日/年 (12/8/2026=12月8日); 首段>12
+    # 先至係日/月/年。之前先試 %d/%m/%Y, 最舊/最新/月份/Q4 全錯。
+    for fmt in ("%Y-%m-%d", "%Y/%m/%d", "%m/%d/%Y", "%d/%m/%Y",
+                "%Y-%m-%d %H:%M:%S", "%m/%d/%Y %H:%M:%S"):
         try:
             return datetime.strptime(s[:19], fmt).date()
         except ValueError:
@@ -640,6 +662,12 @@ def _entity(s):
         return "expense"
     if _ck:
         return "orders"
+    if _has(s, W["supplier"]) and _has(
+            s, ("最大", "最多", "最高", "邊間", "邊個", "排名", "最勁")):
+        return "supplier"
+    if _has(s, ("待批採購", "採購待批", "等批採購", "待批核採購",
+                "採購申請待批", "有幾多張待批", "幾多張待批")):
+        return "procurement"
     # 採購申請幾多張: 申請張數, 唔好俾「幾多張」搶去訂單
     if _has(s, ("採購申請", "入貨申請")) or (
             _has(s, W["procurement"]) and _has(
@@ -798,7 +826,7 @@ _TABLES = {
     "profit": ["Sales", "Sales棺材", "Finance", "收款紀錄", "CRM"],
     "expense": ["Finance"],
     "expense_item": ["Finance"],
-    "orders": ["Sales", "Sales棺材", "收款紀錄", "CRM"],
+    "orders": ["Sales", "Sales棺材", "收款紀錄", "CRM", "訂單明細"],
 }
 
 # 表 -> 需要邊個部門權限 (app 用)
@@ -1045,7 +1073,7 @@ def _resolve_customer(s, tables):
     if not cand or cand in _GENERIC_MENTION or cand.startswith(
             ("按", "每", "逐", "各", "有", "咩", "邊", "合共", "一共",
              "總共", "狀態", "棺材", "其他", "產品", "貨品", "地址",
-             "付款", "搞掂", "第二")) or any(
+             "付款", "搞掂", "第二", "仲有", "有冇", "邊間", "邊啲")) or any(
             cand.startswith(g) for g in _GENERIC_MENTION if len(g) >= 2) \
             or cand.endswith("咗") or _has(cand, (
                 "拖數", "收唔到", "未付", "未收", "已收", "已付", "開單",
@@ -1324,8 +1352,12 @@ def needed_tables(q):
     _ck = _colloquial_kind(_s0)
     if _ck == "expense_category":
         return ["Finance"]
+    if _ck in ("pending_approval", "overdue_tasks"):
+        return ["Procurement入貨", "HR入職", "Admin合約"]
+    if _ck == "top_customer_amount":
+        return ["Sales", "Sales棺材", "收款紀錄", "CRM", "訂單明細"]
     if _ck or re.search(r"示範(公司|客戶|客)(?![a-z0-9])", _s0):
-        return ["Sales", "Sales棺材", "收款紀錄", "CRM"]
+        return ["Sales", "Sales棺材", "收款紀錄", "CRM", "訂單明細"]
     if _has(_norm(q), _DEMONSTRATIVE_ORDER) or is_bare_name_query(q):
         return ["Sales", "Sales棺材", "CRM", "收款紀錄"]
     if re.search(r"[A-Za-z]{2,}-\d{3,}|[A-Z]{2,}-[A-Z0-9]+(?:-[A-Z0-9]+)*|[\w.+-]+@[\w-]+\.[\w.]+|查客戶|查訂單|號單", q or ""):
@@ -1430,7 +1462,10 @@ def _due_date(row, kind):
 def _is_settled_phrase(s):
     # 已付清/付清咗/結清 = 累計已收 >= 訂單金額; 未付清係 outstanding 唔算
     if _has(s, ("已付清", "付清咗", "付清晒", "全部付清", "已結清",
-                "結清咗", "找清咗", "已找清", "fully paid", "paid in full")):
+                "結清咗", "找清咗", "已找清", "fully paid", "paid in full",
+                "已全數付款", "全數付款", "全部付款", "已全部付款",
+                "付晒", "俾晒", "已付晒", "已俾晒", "全數付清")) \
+            and not _has(s, ("未全數", "未付晒", "未俾晒")):
         return True
     return bool(re.search(r"(?<!未)(?<!未收)付清(?!楚)", s)) and \
         not _has(s, ("未付清", "未收清"))
@@ -2680,6 +2715,93 @@ def _colloquial_answer(kind, q, tables, period, today):
             else "amount"
         return _customer_ranking_answer(q, tables, period, today, _kind,
                                         rank=_rank_n(_norm(q)))
+    if kind == "outstanding_total":
+        return _orders_answer_mode(q, tables, "outstanding", period, today,
+                                   "total", None)
+    if kind == "top_customer_amount":
+        return _customer_ranking_answer(q, tables, period, today, "amount")
+    if kind == "collection_rate_colloquial":
+        return _collection_rate_answer(q, tables, period, today)
+    if kind == "chase_orders":
+        _od = _orders_answer_mode(q + "邊啲單", tables, "overdue", period,
+                                  today, "total", None)
+        _out = _orders_answer_mode(q + "邊啲單", tables, "outstanding",
+                                   period, today, "total", None)
+        return "要追嘅單（逾期優先，其次全部未付）：\n" + _od + "\n" + _out
+    if kind == "pending_approval":
+        _items = []
+        for _r in tables.get("Procurement入貨") or []:
+            if not _s(_first(_r, ("申請編號", "項目", "供應商"))):
+                continue
+            _st = _s(_first(_r, ("流程狀態", "狀態")))
+            _boss = _s(_first(_r, ("老闆批核", "老闆Approval",
+                                   "部門Head批核", "Head批核")))
+            if _has(_st, ("已完成", "已拒絕", "已取消")):
+                continue
+            if _has(_st, ("已批核", "已批准")) and not _has(
+                    _st, ("待", "等", "未批")):
+                continue
+            if _has(_st, ("待付款", "待收貨", "待出貨", "備貨")):
+                continue
+            if _boss in ("已批核", "已批准") and not (
+                    _has(_st, ("待", "等", "未批")) and _has(
+                        _st, ("批核", "批准", "確認", "審批"))):
+                continue
+            if (not _st and not _boss) or (
+                    _has(_st + _boss, ("待", "等", "未批", "審批中", "批核中"))
+                    and _has(_st + _boss, ("批核", "批准", "確認", "審批"))):
+                _items.append(("採購申請", _s(_first(
+                    _r, ("申請編號", "項目"))),
+                    _s(_first(_r, ("供應商", "Supplier"))),
+                    _num(_first(_r, ("申請金額", "Invoice金額", "應付金額"))),
+                    _st or _boss or "待批核"))
+        for _r in tables.get("HR入職") or []:
+            _st = _s(_first(_r, ("流程狀態", "狀態", "批核狀態")))
+            if _s(_r.get("員工姓名")) and _has(
+                    _st, ("待", "等", "未批", "審批中", "批核中")):
+                _items.append(("入職申請", _s(_r.get("員工姓名")), "", 0, _st))
+        for _r in tables.get("Admin合約") or []:
+            _st = _s(_first(_r, ("流程狀態", "狀態", "批核狀態",
+                                 "老闆批核")))
+            if _s(_first(_r, ("合約編號", "事項/合約名稱"))) and _has(
+                    _st, ("待", "等", "未批", "審批中", "批核中")):
+                _items.append(("合約", _s(_first(
+                    _r, ("合約編號", "事項/合約名稱"))), "",
+                    _num(_first(_r, ("應付金額", "Quotation金額"))), _st))
+        if not _items:
+            return "待批准申請共 0 筆，冇嘢等你批。"
+        _lines = [f"待批准申請共 {len(_items)} 筆："]
+        for _cat, _ref, _who, _amt, _st in _items:
+            _lines.append(f"- {_cat} {_ref}"
+                          + (f"（{_who}）" if _who else "")
+                          + (f"，{_fmt('HKD', _amt)}" if _amt else "")
+                          + f"，狀態 {_st}")
+        return "\n".join(_lines)
+    if kind == "overdue_tasks":
+        _tasks = []
+        for _r in tables.get("Admin合約") or []:
+            _d = _parse_date(_first(_r, ("到期日", "跟進日期", "截止日期")))
+            _st = _s(_first(_r, ("流程狀態", "狀態")))
+            if _d and _d < today and not _has(
+                    _st, ("已完成", "已續約", "已取消", "已終止")):
+                _tasks.append(("合約到期", _s(_first(
+                    _r, ("合約編號", "事項/合約名稱"))), _d))
+        for _r in tables.get("Procurement入貨") or []:
+            _d = _parse_date(_first(_r, ("截止日期", "跟進日期",
+                                         "要求交貨日期")))
+            _st = _s(_first(_r, ("流程狀態", "狀態")))
+            if _d and _d < today and _has(
+                    _st, ("待", "等", "未", "審批中", "批核中")):
+                _tasks.append(("採購跟進", _s(_first(
+                    _r, ("申請編號", "項目"))), _d))
+        if not _tasks:
+            return ("逾期事項共 0 項。呢個係工作事項口徑，"
+                    "唔包括逾期未付訂單；逾期訂單請問「逾期訂單」。")
+        _lines = [f"逾期事項共 {len(_tasks)} 項："]
+        for _cat, _ref, _d in sorted(_tasks, key=lambda x: x[2]):
+            _lines.append(f"- {_cat} {_ref}：到期 {_d.isoformat()}，"
+                          f"逾期 {(today - _d).days} 日")
+        return "\n".join(_lines)
     return None
 
 
@@ -2762,7 +2884,7 @@ def _summary_answer(q, tables, period, today, cashflow_only=False):
     return "\n".join(lines)
 
 
-def answer_query(q, tables, today=None, allowed_depts=None):
+def _answer_query_impl(q, tables, today=None, allowed_depts=None):
     """tables: {表名: list[dict]}。答唔到/唔係數字問題回 None。"""
     today = today or date.today()
     tables = tables or {}
@@ -2787,11 +2909,14 @@ def answer_query(q, tables, today=None, allowed_depts=None):
     # 彙總冇 Finance 照答銷售部分並註明 (淨現金流/支出先拒絕)
     if "Sales" in tables or "Sales棺材" in tables:
         _missing = [tb for tb in _missing
-                    if tb not in ("CRM", "收款紀錄", "Sales棺材")
+                    if tb not in ("CRM", "收款紀錄", "Sales棺材", "訂單明細")
                     and not (tb == "Sales" and "Sales棺材" in tables)]
     if _missing == ["Finance"] and _has(
             s, ("彙總", "總結", "概覽", "summary", "summarize",
                 "overview")):
+        _missing = []
+    if entity == "supplier" and any(
+            tb in tables for tb in ("Procurement入貨", "Procurement")):
         _missing = []
     if entity == "customer" and any(
             tb in tables for tb in ("CRM", "Sales", "Sales棺材")):
@@ -2901,7 +3026,8 @@ def answer_query(q, tables, today=None, allowed_depts=None):
                 for n in _sup_names for f in _alias_forms(n)):
             _sm = re.match(r"([\u4e00-\u9fff]{2,}?)(?:供應商|採購|入貨)", s)
             if _sm and _sm.group(1) not in _GENERIC_MENTION and not \
-                    _sm.group(1).startswith(("邊", "哪", "今", "上", "最")):
+                    _sm.group(1).startswith(("邊", "哪", "今", "上", "最",
+                                             "有幾", "幾多", "待批", "申請")):
                 _cand = _sm.group(1)
                 _sims = [n for n in _sup_names
                          if _common_prefix(_core_name(_cand),
@@ -2923,6 +3049,35 @@ def answer_query(q, tables, today=None, allowed_depts=None):
         # 申請張數: 有申請編號/項目/供應商先算一張, 空白行唔計
         items = [it for it in items if _s(_first(
             it[3], ("申請編號", "項目", "供應商", "Supplier")))]
+        if _has(s, ("待批", "待批准", "等批", "未批核", "待批核")):
+            def _is_pending_proc(r):
+                _st = _s(_first(r, ("流程狀態", "狀態")))
+                _boss = _s(_first(r, ("老闆批核", "老闆Approval",
+                                      "部門Head批核", "Head批核",
+                                      "老闆付款批核")))
+                if _has(_st, ("已批核", "已批准", "已完成", "已拒絕",
+                              "已取消", "已付款")):
+                    return False
+                if _has(_st, ("待", "等", "未批")) and _has(
+                        _st, ("批核", "批准", "確認", "審批")):
+                    return True
+                if _has(_st, ("待付款", "待收貨", "待出貨", "備貨")):
+                    return False
+                if _boss in ("已批核", "已批准"):
+                    return False
+                return (not _st and not _boss) or _has(
+                    _st + _boss, ("待", "等", "未批", "審批中", "批核中"))
+            _pend_items = [it for it in items if _is_pending_proc(it[3])]
+            _plines = [f"待批採購申請共 {len(_pend_items)} 張，"
+                       f"申請金額合共 "
+                       f"{_summarize(_pend_items, 'total', '張') if _pend_items else 'HK$0.00（0 張）'}。"]
+            for _d, _a, _c, _r, _l in sorted(_pend_items, key=lambda x: -x[1]):
+                _plines.append(
+                    f"- {_s(_first(_r, ('申請編號', '項目')))}："
+                    f"{_s(_first(_r, ('供應商', 'Supplier')))}，"
+                    f"{_fmt(_c, _a)}，狀態 "
+                    f"{_s(_first(_r, ('流程狀態', '老闆批核'))) or '待批核'}")
+            return "\n".join(_plines)
         head = (f"{_period_label(period)}{who + ' ' if who else ''}"
                 f"{'採購申請' if '申請' in s else '採購入貨'}")
         if not items:
@@ -2948,13 +3103,37 @@ def answer_query(q, tables, today=None, allowed_depts=None):
         return (f"{head}{verb} {_summarize(items, metric, '張')}。"
                 "（口徑：按申請日期、申請金額；直接計算，唔經 AI。）")
     if entity == "supplier":
-        names = set()
+        _by_sup = {}
         for name in ("Procurement入貨", "Procurement"):
             for r in tables.get(name) or []:
                 v = _s(_first(r, ("供應商", "Supplier", "供應商名稱")))
-                if v:
-                    names.add(v)
-        return f"供應商共 {len(names)} 個。（由採購表直接計算，唔經 AI。）"
+                if not v:
+                    continue
+                if period and name == "Procurement入貨" and not _in_period(
+                        _parse_date(_first(r, ("申請日期", "日期"))), period):
+                    continue
+                e = _by_sup.setdefault(v, {"total": 0.0, "n": 0})
+                e["total"] += _num(_first(
+                    r, ("申請金額", "Invoice金額", "應付金額", "金額", "Amt")))
+                e["n"] += 1
+        if _has(s, ("最大", "最多", "最高", "邊間", "邊個", "排名", "最勁")):
+            if not _by_sup:
+                return f"{_period_label(period)}供應商：冇採購紀錄。"
+            _ranked = sorted(_by_sup.items(),
+                              key=lambda kv: (-kv[1]["total"], -kv[1]["n"], kv[0]))
+            _top = _ranked[0][1]["total"]
+            _lines = [f"{_period_label(period)}最大供應商（按採購申請金額）："]
+            for _nm, _e in _ranked:
+                if abs(_e["total"] - _top) > 0.005:
+                    break
+                _lines.append(f"- {_nm}：{_fmt('HKD', _e['total'])}"
+                              f"（{_e['n']} 張採購申請）")
+            _lines.append("全部供應商排名：")
+            for _i, (_nm, _e) in enumerate(_ranked, 1):
+                _lines.append(f"{_i}. {_nm}：{_fmt('HKD', _e['total'])}"
+                              f"（{_e['n']} 張）")
+            return "\n".join(_lines)
+        return f"供應商共 {len(_by_sup)} 個。"
     if entity == "outbound":
         rows = [r for r in tables.get("Procurement出貨") or []
                 if _s(_first(r, ("出貨編號", "客戶", "項目")))]
@@ -2977,8 +3156,10 @@ def answer_query(q, tables, today=None, allowed_depts=None):
                     r, ("事項/合約名稱", "合約編號", "供應商", "客戶")))
                 for r in rows):
             return None
+        _dm = re.search(r"(\d+)\s*(?:日|天)內", s)
+        _days = int(_dm.group(1)) if _dm else 30
         soon = [r for r in rows if (d := _parse_date(r.get("到期日")))
-                and today <= d <= today + timedelta(days=30)]
+                and today <= d <= today + timedelta(days=_days)]
         expired = [r for r in rows if (d := _parse_date(r.get("到期日")))
                    and d < today]
         if _has(s, ("金額", "幾錢", "多少錢", "總額", "應付")):
@@ -2987,7 +3168,7 @@ def answer_query(q, tables, today=None, allowed_depts=None):
             return f"合約應付金額共 {_summarize(items, metric, '份')}。（直接計算，唔經 AI。）"
         names = "、".join(_s(_first(r, ("事項/合約名稱", "合約編號")))
                           for r in soon[:5])
-        return (f"合約共 {len(rows)} 份，30 日內到期 {len(soon)} 份"
+        return (f"合約共 {len(rows)} 份，{_days} 日內到期 {len(soon)} 份"
                 f"{'（' + names + '）' if names else ''}，"
                 f"已到期 {len(expired)} 份。（由 Admin 合約表直接計算，唔經 AI。）")
     if entity == "customer":
@@ -3010,9 +3191,8 @@ def answer_query(q, tables, today=None, allowed_depts=None):
         _names = sorted(_by_core.values())
         return (f"客戶總數共 {len(_names)} 間"
                 + (f"：{'、'.join(_names)}" if _names else "")
-                + f"。\n（口徑：{'＋'.join(_src) or '客戶資料'}合併去重，"
-                "全名/簡稱/有限公司後綴唔同但同 core 當一間；"
-                "直接計算，唔經 AI。）")
+                + "。\n（口徑：客戶資料同訂單紀錄合併去重，"
+                "全名、簡稱同公司後綴唔同但屬同一間只計一次。）")
     if entity == "onboarding":
         rows = [r for r in tables.get("HR入職") or [] if _s(r.get("員工姓名"))]
         if _dept and _dept[0] == "ok":
@@ -3076,6 +3256,83 @@ def answer_query(q, tables, today=None, allowed_depts=None):
         return f"市場推廣紀錄共 {len(rows)} 筆。（由 Marketing 表直接計算，唔經 AI。）"
     return None
 
+
+
+def clean_answer_text(text):
+    """面客答案清走內部講法, 保留必要口徑。"""
+    if not isinstance(text, str):
+        return text
+    t = text
+    t = re.sub(r"CRM\s*\+\s*Sales\s*\+\s*core", "客戶資料同訂單紀錄", t, flags=re.I)
+    t = re.sub(r"CRM\+Sales[^，。；）)]*", "客戶資料同訂單紀錄", t, flags=re.I)
+    t = t.replace("由訂單表直接計算，唔經 AI", "按訂單紀錄計算")
+    t = t.replace("由訂單表直接查，唔經 AI", "按訂單紀錄查閱")
+    t = t.replace("訂單表直接計算", "按訂單紀錄計算")
+    t = t.replace("訂單表入面冇紀錄", "冇訂單紀錄")
+    t = re.sub(r"[，；、]?直接計算[，、]?唔經 AI", "", t)
+    t = re.sub(r"[，；、]?直接計算唔經 AI", "", t)
+    t = re.sub(r"[，；、]?唔經 AI", "", t)
+    t = re.sub(r"由(?:客戶資料同訂單表|採購表|採購出貨表|Admin 合約表|HR 入職表|HR 表|Marketing 表|Finance 報表開支欄)直接(?:計算|查)", "按相關紀錄計算", t)
+    t = t.replace("（直接查表。）", "")
+    t = re.sub(r"。（由[^）]*表。）$", "。", t)
+    t = t.replace("。\n（。", "。")
+    t = re.sub(r"（口徑：([^；）]+)；。）", r"（口徑：\1。）", t)
+    t = re.sub(r"（([^）]*?)；。）", r"（\1。）", t)
+    t = re.sub(r"（。", "（", t)
+    t = t.replace("；）", "）").replace("，。", "。").replace("；。", "。")
+    return t.strip()
+
+
+def _apply_line_totals(tables):
+    """訂單總額以明細合計為準 (同詳情頁一致), 表頭 Amt 只係快取。
+    部分付款查詢之前用表頭 4,800、詳情用明細 3,800, 兩邊唔一致。"""
+    lines = (tables or {}).get("訂單明細") or []
+    if not lines:
+        return tables
+    try:
+        from order_lines import is_blank_line, line_amount
+    except Exception:
+        return tables
+    by_tx, by_inv = {}, {}
+    for l in lines:
+        if not isinstance(l, dict) or is_blank_line(l):
+            continue
+        amt = line_amount(l)
+        tx = _s(l.get("訂單Transaction ID")) or _s(l.get("Transaction ID"))
+        inv = _s(l.get("Invoice No."))
+        if tx:
+            by_tx[tx] = by_tx.get(tx, 0.0) + amt
+        if inv:
+            by_inv[inv] = by_inv.get(inv, 0.0) + amt
+    if not by_tx and not by_inv:
+        return tables
+    out = dict(tables)
+    for tname in ("Sales", "Sales棺材"):
+        rows = tables.get(tname)
+        if not rows:
+            continue
+        new_rows = []
+        for r in rows:
+            r2 = dict(r)
+            tx = _s(r2.get("Transaction ID"))
+            inv = _s(_first(r2, ("Invoice No.", "INV NO.", "單號")))
+            total = by_tx.get(tx) or by_inv.get(inv)
+            if total and total > 0:
+                if "Amt" in r2 or tname == "Sales":
+                    r2["Amt"] = f"{total:,.2f}"
+                if "總額(自動)" in r2:
+                    r2["總額(自動)"] = f"{total:,.2f}"
+                if "總額（自動）" in r2:
+                    r2["總額（自動）"] = f"{total:,.2f}"
+            new_rows.append(r2)
+        out[tname] = new_rows
+    return out
+
+
+def answer_query(q, tables, today=None, allowed_depts=None):
+    return clean_answer_text(_answer_query_impl(
+        q, _apply_line_totals(tables or {}), today=today,
+        allowed_depts=allowed_depts))
 
 
 # ---- 路二 AI 理解路徑: AI 只抽意圖, 呢度白名單驗證 + 固定規則執行 ----

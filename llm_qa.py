@@ -5,7 +5,7 @@ API key 存放於 Streamlit Secrets（OPENROUTER_API_KEY），不寫入程式碼
 不記錄 key、問題或資料內容。"""
 
 # 防混版標記: 必須同 app_full.VERSION 一致, Admin 頁逐模組檢查。
-MODULE_VERSION = "2027.01.02-r23"
+MODULE_VERSION = "2027.01.02-r24"
 import os
 import threading
 
@@ -692,8 +692,20 @@ def _question_terms(question):
     # 通用詞成詞剔走先拆字, 同 knowledge.search 嘅 _GENERIC 一致。
     for _stop in ("是什麼", "是甚麼", "乜嘢係", "咩係", "講下", "講吓",
                   "本公司", "我哋公司", "公司嘅", "公司", "政策", "指引",
-                  "規定", "內容", "文件", "資料", "條款"):
+                  "規定", "內容", "文件", "資料", "條款",
+                  "有冇文件提過", "有冇提過", "文件提過", "提過",
+                  "要點", "狀態要", "點計", "係原", "定扣費",
+                  "可唔可以", "內要", "要幾多", "幾多日內"):
         q = q.replace(_stop, " ")
+    # 退貨/退款細節題 canonical 主題: 問期限/狀態/金額都係退貨政策,
+    # 唔好俾 junk bigram (內要/貨貨/品狀) 稀釋覆蓋率擋走原文。
+    _canon = []
+    if any(k in q for k in ("退貨", "退货", "退款", "return", "refund")):
+        _canon = ["退貨", "退款", "return", "refund"]
+    if any(k in q for k in ("損壞", "损坏", "完好", "貨品狀態")):
+        _canon += ["完好", "貨品"]
+    if "原金額" in q or "原訂單金額" in q or "扣費" in q:
+        _canon += ["原訂單金額", "金額"]
     terms = []
     for run in _re.findall(r"[\u4e00-\u9fff]{2,}", q):
         if run not in _RELEVANCE_STOP:
@@ -705,7 +717,17 @@ def _question_terms(question):
     for w in _re.findall(r"[a-z][a-z0-9_-]{1,}|\d{4}", q):
         if w not in _RELEVANCE_STOP and w not in terms:
             terms.append(w)
-    return terms
+    for _nt in _re.findall(r"\d+\s*(?:個工作天|工作天|日|天|個月|月|年)",
+                           q):
+        _nt2 = _re.sub(r"\s+", "", _nt)
+        if _nt2 not in terms:
+            terms.append(_nt2)
+    # canonical 主題排頭, junk bigram 只作輔助
+    out = []
+    for t in _canon + terms:
+        if t not in out:
+            out.append(t)
+    return out
 
 
 def _value_hit(question, doc, text):
@@ -730,13 +752,14 @@ def _value_hit(question, doc, text):
     }
     pat = patterns.get(intent or "")
     if pat is None:
-        if "退款" in q:
-            pat = r"退回|全額|全额|工作天|七日|7日|refund"
-        elif "退貨" in q or "退货" in q or "return" in q.lower():
-            # 「退貨表格放喺茶水間」唔係退貨政策: 要有期限/運費/
-            # 退款安排呢類答案屬性先入圍。
-            pat = (r"未開封|未开封|三十日|30日|七日|7日|運費|运费|"
-                   r"全額|全额|退回|工作天|收據|收据|returns|refund")
+        if any(k in q for k in ("退款", "退貨", "退货")) or \
+                any(k in q.lower() for k in ("return", "refund")):
+            # 「退貨表格放喺茶水間」唔係退貨政策: 要有期限/狀態/
+            # 退款安排呢類答案屬性先入圍。原文多數有空格 (7 日)。
+            pat = (r"未開封|未开封|三十\s*日|30\s*日|七\s*日|7\s*日|"
+                   r"運費|运费|全額|全额|退回|工作天|收據|收据|完好|"
+                   r"原訂單金額|原订单金额|損壞|损坏|returns|refund|"
+                   r"return policy|refund policy")
         elif "年假" in q or "大假" in q or "假期" in q:
             pat = (r"\d+\s*(?:日|天|days)|annual leave|sick leave|"
                    r"大假|年假|病假")
@@ -753,8 +776,12 @@ def _context_relevance(question, context):
     terms = _question_terms(question)
     if not terms:
         return 1.0  # 問法太短判斷唔到, 唔好誤殺
-    doc = str(context.get("doc", "")).lower()
-    text = str(context.get("text", "")).lower()
+    import re as _re_ns
+    doc = _re_ns.sub(r"(\d)\s+(?=[日天月年])", r"\1",
+                     str(context.get("doc", "")).lower())
+    text = _re_ns.sub(r"(\d)\s+(?=[日天月年個])", r"\1",
+                      str(context.get("text", "")).lower())
+    text = _re_ns.sub(r"(\d個)\s+(?=工作天)", r"\1", text)
     try:
         from knowledge import concept_synonyms, to_simp
         syns = concept_synonyms(question)
@@ -775,6 +802,16 @@ def _context_relevance(question, context):
             score += 0.5
         if s in text_s:
             score += 0.5
+    # 退貨/退款 canonical: 中文政策文件 (檔名/內文有退貨+屬性)
+    # 要贏英文展覽文件淨係撞中 return/refund 通用詞。
+    _ql = str(question or "").lower()
+    if any(k in _ql for k in ("退貨", "退货", "退款", "return", "refund")):
+        if ("退貨" in doc or "退货" in doc_s or "退款" in doc) and \
+                _value_hit(question, doc, text):
+            score += 3.0
+        elif any(k in doc_s for k in ("展覽", "展览", "exhibition", "ifa")) \
+                and not any(k in text for k in ("退貨", "退款")):
+            score = min(score, 0.5)
     # 淨係提過主題詞、冇答案屬性嘅段落封頂喺入圍門檻之下
     # (茶水間通告唔入公司地址/退款摘錄)。
     if score >= 2.0 and not _value_hit(question, doc, text):
@@ -811,16 +848,28 @@ def rank_contexts(question, contexts, limit=8):
         try:
             from knowledge import concept_synonyms, to_simp
             hay_s = to_simp(hay)
-            hits = sum(1 for t in terms if to_simp(t) in hay_s)
+            _hay_ns = hay_s.replace(" ", "")
+            hits = sum(1 for t in terms
+                       if to_simp(t) in hay_s or to_simp(t) in _hay_ns)
             syn_hit = any(s in hay_s for s in concept_synonyms(question))
         except Exception:
             hits = sum(1 for t in terms if t in hay)
             syn_hit = False
         ratio = hits / len(terms) if terms else 1.0
-        keep = enum or (rel >= 2.0 and ratio >= 0.5) or (
+        _canon_hit = any(t in hay_s for t in
+                         ("退貨", "退货", "退款", "return", "refund")) and \
+            any(k in str(question or "").lower() for k in
+                ("退貨", "退货", "退款", "return", "refund")) and \
+            _value_hit(question, str(c.get("doc", "")),
+                       str(c.get("text", "")))
+        _exhibition_generic = any(k in hay_s for k in
+                                  ("展覽", "展览", "exhibition")) and not any(
+                                      k in hay_s for k in ("退貨", "退货", "退款"))
+        keep = (enum or (_canon_hit and rel >= 1.0) or \
+            (rel >= 2.0 and ratio >= 0.5) or (
             # 同義詞命中 (returns->退貨/annual leave->年假) + 答案屬性:
             # 單一同義詞喺內文得 0.5 分都要入圍, 唔係跨語言問法永遠冇答案。
-            syn_hit and rel >= 0.5
+            syn_hit and rel >= 0.5 and (ratio > 0 or rel >= 2.0)
             and _value_hit(question, str(c.get("doc", "")),
                            str(c.get("text", "")))) or (
             # 單一主題詞 (退貨/假期) 喺內文命中 + 有答案屬性:
@@ -828,7 +877,10 @@ def rank_contexts(question, contexts, limit=8):
             # 之前成段俾擋走。淨提主題冇屬性 (茶水間表格) 唔入。
             bool(terms) and rel >= 1.0 and ratio >= 1.0
             and _value_hit(question, str(c.get("doc", "")),
-                           str(c.get("text", ""))))
+                           str(c.get("text", ""))))) and not (
+                _exhibition_generic and any(
+                    k in str(question or "").lower() for k in
+                    ("退貨", "退货", "退款", "return", "refund")))
         if keep:
             scored.append((-rel, i, c))
     scored.sort(key=lambda x: (x[0], x[1]))

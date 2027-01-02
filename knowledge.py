@@ -5,7 +5,7 @@ Confidential 內容有獨立 level 欄位, 搜尋前先按權限過濾, 未解�
 """
 
 # 防混版標記: 必須同 app_full.VERSION 一致, Admin 頁逐模組檢查。
-MODULE_VERSION = "2027.01.02-r23"
+MODULE_VERSION = "2027.01.02-r24"
 import os
 import re
 import sqlite3
@@ -307,6 +307,8 @@ def agg_permission_ok(tables, allowed_depts, table_dept):
             continue
         # CRM 喺訂單問題入面只係補客戶名嘅相依表, Finance 查應收
         # 唔可以俾佢擋住; 單獨查客戶資料先至要 Sales 權限。
+        if t == "訂單明細" and allowed & {"Sales", "Finance"}:
+            continue
         if t == "CRM" and any(x in ORDER_TABLES for x in tables) \
                 and allowed & {"Sales", "Finance"}:
             continue
@@ -376,7 +378,9 @@ _CONCEPTS = [
     ("產假", "maternity leave"),
     ("項目", "project"), ("進度", "progress", "status"),
     ("訂單", "order"),
-    ("退款", "refund"), ("退貨", "returns", "return policy"),
+    ("退款", "refund", "退貨", "returns", "return policy", "return",
+     "退货", "退款政策", "退貨政策", "退貨指引", "原訂單金額",
+     "原订单金额", "工作天", "完好"),
     ("換貨", "exchange"), ("保養", "warranty"), ("維修", "repair"),
     ("報銷", "reimbursement", "expense claim", "墊支", "實報實銷",
      "攞返錢", "交收據", "claim返"),
@@ -934,6 +938,47 @@ _ENSURED = {}
 _TITLE_DOCS = {}
 
 
+def delete_knowledge_doc(doc_name, db_path=DB_PATH):
+    """刪除一份知識文件索引 (chunks/docs 同步), 回刪走切片數。
+    只刪索引; Drive 原檔由呼叫方按權限處理。"""
+    if not doc_name or not os.path.exists(db_path):
+        return 0
+    conn = init_db(db_path)
+    try:
+        n = conn.execute("SELECT COUNT(*) FROM chunks WHERE doc_name=?",
+                         (doc_name,)).fetchone()[0]
+        conn.execute("DELETE FROM chunks WHERE doc_name=?", (doc_name,))
+        try:
+            conn.execute("DELETE FROM chunks_fast WHERE doc_name=?",
+                         (doc_name,))
+        except sqlite3.Error:
+            pass
+        conn.execute("DELETE FROM docs WHERE doc_name=?", (doc_name,))
+        conn.commit()
+        return int(n)
+    finally:
+        conn.close()
+        _SEARCH_CACHE.clear(); _TITLE_DOCS.clear(); _ENSURED.clear()
+
+
+def purge_test_knowledge_docs(db_path=DB_PATH):
+    """清走獨立測試留低嘅合成文件 TEST-R23-DOC (只限呢個標記)。"""
+    if not os.path.exists(db_path):
+        return []
+    conn = sqlite3.connect(db_path)
+    try:
+        names = [r[0] for r in conn.execute(
+            "SELECT DISTINCT doc_name FROM chunks"
+            " WHERE doc_name LIKE '%TEST-R23-DOC%'")]
+    except sqlite3.Error:
+        names = []
+    finally:
+        conn.close()
+    for n in names:
+        delete_knowledge_doc(n, db_path=db_path)
+    return names
+
+
 def list_knowledge_entries(db_path=DB_PATH, allowed_levels=("Shared",),
                            scope=None, allowed_depts=None,
                            privileged=False):
@@ -964,6 +1009,9 @@ def list_knowledge_entries(db_path=DB_PATH, allowed_levels=("Shared",),
         if is_code_doc(doc):
             continue
         summary = strip_code_comments(summary or "")
+        if any(x in doc.lower() for x in
+               ("2nd_brain", "2nd brain", "master_index", "master index")):
+            continue
         if not doc_visible_to(doc, allowed_depts or [],
                               privileged=privileged):
             continue
@@ -1035,7 +1083,17 @@ def list_answer(entries, question=""):
                         or d != g["entity"]]
             suffix = (f"（{len(g['docs'])} 份檔案）"
                       if len(g.get("docs", [])) > 1 else "")
-            lines.append(f"- {entity_base_name(g['entity'])}{suffix}")
+            _ent = entity_base_name(g['entity'])
+            if is_personal_doc(_ent) or is_salary_doc(_ent) or any(
+                    x in _ent.lower() for x in
+                    ("2nd brain", "2nd_brain", "master index",
+                     "master_index")):
+                continue
+            _ent = re.sub(r"[\w.+-]+@[\w-]+\.[\w.]+", "", _ent)
+            _ent = re.sub(r"\b(?:email|mail)[ _-][A-Za-z]{2,}\b", "",
+                          _ent, flags=re.I).strip(" _-")
+            if _ent:
+                lines.append(f"- {_ent}{suffix}")
     return "\n".join(lines)
 
 
@@ -1069,6 +1127,7 @@ def search(query, allowed_levels=("Shared",), top_n=5, db_path=DB_PATH,
     _STOP = {"文件", "相关", "呢份", "这份", "讲咩", "内容", "资料", "边份",
              "边个", "点样", "系咩", "什么", "甚么", "请问", "帮我", "查下", "睇下",
              "系边", "喺边", "边度", "有咩", "可以用", "我哋", "我地",
+             "有冇文件提过", "有冇提过", "文件提过", "提过", "有冇",
              "点样俾", "点俾", "係邊", "邊度", "點樣", "點俾"}
     # 通用詞唔計覆蓋率: 「年假政策」嘅「政策」、「公司地址」嘅「公司」
     # 喺邊份文件都可能出現, 計埋會令無關政策文件同真正嗰份同分。
@@ -1088,6 +1147,16 @@ def search(query, allowed_levels=("Shared",), top_n=5, db_path=DB_PATH,
             if _st in simp_query and _st not in simp_terms \
                     and _st not in _GENERIC and len(_st) >= 2:
                 simp_terms.append(_st)
+    for _nt in re.findall(r"\d+\s*(?:個工作天|工作天|日|天|個月|月|年|%|元)",
+                          simp_query):
+        _nt2 = re.sub(r"\s+", "", _nt)
+        if _nt2 not in simp_terms:
+            simp_terms.append(_nt2)
+        # 原文可能有空格 (7 日 / 3 個工作天), 計分用去空格版之外
+        # 亦保留數字本身做候選
+        _num_only = re.match(r"\d+", _nt2).group(0)
+        if _num_only not in simp_terms:
+            simp_terms.append(_num_only)
     # 中文長詞拆 bigram 做片語計分 (香港電子展 -> 香港/電子/子展),
     # 唔係成串詞先算命中; 通用/疑問 bigram 唔加。
     _q_chars_stop = set("有几多耐点样计系边度可以唔要个咩乜嘅呢呀啦几时")
@@ -1117,6 +1186,8 @@ def search(query, allowed_levels=("Shared",), top_n=5, db_path=DB_PATH,
     # 通用詞成詞剔走先拆字 (年假政策 -> 年假、公司地址 -> 地址),
     # 唔好逐字剔: 「款」喺條款係通用, 喺退款/付款係 distinctive。
     _char_source = simp_query
+    for _sp in sorted(_STOP, key=len, reverse=True):
+        _char_source = _char_source.replace(_sp, "")
     for _g in sorted((g for g in _GENERIC
                       if re.search(r"[\u4e00-\u9fff]", g)),
                      key=len, reverse=True):
@@ -1321,6 +1392,8 @@ def search(query, allowed_levels=("Shared",), top_n=5, db_path=DB_PATH,
     for _row in rows:
         doc_name, level, chunk_text_val, summary = _row[:4]
         chunk_simp = _row[4] if len(_row) > 4 and _row[4] else to_simp(chunk_text_val).lower()
+        chunk_simp = re.sub(r"(\d)\s+(?=[日天月年个個])", r"\1", chunk_simp)
+        chunk_simp = re.sub(r"(\d[个個])\s+(?=工作天)", r"\1", chunk_simp)
         if doc_name not in _doc_simp_cache:
             _doc_simp_cache[doc_name] = to_simp(doc_name).lower()
         _doc_simp = _doc_simp_cache[doc_name]
