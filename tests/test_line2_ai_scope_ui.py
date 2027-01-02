@@ -70,14 +70,14 @@ class ScopeConsistencyTest(unittest.TestCase):
 
 class PermissionTest(unittest.TestCase):
     def test_salary_only_finance(self):
-        needed = needed_tables("薪金總額幾多")
-        self.assertTrue(needed)
+        needed = needed_tables("薪金總額幾多")  # r5薪金拒絕唔載表, needed可空
         refusal = knowledge.permission_refusal(
             "薪金總額幾多", needed, ["Sales"], TABLE_DEPT)
-        self.assertIn("冇權限查閱薪金", refusal)
-        self.assertIsNone(knowledge.permission_refusal(
+        self.assertIn("唔會喺查詢頁提供薪金數字", refusal)
+        # r5政策: 薪金任何人(包括Finance/管理員)都拒絕唔出數
+        self.assertIsNotNone(knowledge.permission_refusal(
             "薪金總額幾多", needed, ["Finance"], TABLE_DEPT))
-        self.assertIsNone(knowledge.permission_refusal(
+        self.assertIsNotNone(knowledge.permission_refusal(
             "薪金總額幾多", needed, [], TABLE_DEPT, privileged=True))
         # 非數字問法都要閘, 唔好跌去 AI 讀文件
         self.assertIsNotNone(knowledge.permission_refusal(
@@ -195,13 +195,13 @@ class LlmFailureTest(unittest.TestCase):
             self.assertIsNone(err)
             self.assertTrue(llm_qa.is_retrieval_fallback(ans))
             self.assertIn("上午九點", ans)  # 降級出檢索片段, 唔留白
-            self.assertEqual(len(calls), 1)  # 唔逐個模型燒額度
+            self.assertEqual(len(calls), 2)  # r11: 供應商不可用試路由器一次, 上限2次
             self.assertEqual(llm_qa.LAST_LLM_FAILURE["category"],
                              "provider_unavailable")
             # 冷卻期內再問: 唔再打供應商, 即時降級
             ans2, _ = llm_qa.ask_llm("開放時間係幾時", CTX)
             self.assertTrue(llm_qa.is_retrieval_fallback(ans2))
-            self.assertEqual(len(calls), 1)
+            self.assertEqual(len(calls), 2)  # 冷卻期唔再打
 
     def test_model_not_found_tries_router(self):
         calls = []

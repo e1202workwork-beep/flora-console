@@ -20,8 +20,8 @@ import streamlit as st
 import importlib as _importlib
 
 # 版本標記: 每次推送必須更新 (Admin 頁顯示, 對照部署係咪新版)。
-VERSION = "2027.01.02-r10"
-DEPLOY_MARKER = "2027-01-02 r10: 查詢/知識檢索同流程修復（採購批核、部分付款同步、快取失效）"
+VERSION = "2027.01.02-r11"
+DEPLOY_MARKER = "2027-01-02 r11: 查詢/知識檢索同流程修復（採購批核、部分付款同步、快取失效）"
 
 _IMP_DEGRADED = []  # ["mod.name", ...] 混版缺模組/函式清單, Admin banner 顯示
 def _imp(mod, name, fallback):
@@ -456,8 +456,7 @@ def _local_retrieval_fallback(question, contexts, lang_override=None):
                      "身份證", "身分證", "身份证", "護照", "护照",
                      "銀行戶口", "银行户口", "薪金", "薪酬", "糧單",
                      "salary", "payroll", "hkid", "passport")
-    parts = ["AI 暫時未能作答，以下係檢索到嘅相關原文片段（附出處），"
-             "請先參考；稍後可撳「再問一次」。"]
+    parts = ["以下為相關來源原文摘錄（附出處），請以來源文件為準。"]
     seen = 0
     _seen_texts = set()
     for c in contexts or []:
@@ -2122,7 +2121,10 @@ _all_labels = {1: T("tab1"), 2: T("tab2"), 3: T("tab3"), 4: T("tab4"), 5: T("tab
 # 工作台 template、Admin 設定一齊打 Drive), 揀一行就成頁灰住等幾秒。
 # 改橫向導航, 次序/名稱不變; 未顯示頁面嘅 widget 值由 snapshot 還原,
 # 切頁唔會唔見已填內容。
-for _k, _v in (st.session_state.get("_widget_snapshot") or {}).items():
+_snap_page = st.session_state.get("active_page")
+_snap_items = (st.session_state.get("_widget_snapshot") or {}).items() if st.session_state.get("_snapshot_restored_for") != _snap_page else []
+st.session_state["_snapshot_restored_for"] = _snap_page
+for _k, _v in _snap_items:
     # 按鈕/download/form-submit 嘅值 (bool) 唔可以 assign 入 session_state,
     # 還原咗會喺建立按鈕嗰陣爆 StreamlitValueAssignmentNotAllowedError。
     # file_uploader 一樣唔俾 assign（空值 None/[] 都唔得）: 跳過還原，
@@ -3829,7 +3831,18 @@ if _show(7):
                     columns=[c for c in ("付款狀態", "累計已收", "剩餘金額",
                                          "訂單總額")
                              if c in st.session_state[_key].columns])
+            if _d == "Procurement":
+                # 供應商/採購紀錄只顯示採購欄位: 舊表混入出貨單欄位
+                # (出貨編號/客戶/送貨...) 唔好出街; 同義欄映射返標準欄,
+                # 原始其他欄保留喺 session 表唔刪數據, 只收窄顯示/編輯欄。
+                _sup_map = {"Supplier":"供應商","供應商名稱":"供應商","Item":"項目","項目名稱":"項目","Quote":"報價","報價金額":"報價","PO No.":"採購單","採購單編號":"採購單","收貨":"收貨狀態","Delivery Date":"交貨日期","Payment Status":"付款狀態"}
+                _sdf = st.session_state[_key].rename(columns={k:v for k,v in _sup_map.items() if k in st.session_state[_key].columns and v not in st.session_state[_key].columns})
+                for _c in _cols:
+                    if _c not in _sdf.columns: _sdf[_c]=""
+                st.session_state[_key] = ensure_workbench(_sdf)
             _all_cols = list(st.session_state[_key].columns)
+            if _d == "Procurement":
+                _all_cols = [c for c in _all_cols if c in ([NO,TX_ID]+_cols+[ATTACHMENT])]
             if _d == "CRM":
                 _lang_view = st.radio(_tr("內容語言"), ["繁中", "簡中", "英文"], horizontal=True, key="crm_lang_view")
                 _hide = {"繁中": ["英文公司名稱","英文地址","簡體公司名稱","簡體地址"],
@@ -4089,15 +4102,22 @@ if _show(7):
                 if _sel_rows:
                     # 篩選後嘅位置要對返原表行號
                     _pos = int(_sel_rows[0])
-                    st.session_state[f"clicked_row_{_d}"] = int(_visible_idx[_pos]) + 1 if _pos < len(_visible_idx) else _pos + 1
+                    _sel_label = _visible_idx[_pos] if _pos < len(_visible_idx) else _pos
+                    _sel_pos = list(_full_df.index).index(_sel_label) if _sel_label in list(_full_df.index) else _pos
+                    st.session_state[f"clicked_row_{_d}"] = _sel_pos + 1
+                    st.session_state[f"clicked_tx_{_d}"] = str(_full_df.iloc[_sel_pos].get(TX_ID,"") or "") if _sel_pos < len(_full_df) else ""
             if _fin_report and _trash_clicked:
                 if not st.session_state.get(f"clicked_row_{_d}"):
                     st.warning("先㩒表格揀一行，再撳刪除。")
                 else:
+                    _del_tx = str(st.session_state.get(f"clicked_tx_{_d}") or "")
                     _del_idx = int(st.session_state[f"clicked_row_{_d}"]) - 1
-                    if 0 <= _del_idx < len(st.session_state[_key]):
-                        st.session_state[f"pending_delete_{_d}"] = str(
-                            st.session_state[_key].iloc[_del_idx].get(TX_ID, "") or "")
+                    if not _del_tx and 0 <= _del_idx < len(st.session_state[_key]):
+                        _del_tx = str(st.session_state[_key].iloc[_del_idx].get(TX_ID, "") or "")
+                    # 篩選中刪除: 確認面板即刻喺表格下方顯示, 唔受篩選隱藏;
+                    # 用 Transaction ID 鎖定嗰行, 篩選位置變都唔會刪錯行。
+                    if _del_tx:
+                        st.session_state[f"pending_delete_{_d}"] = _del_tx
             # 刪除訂單/一行：兩步確認 + 權限再驗 + audit 連明細，唔一撳即刪
             _pending_tx = st.session_state.get(f"pending_delete_{_d}")
             if _fin_report and _pending_tx:

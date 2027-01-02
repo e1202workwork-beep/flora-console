@@ -5,7 +5,7 @@ API key 存放於 Streamlit Secrets（OPENROUTER_API_KEY），不寫入程式碼
 不記錄 key、問題或資料內容。"""
 
 # 防混版標記: 必須同 app_full.VERSION 一致, Admin 頁逐模組檢查。
-MODULE_VERSION = "2027.01.02-r10"
+MODULE_VERSION = "2027.01.02-r11"
 import os
 import threading
 
@@ -403,7 +403,7 @@ def _classify_error(exc):
 # 只有型號本身唔存在/冇合規端點，先值得試下一個型號（路由器）。
 # 供應商暫時不可用、限流、逾時、驗證、額度問題換型號多數都係
 # 同一結局，逐個試只會燒免費每日額度同拉長等待，即時降級原文。
-_RETRY_NEXT_MODEL = {"model_not_found", "no_compliant_endpoint"}
+_RETRY_NEXT_MODEL = {"model_not_found", "no_compliant_endpoint", "provider_unavailable", "empty_response", "timeout", "network"}
 _STOP_CATEGORIES = {"auth", "rate_limited", "bad_request", "credits",
                     "provider_unavailable", "timeout", "network",
                     "empty_response", "unknown"}
@@ -426,8 +426,9 @@ def _models_to_try():
 def is_retrieval_fallback(answer):
     """答案係咪 AI 失敗降級嘅檢索原文 (唔好快取, 下次要俾機會重試 AI)。"""
     a = str(answer or "").lstrip()
-    return a.startswith(("今次未能生成 AI 答案",
-                         "The AI answer could not be generated"))
+    return a.startswith(("今次未能生成 AI 答案", "以下為與問題最相關的來源原文摘錄",
+                         "The AI answer could not be generated",
+                         "Relevant source excerpts are shown below"))
 
 
 def diagnose_llm_config():
@@ -812,13 +813,10 @@ def build_retrieval_fallback(question, contexts, lang_override=None):
     if not snippets:
         return plain_not_found(question, lang_override)
     if english:
-        lines = ["The AI answer could not be generated this time. "
-                 "The most relevant source excerpts are shown below for "
-                 "immediate reference; they have not been rewritten by AI, "
-                 "so please rely on the source documents."]
+        lines = ["Relevant source excerpts are shown below. "
+                 "Please rely on the source documents."]
     else:
-        lines = ["今次未能生成 AI 答案。以下為與問題最相關的檢索原文，"
-                 "供即時查閱；原文未經 AI 改寫，請以來源文件為準。"]
+        lines = ["以下為與問題最相關的來源原文摘錄，請以來源文件為準。"]
     for doc, excerpt in snippets:
         lines.append(f"\n【來源：{doc}】\n{excerpt}" if doc
                      else f"\n{excerpt}")
@@ -838,7 +836,7 @@ def _openrouter_client(key, timeout):
 def _call_model(prompt, key, model, timeout, stream=False):
     client = _openrouter_client(key, timeout)
     return client.chat.completions.create(
-        model=model, stream=stream, temperature=0, max_tokens=900,
+        model=model, stream=stream, temperature=0, max_tokens=600,
         messages=[{"role": "system", "content": SYSTEM_PROMPT},
                   {"role": "user", "content": prompt}],
         extra_body={"provider": dict(OPENROUTER_PROVIDER_PREFS),
@@ -894,7 +892,7 @@ def _ask_openrouter(prompt, key):
                     int((_time.monotonic() - started) * 1000))
                 return answer, None
             last_category, last_status = "empty_response", None
-            break  # 空回覆唔再試下一個型號燒額度, 直接降級原文
+            continue  # 空回覆試路由器一次; 限流/額度唔試, 唔燒額度
     finally:
         _LLM_GATE.release()
     _record_failure(last_category, model=last_model, status=last_status,
@@ -1018,7 +1016,7 @@ def _stream_openrouter(prompt, key):
                     int((_time.monotonic() - started) * 1000))
                 return
             last_category, last_status = "empty_response", None
-            break  # 空回覆唔再試下一個型號燒額度, 直接降級原文
+            continue  # 空回覆試路由器一次; 限流/額度唔試, 唔燒額度
     finally:
         _LLM_GATE.release()
     _record_failure(last_category, model=last_model, status=last_status,
