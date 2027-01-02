@@ -6,9 +6,10 @@ class R16(unittest.TestCase):
   out=L.build_retrieval_fallback("退貨政策",CTX)
   self.assertIn("7日",out)
   for bad in ("folder","WhatsApp","內部備註"): self.assertNotIn(bad,out)
- def test_question_asks_whatsapp_keeps(self):
+ def test_question_asks_whatsapp_still_removed(self):
+  # r18: 就算問題問 WhatsApp, 查詢結果都唔出 WhatsApp 文字來源
   out=L.strip_internal_notes("WhatsApp講咗咩退貨","WhatsApp訊息：7日退貨。folder喺Drive。")
-  self.assertIn("WhatsApp",out); self.assertNotIn("folder",out)
+  self.assertNotIn("WhatsApp",out); self.assertNotIn("folder",out)
  def test_retry_categories(self):
   self.assertIn("rate_limited",L._RETRY_NEXT_MODEL)
   self.assertNotIn("quota_exhausted_daily",L._RETRY_NEXT_MODEL)

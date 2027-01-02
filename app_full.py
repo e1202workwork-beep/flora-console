@@ -20,8 +20,8 @@ import streamlit as st
 import importlib as _importlib
 
 # 版本標記: 每次推送必須更新 (Admin 頁顯示, 對照部署係咪新版)。
-VERSION = "2027.01.02-r17"
-DEPLOY_MARKER = "2027-01-02 r17: 查詢頁唔再列機密資料夾"
+VERSION = "2027.01.02-r18"
+DEPLOY_MARKER = "2027-01-02 r18: 查詢結果唔出內部資料夾/WhatsApp文字來源"
 
 _IMP_DEGRADED = []  # ["mod.name", ...] 混版缺模組/函式清單, Admin banner 顯示
 def _imp(mod, name, fallback):
@@ -289,7 +289,8 @@ _EXPECTED_FUNCS = {
                   "is_list_question", "knowledge_gate"),
     "llm_qa": ("ask_llm", "ask_llm_stream", "build_retrieval_fallback",
                "is_retrieval_fallback", "parse_clarification",
-               "resolve_choice_input"),
+               "resolve_choice_input", "strip_internal_notes",
+               "clean_source_label"),
     "aggregate_tools": ("needed_tables", "answer_query", "TABLE_DEPT",
                         "sensitive_refusal", "salary_refusal",
                         "looks_like_numeric_query",
@@ -431,6 +432,50 @@ scope_options = _imp("knowledge", "scope_options",
                      lambda allowed: ["以上全部"] + list(allowed or []) + ["展覽會", "其他"])
 scope_agg_tables = _imp("knowledge", "scope_agg_tables", lambda tables, *a, **k: [])
 agg_permission_ok = _imp("knowledge", "agg_permission_ok", _stub_false)
+def _clean_source_label(value):
+    """r18: 查詢結果顯示名淨化, 唔出內部資料夾/WhatsApp/文字來源。"""
+    _fn = globals().get("clean_source_label")
+    if _fn is not None:
+        try:
+            return _fn(value)
+        except Exception:
+            pass
+    import re as _re
+    label = str(value or "").strip().replace("\\", "/")
+    if "/" in label:
+        label = label.rsplit("/", 1)[-1].strip()
+    for _pat in (r"whats\s*app", r"confidential", r"shared", r"folder",
+                 r"資料夾", r"文件夾", r"檔案夾", r"文字來源",
+                 r"訊息來源", r"內部(?:溝通|通訊|訊息|備註|文字|來源)?"):
+        label = _re.sub(_pat, " ", label, flags=_re.I)
+    return _re.sub(r"[\s\-–—/|:：()（）\[\]【】]+", " ", label).strip()
+
+
+def _clean_query_render(text):
+    """r18: 所有查詢結果渲染前最後過濾 (連快取舊答案),
+    內部資料夾/WhatsApp/文字來源一律唔出。"""
+    _fn = globals().get("strip_internal_notes")
+    if _fn is not None:
+        try:
+            return _fn("", str(text or ""))
+        except Exception:
+            pass
+    import re as _re
+    out = []
+    for line in str(text or "").splitlines():
+        segs = _re.findall(r"[^。；;，,\n]+[。；;，,]?", line)
+        kept = [seg for seg in segs if not any(
+            k in seg.lower() for k in (
+                "folder", "資料夾", "文件夾", "檔案夾", "whatsapp",
+                "whats app", "文字來源", "訊息來源", "群組訊息",
+                "內部溝通", "內部通訊", "內部訊息", "內部備註",
+                "confidential/", "shared/", "原資料夾"))]
+        joined = "".join(kept).strip(" ，,")
+        if joined:
+            out.append(joined)
+    return "\n".join(out).strip()
+
+
 def _local_retrieval_fallback(question, contexts, lang_override=None):
     """AI 失敗/模組混版時嘅 app 層降級: 只出相關檢索原文片段+出處。
     優先用 llm_qa.build_retrieval_fallback (個人資料遮蔽+相關性過濾+
@@ -461,7 +506,9 @@ def _local_retrieval_fallback(question, contexts, lang_override=None):
     _seen_texts = set()
     for c in contexts or []:
         text = str((c or {}).get("text") or "").strip()
-        doc = str((c or {}).get("doc") or "來源").strip().replace("\\", "/").rsplit("/", 1)[-1]
+        doc = str((c or {}).get("doc") or "").strip().replace("\\", "/").rsplit("/", 1)[-1]
+        doc = _re.sub(r"whats\s*app|confidential|shared|folder|資料夾|文件夾|檔案夾|文字來源|訊息來源|內部(?:溝通|通訊|訊息|備註|文字|來源)?",
+                      " ", doc, flags=_re.I).strip(" -–—/|:：")
         if not text or any(k in doc.lower() for k in _personal_doc):
             continue
         if _terms and not any(t in (doc + " " + text).lower()
@@ -485,11 +532,13 @@ def _local_retrieval_fallback(question, contexts, lang_override=None):
         # 逐句遮蔽: 個人句剔走, 電郵/電話/身份證/銀行戶口遮蔽
         _kept = []
         for _seg in _re.findall(r"[^。；;，,]+[。；;，,]?", text):
-            _internal = tuple(k for k in (
-                    "folder", "資料夾", "文件夾", "whatsapp",
-                    "內部溝通", "內部通訊", "內部訊息", "內部備註",
-                    "internal note", "internal communication")
-                    if k not in _q)
+            _internal = ("folder", "資料夾", "文件夾", "檔案夾",
+                         "whatsapp", "whats app", "文字來源",
+                         "訊息來源", "群組訊息", "聊天記錄",
+                         "對話記錄", "內部溝通", "內部通訊",
+                         "內部訊息", "內部備註", "internal note",
+                         "internal communication", "confidential/",
+                         "shared/", "原資料夾")
             if any(k in _seg.lower() for k in _personal_doc + _internal + (
                     "住址", "出生日期", "緊急聯絡", "住喺", "住在")):
                 continue
@@ -511,7 +560,7 @@ def _local_retrieval_fallback(question, contexts, lang_override=None):
         if _norm_text in _seen_texts:
             continue
         _seen_texts.add(_norm_text)
-        parts.append(f"**{doc}**\n\n{text[:800]}")
+        parts.append(f"**{doc}**\n\n{text[:800]}" if doc else text[:800])
         seen += 1
         if seen >= 3:
             break
@@ -586,6 +635,8 @@ is_incomplete_answer = _imp("llm_qa", "is_incomplete_answer", _stub_false)
 is_retrieval_fallback = _imp("llm_qa", "is_retrieval_fallback", _stub_false)
 not_found_message = _imp("llm_qa", "not_found_message", lambda *a, **k: "搵唔到相關資料。")
 parse_clarification = _imp("llm_qa", "parse_clarification", _stub_none)
+strip_internal_notes = _imp("llm_qa", "strip_internal_notes", None)
+clean_source_label = _imp("llm_qa", "clean_source_label", None)
 resolve_choice_input = _imp("llm_qa", "resolve_choice_input", _stub_none)
 ask_llm_stream = _imp("llm_qa", "ask_llm_stream", _fb_ask_llm_stream)
 strip_clarification_marker = _imp("llm_qa", "strip_clarification_marker", _stub_identity)
@@ -1639,7 +1690,7 @@ def confidential_contexts():
             if _h not in _seen:
                 index_text(name, text, level=folder, source="drive:" + folder)
                 _seen.add(_h)
-            label = folder.replace("confidential/", "Confidential / ") + " / " + name
+            label = name  # r18: 唔將內部資料夾名放入查詢上下文/來源標籤
             for i in range(0, min(len(text), 120000), 12000):
                 contexts.append({"doc": label, "text": text[i:i + 12000]})
     return contexts
@@ -1800,7 +1851,9 @@ DOC_DISPLAY_NAMES = {
 
 
 def doc_display_name(doc):
-    return DOC_DISPLAY_NAMES.get(doc, doc[:-4] if doc.endswith(".txt") else doc)
+    _name = DOC_DISPLAY_NAMES.get(
+        doc, doc[:-4] if str(doc).endswith(".txt") else doc)
+    return _clean_source_label(_name)
 
 def _is_admin_unlocked():
     if not st.session_state.get("session_token"):
@@ -2444,7 +2497,7 @@ if _show(1):
                     pass
                 if _agg_ans:
                     st.markdown("**回答**")
-                    st.markdown(_agg_ans)
+                    st.markdown(_clean_query_render(_agg_ans))
                     if st.session_state.get("_last_logged_query") != q_input:
                         st.session_state["_last_logged_query"] = q_input
                         _log_action("查詢", q_input)
@@ -2452,7 +2505,7 @@ if _show(1):
     if _demo_mode() and q_input:
         from demo_data import demo_answer
         st.markdown("**AI 回答（示範）**")
-        st.write(demo_answer(q_input))
+        st.write(_clean_query_render(demo_answer(q_input)))
         q_input = ""  # 示範模式唔行真搜尋/真知識庫/LLM
     if q_input and st.session_state.get("_last_logged_query") != q_input:
         st.session_state["_last_logged_query"] = q_input
@@ -2533,7 +2586,7 @@ if _show(1):
                     f" 範圍{'收窄' if _scope_docs else '全庫'}")
         order_matches = search_orders_for_query(search_q) if _show(3) else pd.DataFrame()
         if not order_matches.empty:
-            st.markdown("**訂單資料** [data/sample_orders.xlsx]")
+            st.markdown("**訂單資料**")
             display_df(st, order_matches, use_container_width=True)
             for _, row in order_matches.iterrows():
                 ctx = row_to_context(row)
@@ -2575,7 +2628,9 @@ if _show(1):
                 k in str(c).lower() for k in
                 ("email", "電郵", "电话", "電話", "phone", "mobile",
                  "身份證", "身分證", "hkid", "護照", "passport",
-                 "銀行戶口", "银行户口", "住址", "出生"))]
+                 "銀行戶口", "银行户口", "住址", "出生",
+                 "whatsapp", "folder", "資料夾", "文件夾",
+                 "文字來源", "訊息來源", "內部備註"))]
             display_df(st, _m.drop(columns=_drop) if _drop else _m,
                        use_container_width=True)
         if not results and order_matches.empty and not _ws_hits:
@@ -2639,7 +2694,7 @@ if _show(1):
                 st.markdown("**你問緊邊一個？揀咗我先針對嗰個範圍查，答得快啲準啲。**")
                 _qid2 = hashlib.md5(q.encode("utf-8")).hexdigest()[:8]
                 for _i, _cand in enumerate(_cands, 1):
-                    if st.button(f"{_i}. {_cand}", key=f"scope_{_qid2}_{_i}"):
+                    if st.button(f"{_i}. {_clean_source_label(_cand)}", key=f"scope_{_qid2}_{_i}"):
                         _docs = [r["doc"] for r in results
                                  if doc_display_name(r["doc"]) == _cand
                                  or doc_display_name(r["doc"]).startswith(
@@ -2681,7 +2736,7 @@ if _show(1):
                 None if _q_scope == "以上全部" else _q_scope,
                 _real_depts, privileged=_privileged)
             _answer_label.markdown("**知識庫清單**")
-            st.markdown(list_answer(_entries, search_q))
+            st.markdown(_clean_query_render(list_answer(_entries, search_q)))
         else:
             # 後台摘要 memory 排最前: AI 先睇每份大文件嘅重點摘要,
             # 之後先係關鍵字段落、全部索引條目同對中條目全文 (完整性唔減)。
@@ -2718,9 +2773,9 @@ if _show(1):
                     _entries = [e for e in _entries
                                 if classify_doc((e.splitlines() or [""])[0])
                                 == _q_scope]
-                contexts += [{"doc": "2nd_Brain_Master (Google Doc 索引)", "text": e}
+                contexts += [{"doc": "知識文件", "text": e}
                              for e in _entries[:40]]
-            contexts += [{"doc": "2nd_Brain_Master (Google Doc 全文)",
+            contexts += [{"doc": "知識文件",
                           "text": get_detail_for_entry(hit["entry"])}
                          for hit in index_hits[:3]]
             # Confidential: 只送對中段落 (WhatsApp 逐項問題送多啲)
@@ -2881,10 +2936,10 @@ if _show(1):
                             st.session_state.pop("qa_resolved", None)
                         st.session_state["qa_pending"] = {
                             "question": q, "choices": _choices}
-                        st.markdown(strip_clarification_marker(answer))
+                        st.markdown(_clean_query_render(strip_clarification_marker(answer)))
                         _qid = hashlib.md5(q.encode("utf-8")).hexdigest()[:8]
                         for _i, _choice in enumerate(_choices, 1):
-                            if st.button(f"{_i}. {_choice}",
+                            if st.button(f"{_i}. {_clean_source_label(_choice)}",
                                          key=f"qa_choice_{_qid}_{_i}"):
                                 st.session_state["qa_resolved"] = {
                                     "input_key": q_input, "question": q,
@@ -2895,7 +2950,7 @@ if _show(1):
                         st.caption("請選擇其中一項，或輸入編號／名稱。")
                     else:
                         if q != q_input and _resolved_now.get("choice"):
-                            st.caption(f"已選擇：{_resolved_now['choice']}")
+                            st.caption(f"已選擇：{_clean_source_label(_resolved_now['choice'])}")
                             if q_input == _resolved_now.get("question"):
                                 if st.button("重新選擇", key="qa_rechoose"):
                                     st.session_state.pop("qa_resolved", None)
@@ -2903,7 +2958,7 @@ if _show(1):
                             else:
                                 st.caption("如需更改，可輸入其他編號，或重新輸入原問題。")
                         if not _streamed:
-                            st.markdown(strip_clarification_marker(answer))
+                            st.markdown(_clean_query_render(strip_clarification_marker(answer)))
                         show_cited_page_images(answer, results, search_q)
                         # 「答錯咗」回饋: 入問題報告, 之後入測試集做回歸
                         if not _demo_mode() and st.button(

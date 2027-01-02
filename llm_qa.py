@@ -5,7 +5,7 @@ API key 存放於 Streamlit Secrets（OPENROUTER_API_KEY），不寫入程式碼
 不記錄 key、問題或資料內容。"""
 
 # 防混版標記: 必須同 app_full.VERSION 一致, Admin 頁逐模組檢查。
-MODULE_VERSION = "2027.01.02-r17"
+MODULE_VERSION = "2027.01.02-r18"
 import os
 import threading
 
@@ -177,8 +177,8 @@ def verify_citations(answer, contexts, question=None):
     import re as _re
     if not answer:
         return answer, []
-    docs = [str(c.get("doc", "")) for c in (contexts or [])]
-    texts = {str(c.get("doc", "")): str(c.get("text", ""))
+    docs = [clean_source_label(c.get("doc", "")) for c in (contexts or [])]
+    texts = {clean_source_label(c.get("doc", "")): str(c.get("text", ""))
              for c in (contexts or [])}
     bad = []
 
@@ -501,40 +501,75 @@ def _detect_language(question, lang_override=None):
 
 _INTERNAL_NOTE_CATS = {
     "folder": ("folder", "資料夾", "文件夾", "檔案夾", "目錄路徑",
-               "confidential/", "shared/", "drive 路徑", "存放位置"),
+               "confidential/", "shared/", "drive 路徑", "存放位置",
+               "原資料夾", "機密資料夾", "內部資料夾"),
     "whatsapp": ("whatsapp", "whats app", "wa 群", "群組訊息",
-                 "聊天記錄", "聊天紀錄", "對話記錄", "對話紀錄"),
+                 "聊天記錄", "聊天紀錄", "對話記錄", "對話紀錄",
+                 "文字來源", "訊息來源", "信息來源", "對話來源"),
     "internal": ("內部溝通", "內部通訊", "內部訊息", "內部備註",
                  "內部註記", "內部留言", "同事留言", "internal note",
                  "internal communication", "internal message",
-                 "僅供內部", "只供內部"),
+                 "僅供內部", "只供內部", "內部文字", "內部來源"),
 }
-_QUESTION_ASKS = {
-    "folder": ("folder", "資料夾", "文件夾", "檔案夾", "邊度搵",
-               "放喺邊", "存放", "路徑", "目錄"),
-    "whatsapp": ("whatsapp", "whats app", "群組", "聊天", "對話"),
-    "internal": ("內部溝通", "內部通訊", "內部訊息", "內部備註",
-                 "內部註記", "內部留言", "同事留言", "internal"),
-}
+# r18: 查詢結果一律唔出內部資料夾/WhatsApp/文字來源, 就算問題本身
+# 問嗰類嘢都唔例外 (Eric 指示 remove all)。搜尋/權限邏輯不變,
+# 只係渲染同送 AI 嘅上下文標籤/段落清除。
+_INTERNAL_BANNED = tuple(k for keys in _INTERNAL_NOTE_CATS.values()
+                         for k in keys)
+
+
+def clean_source_label(value):
+    """來源/文件顯示名淨化: 剔走資料夾路徑、Confidential/Shared/
+    WhatsApp 等內部標籤, 只留文件本身個名; 淨係內部標籤就回空。"""
+    import re as _re
+    label = str(value or "").strip().replace("\\", "/")
+    # 路徑式標籤只留最後一段 (Confidential / whatsapp / 退貨指引)
+    if "/" in label:
+        label = label.rsplit("/", 1)[-1].strip()
+    if label.lower() in ("2nd_brain_master (google doc 索引)",
+                         "2nd_brain_master (google doc 全文)",
+                         "2nd_brain_master", "2nd brain master"):
+        return ""
+    # 剔走內部字眼本身, 保留其餘文件名
+    for pat in (r"whats\s*app", r"confidential", r"shared", r"folder",
+                r"資料夾", r"文件夾", r"檔案夾", r"內部(?:溝通|通訊|訊息|備註|註記|留言|文字|來源)?",
+                r"文字來源", r"訊息來源", r"信息來源", r"對話來源",
+                r"群組訊息", r"聊天[記紀]錄", r"對話[記紀]錄"):
+        label = _re.sub(pat, " ", label, flags=_re.I)
+    label = _re.sub(r"[\s\-–—/|:：()（）\[\]【】]+", " ", label).strip()
+    return label
 
 
 def strip_internal_notes(question, text):
-    """r16: 摘錄/AI 上下文剔走提及 folder/WhatsApp/內部溝通嘅段落,
-    除非問題本身問嗰類嘢。逐句/逐行判斷, 政策正文唔受影響。"""
+    """r18: 摘錄/AI 上下文/答案一律剔走提及內部資料夾、WhatsApp、
+    文字來源、內部溝通嘅段落, 無例外。逐句/逐分句判斷, 同句入面
+    嘅政策正文 (逗號分開) 保留。"""
     import re as _re
-    q = str(question or "").lower()
-    banned = []
-    for cat, keys in _INTERNAL_NOTE_CATS.items():
-        if not any(k in q for k in _QUESTION_ASKS[cat]):
-            banned.extend(keys)
-    if not banned:
-        return str(text or "")
+    text = str(text or "")
+    # 引用標籤先淨化文件名, 唔好成個引用俾 banned 字眼拖走
+    def _cite(m):
+        name = clean_source_label(m.group(1))
+        return f"\n【來源: {name}】\n" if name else ""
+    text = _re.sub(r"【來源[:：]\s*([^】]+)】", _cite, text)
+    # 索引元數據塊: 【資料夾/展會: X】【來源】Drive 檔案…【備註】…
+    text = _re.sub(r"【(?:資料夾|文件夾|檔案夾)[^】]*】", "", text)
+    text = _re.sub(r"【(?:備註|處理模式|時間)】[^【\n]*", "", text)
+    text = _re.sub(r"【來源】[^【\n]*", "", text)
+    text = _re.sub(r"來源文件[:：][^\n，。；;]*", "", text)
+    # 內部路徑
+    text = _re.sub(
+        r"(?:confidential|shared|knowledge_docs|workspace)/[^\s，。；：、）)]+",
+        "", text, flags=_re.I)
+    text = _re.sub(r"drive:[^\s，。；：、）)]+", "", text, flags=_re.I)
     out_lines = []
-    for line in str(text or "").splitlines():
-        segs = _re.findall(r"[^。；;]+[。；;]?", line)
+    for line in text.splitlines():
+        # 分句保留標點; 逗號都分, 政策正文唔會俾同句內部註拖走
+        segs = _re.findall(r"[^。；;，,\n]+[。；;，,]?", line)
         kept = [seg for seg in segs
-                if not any(k in seg.lower() for k in banned)]
-        joined = "".join(kept).strip()
+                if not any(k in seg.lower() for k in _INTERNAL_BANNED)]
+        joined = "".join(kept).strip(" ，,")
+        # 清走剔段後剩低嘅空標籤/標點
+        joined = _re.sub(r"【\s*】|\(\s*\)|（\s*）", "", joined).strip()
         if joined:
             out_lines.append(joined)
     return "\n".join(out_lines).strip()
@@ -573,6 +608,7 @@ def filter_contexts_for_ai(question, contexts):
                 and not personal_doc_named(question, doc):
             continue
         nc = dict(c)
+        nc["doc"] = clean_source_label(doc)
         nc["text"] = strip_internal_notes(question,
                                           mask_personal_text(text))
         if nc["text"]:
@@ -815,7 +851,7 @@ def _build_prompt(question, contexts, lang_override=None):
         text = _excerpt_window(question, str(c.get("text", "")),
                                width=min(2500, budget))
         budget -= len(text)
-        parts.append(f"【來源: {c.get('doc', '')}】\n{text}")
+        parts.append(f"【來源: {clean_source_label(c.get('doc', ''))}】\n{text}")
     today = datetime.datetime.now(
         datetime.timezone(datetime.timedelta(hours=8))).strftime("%Y-%m-%d")
     lang = _detect_language(question, lang_override)
@@ -836,7 +872,7 @@ def build_retrieval_fallback(question, contexts, lang_override=None):
     # 冇相關段落就一句明講冇, 唔好拎唔相關原文充數。
     contexts = rank_contexts(question, contexts, limit=3)
     import re as _re
-    snippets = [(str(c.get("doc", "")).strip().replace("\\", "/").rsplit("/", 1)[-1],
+    snippets = [(clean_source_label(c.get("doc", "")),
                  _re.sub(r"(?:[A-Za-z]:\\[^\s，。；：、]+|/(?:home|workspace|tmp|var|opt|Users)/[^\s，。；：、]+|(?:knowledge_docs|workspace)/[^\s，。；：、]+)", "", _excerpt_window(question, c.get("text", ""))))
                 for c in contexts if str(c.get("text", "")).strip()]
     # 摘錄去重: 同一段經搜尋 chunk/細檔全文/摘要/索引入嚟,
@@ -1110,14 +1146,25 @@ def ask_llm_stream(question, contexts, api_key=None, lang_override=None):
         if piece and piece.strip():
             produced = True
         pieces.append(piece or "")
-        # 留尾 40 字先出: 電話/電郵俾串流切開兩段都遮得住,
-        # 唔好未遮就顯示俾用戶睇。
+        # r18: 逐句先出。內部資料夾/WhatsApp 字眼可能喺句尾先出現,
+        # 未成句就顯示會漏; 等句號/換行先過濾成句再 yield。
         _hold += piece or ""
-        if len(_hold) > 40:
-            yield _mask_answer(_hold[:-40], question)
-            _hold = _hold[-40:]
+        while True:
+            _m = None
+            for _i, _ch in enumerate(_hold):
+                if _ch in "。；;\n":
+                    _m = _i
+                    break
+            if _m is None:
+                break
+            _seg, _hold = _hold[:_m + 1], _hold[_m + 1:]
+            _clean = _mask_answer(_seg, question)
+            if _clean.strip():
+                yield _clean
     if produced and _hold:
-        yield _mask_answer(_hold, question)
+        _clean = _mask_answer(_hold, question)
+        if _clean.strip():
+            yield _clean
     if not produced:
         _CALL_STATS["knowledge_failures"] += 1
         yield build_retrieval_fallback(question, contexts, lang_override)

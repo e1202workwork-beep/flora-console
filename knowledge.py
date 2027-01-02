@@ -5,7 +5,7 @@ Confidential 內容有獨立 level 欄位, 搜尋前先按權限過濾, 未解�
 """
 
 # 防混版標記: 必須同 app_full.VERSION 一致, Admin 頁逐模組檢查。
-MODULE_VERSION = "2027.01.02-r17"
+MODULE_VERSION = "2027.01.02-r18"
 import os
 import re
 import sqlite3
@@ -603,7 +603,15 @@ def entity_base_name(name):
     """同一實體嘅摘要/補充檔/版本檔歸返同一個候選名, 唔好俾用戶揀兩次同一樣。
     年份保留 (IFA 2026 同 IFA 2027 係兩個實體, 唔可以合併);
     版本號/日期後綴剔走 (退款政策_v1/_v2 係同一政策嘅版本)。"""
-    base = str(name or "").strip()
+    base = str(name or "").strip().replace("\\", "/")
+    # r18: 候選/清單顯示名唔出內部資料夾/WhatsApp 路徑標籤
+    if "/" in base:
+        base = base.rsplit("/", 1)[-1].strip()
+    for _pat in (r"whats\s*app", r"confidential", r"shared", r"folder",
+                 r"資料夾", r"文件夾", r"檔案夾", r"文字來源",
+                 r"訊息來源", r"內部(?:溝通|通訊|訊息|備註|文字|來源)?"):
+        base = re.sub(_pat, " ", base, flags=re.I)
+    base = re.sub(r"[\s\-–—/|:：()（）\[\]【】]+", " ", base).strip()
     if base.lower().endswith((".txt", ".pdf", ".md", ".docx")):
         base = base.rsplit(".", 1)[0]
     for suf in _CAND_SUFFIXES:
@@ -950,7 +958,7 @@ def list_answer(entries, question=""):
                         or d != g["entity"]]
             suffix = (f"（{len(g['docs'])} 份檔案）"
                       if len(g.get("docs", [])) > 1 else "")
-            lines.append(f"- {g['entity']}{suffix}")
+            lines.append(f"- {entity_base_name(g['entity'])}{suffix}")
     return "\n".join(lines)
 
 
