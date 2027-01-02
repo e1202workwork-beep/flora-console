@@ -18,5 +18,5 @@ class R14(unittest.TestCase):
  def test_audit_auto(self):
   s=open('app_full.py',encoding='utf-8').read()
   self.assertIn('自動備份去公司 Drive',s);self.assertIn('自動備份：立即備份一次',s)
-  self.assertIn('2027.01.02-r21',s)
+  self.assertIn('2027.01.02-r22',s)
 if __name__=='__main__':unittest.main()

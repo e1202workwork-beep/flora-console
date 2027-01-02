@@ -5,7 +5,7 @@ API key 存放於 Streamlit Secrets（OPENROUTER_API_KEY），不寫入程式碼
 不記錄 key、問題或資料內容。"""
 
 # 防混版標記: 必須同 app_full.VERSION 一致, Admin 頁逐模組檢查。
-MODULE_VERSION = "2027.01.02-r21"
+MODULE_VERSION = "2027.01.02-r22"
 import os
 import threading
 
@@ -501,8 +501,10 @@ def _detect_language(question, lang_override=None):
 
 _INTERNAL_NOTE_CATS = {
     "folder": ("folder", "資料夾", "文件夾", "檔案夾", "目錄路徑",
-               "confidential/", "shared/", "drive 路徑", "存放位置",
-               "原資料夾", "機密資料夾", "內部資料夾"),
+               "confidential", "shared/", "drive 路徑", "存放位置",
+               "原資料夾", "機密資料夾", "內部資料夾",
+               "授權 folder", "authorized folder", "授權資料夾",
+               "授權文件夾", "授權檔案夾"),
     "whatsapp": ("whatsapp", "whats app", "wa 群", "群組訊息",
                  "聊天記錄", "聊天紀錄", "對話記錄", "對話紀錄",
                  "文字來源", "訊息來源", "信息來源", "對話來源"),
@@ -510,6 +512,10 @@ _INTERNAL_NOTE_CATS = {
                  "內部註記", "內部留言", "同事留言", "internal note",
                  "internal communication", "internal message",
                  "僅供內部", "只供內部", "內部文字", "內部來源"),
+    # r22: 系統行為/索引說明唔係答案內容, 查詢渲染一律唔出。
+    "meta": ("入索引", "ai 索引", "ai索引", "indexing", "indexed",
+             "索引元數據", "索引條目", "元數據", "處理模式",
+             "r18", "r18 行為", "r18 behavior"),
 }
 # r18: 查詢結果一律唔出內部資料夾/WhatsApp/文字來源, 就算問題本身
 # 問嗰類嘢都唔例外 (Eric 指示 remove all)。搜尋/權限邏輯不變,
@@ -573,6 +579,22 @@ def strip_internal_notes(question, text):
         r"(?:confidential|shared|knowledge_docs|workspace)/[^\s，。；：、）)]+",
         "", text, flags=_re.I)
     text = _re.sub(r"drive:[^\s，。；：、）)]+", "", text, flags=_re.I)
+    # r22: 成行都係系統說明 (授權全文/AI 入索引/版本行為/機密來源
+    # 引用) 就成行移除, 唔好俾逗號斬碎剩低片段喺答案上方。
+    _meta_line = _re.compile(
+        r"(授權[^\n]*(?:全文|folder|confidential|whatsapp|資料夾|文件夾)"
+        r"|(?:folder|confidential|whatsapp)[^\n]*授權"
+        r"|authorized\s+folder"
+        r"|(?:ai|人工智慧|人工智能)[^\n。；;]*(?:入)?索引"
+        r"|索引[^\n。；;]*(?:ai|人工智慧|人工智能)"
+        r"|\br\d{1,2}\b[^\n。；;]*(?:行為|behavior|behaviour|渲染|過濾|filter|render)"
+        r"|(?:行為|behavior|behaviour|渲染|過濾)[^\n。；;]*\br\d{1,2}\b"
+        r"|confidential[^\n。；;]*(?:whatsapp|folder|資料夾)"
+        r"|(?:whatsapp|folder|資料夾)[^\n。；;]*confidential)",
+        _re.I)
+    # 逐句判斷, 唔成行斬: 政策正文同 meta 同一行嗰陣保留政策句。
+    text = "".join(seg for seg in _re.split(r"(?<=[。；;\n])", text)
+                   if not _meta_line.search(seg))
     out_lines = []
     for line in text.splitlines():
         # 分句保留標點; 逗號都分, 政策正文唔會俾同句內部註拖走
@@ -918,9 +940,18 @@ def build_retrieval_fallback(question, contexts, lang_override=None):
     snippets = deduped
     if not snippets:
         return plain_not_found(question, lang_override)
-    lines = []  # 唔好喺答案上方加內部提示, 直接出原文摘錄+出處
+    # r22: 無標籤摘錄唔出 (出處俾內部標籤清洗到冇晒嘅段落,
+    # 淨剩原文會變成答案上方一行無名 meta 文字); 每段摘錄
+    # 出街前再過一次內部說明過濾, 清到冇內容就唔出嗰段。
+    lines = []
     for doc, excerpt in snippets:
-        lines.append(f"【來源：{doc}】\n{excerpt}" if doc else excerpt)
+        if not doc:
+            continue
+        excerpt = strip_internal_notes(question, excerpt)
+        if excerpt:
+            lines.append(f"【來源：{doc}】\n{excerpt}")
+    if not lines:
+        return plain_not_found(question, lang_override)
     return "\n".join(lines)
 
 

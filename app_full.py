@@ -20,8 +20,8 @@ import streamlit as st
 import importlib as _importlib
 
 # 版本標記: 每次推送必須更新 (Admin 頁顯示, 對照部署係咪新版)。
-VERSION = "2027.01.02-r21"
-DEPLOY_MARKER = "2027-01-02 r21: 查詢結果移除授權說明行"
+VERSION = "2027.01.02-r22"
+DEPLOY_MARKER = "2027-01-02 r22: 答案上方無標籤摘錄/meta行唔出"
 
 _IMP_DEGRADED = []  # ["mod.name", ...] 混版缺模組/函式清單, Admin banner 顯示
 def _imp(mod, name, fallback):
@@ -458,13 +458,29 @@ def _clean_query_render(text):
     # r21: app 層先獨立移除授權說明行 (唔靠 llm_qa 版本, 防混版漏出),
     # 之後先交 llm_qa 過濾, 最後再行一次本地過濾。冇替代文字。
     def _local_strip(_t):
+        # r22: 成行系統說明先移除 (授權 folder/Confidential/WhatsApp
+        # 引用/AI 入索引/版本行為), 再逐句移除同類句子, 冇替代文字。
+        _t = "".join(
+            _ln for _ln in _re.split(r"(?<=[。；;\n])", str(_t or ""))
+            if not _re.search(
+                r"(授權[^\n]*(?:全文|folder|confidential|whatsapp|資料夾|文件夾)"
+                r"|(?:folder|confidential|whatsapp)[^\n]*授權"
+                r"|authorized\s+folder"
+                r"|(?:ai|人工智慧|人工智能)[^\n。；;]*(?:入)?索引"
+                r"|索引[^\n。；;]*(?:ai|人工智慧|人工智能)"
+                r"|\br\d{1,2}\b[^\n。；;]*(?:行為|behavior|behaviour|渲染|過濾|filter|render)"
+                r"|confidential[^\n。；;]*(?:whatsapp|folder|資料夾)"
+                r"|(?:whatsapp|folder|資料夾)[^\n。；;]*confidential)",
+                _ln, flags=_re.I))
         return _re.sub(
             r"[^。；;\n]*(?:對話要(?:睇晒)?成段睇先俾(?:到)?意見|"
             r"唔可以淨靠關鍵字段落|授權[^。；;\n]*全文[^。；;\n]*俾\s*AI|"
-            r"授權[^。；;\n]*(?:folder|confidential|whatsapp)|"
+            r"授權[^。；;\n]*(?:folder|confidential|whatsapp|資料夾|文件夾)|"
             r"(?:folder|confidential|whatsapp)[^。；;\n]*授權|"
-            r"16000\s*字截斷|同時入索引|分段俾\s*AI)"
-            r"[^。；;\n]*[。；;]?", "", str(_t or ""), flags=_re.I)
+            r"authorized\s+folder|confidential|whats\s*app|"
+            r"(?:ai|人工智慧|人工智能)[^。；;\n]*(?:入)?索引|入索引|indexing|"
+            r"\br18\b|16000\s*字截斷|同時入索引|分段俾\s*AI)"
+            r"[^。；;\n]*[。；;]?", "", _t, flags=_re.I)
     text = _local_strip(text)
     _fn = globals().get("strip_internal_notes")
     if _fn is not None:
@@ -481,10 +497,24 @@ def _clean_query_render(text):
                 "folder", "資料夾", "文件夾", "檔案夾", "whatsapp",
                 "whats app", "文字來源", "訊息來源", "群組訊息",
                 "內部溝通", "內部通訊", "內部訊息", "內部備註",
-                "confidential/", "shared/", "原資料夾"))]
+                "confidential", "shared/", "原資料夾", "授權",
+                "入索引", "ai 索引", "ai索引", "indexing", "indexed",
+                "索引元數據", "索引條目", "元數據", "r18"))]
         joined = "".join(kept).strip(" ，,")
         if joined:
             out.append(joined)
+    # r22: 答案上方無標籤摘錄/meta 行唔出: 第一個【來源】之前
+    # 嘅 meta/摘錄標記行 (摘錄/原文/索引/元數據/孤立檔名路徑)
+    # 壓走; 正常答案開頭句唔受影響。
+    _src_at = next((i for i, _ln in enumerate(out)
+                    if _ln.startswith("【來源")), None)
+    if _src_at:
+        out = [ln for ln in out[:_src_at]
+               if not _re.search(
+                   r"(摘錄|原文片段|來源文件|索引|元數據|處理模式"
+                   r"|^【[^】]*】$|\.(?:txt|pdf|docx?|xlsx?|csv)$)",
+                   ln, flags=_re.I)] \
+            + out[_src_at:]
     return "\n".join(out).strip()
 
 
@@ -549,8 +579,9 @@ def _local_retrieval_fallback(question, contexts, lang_override=None):
                          "訊息來源", "群組訊息", "聊天記錄",
                          "對話記錄", "內部溝通", "內部通訊",
                          "內部訊息", "內部備註", "internal note",
-                         "internal communication", "confidential/",
-                         "shared/", "原資料夾")
+                         "internal communication", "confidential",
+                         "shared/", "原資料夾", "授權", "入索引",
+                         "indexing", "元數據", "r18")
             if any(k in _seg.lower() for k in _personal_doc + _internal + (
                     "住址", "出生日期", "緊急聯絡", "住喺", "住在")):
                 continue
@@ -572,7 +603,9 @@ def _local_retrieval_fallback(question, contexts, lang_override=None):
         if _norm_text in _seen_texts:
             continue
         _seen_texts.add(_norm_text)
-        parts.append(f"**{doc}**\n\n{text[:800]}" if doc else text[:800])
+        if not doc:
+            continue  # r22: 無標籤摘錄唔出
+        parts.append(f"**{doc}**\n\n{text[:800]}")
         seen += 1
         if seen >= 3:
             break
@@ -2885,9 +2918,19 @@ if _show(1):
                     else:
                         # 串流: 逐段出字, 唔使等成段答案生成先見到嘢
                         try:
+                            # r22: 串流逐段經 _clean_query_render 先顯示,
+                            # 降級摘錄/meta 行唔可以繞過清洗直接出街。
+                            def _clean_stream():
+                                for _piece in ask_llm_stream(
+                                        q, contexts,
+                                        lang_override=LANGUAGES.get(_lang)):
+                                    _cleaned = _clean_query_render(_piece)
+                                    if _cleaned:
+                                        yield _cleaned + (
+                                            "\n" if str(_piece).endswith("\n")
+                                            else "")
                             with st.spinner("正在處理，請稍候…"):
-                                _ans = st.write_stream(ask_llm_stream(
-                                    q, contexts, lang_override=LANGUAGES.get(_lang)))
+                                _ans = st.write_stream(_clean_stream())
                             _streamed = True
                             _err = None
                             if isinstance(_ans, str) and _ans.startswith("⚠"):
