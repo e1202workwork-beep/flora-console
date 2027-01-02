@@ -11,7 +11,7 @@
 """
 
 # 防混版標記: 必須同 app_full.VERSION 一致, Admin 頁逐模組檢查。
-MODULE_VERSION = "2027.01.02-r13"
+MODULE_VERSION = "2027.01.02-r14"
 import math
 import re
 import re as _re
@@ -2867,8 +2867,8 @@ def answer_query(q, tables, today=None, allowed_depts=None):
     if entity == "pending_receipt":
         items = _generic_items(
             tables.get("待確認收款"), ("日期",), ("金額", "Amt"), period,
-            keep=lambda r: _s(r.get("狀態")) in ("待確認", ""))
-        items = [it for it in items if it[1]]
+            keep=lambda r: _s(r.get("狀態")) in ("待確認", "")
+            and any(_s(r.get(c)) for c in ("客戶", "單號", "金額", "日期")))
         if not items:
             return "待確認收款：HK$0（冇待確認紀錄）。（直接計算，唔經 AI。）"
         return f"待確認收款共 {_summarize(items, metric, '筆')}。（直接計算，唔經 AI。）"

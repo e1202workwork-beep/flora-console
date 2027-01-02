@@ -16,5 +16,5 @@ class R12(unittest.TestCase):
   self.assertIn('"**來源原文摘錄**" if is_retrieval_fallback(answer)',self.s)
   self.assertIn('示範唔讀真公司部門改名/設定',self.s)
   self.assertIn('st.session_state["company_package"] = _pkg_norm(None)',self.s)
-  self.assertIn('2027.01.02-r13',self.s)
+  self.assertIn('2027.01.02-r14',self.s)
 if __name__=='__main__':unittest.main()

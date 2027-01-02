@@ -20,8 +20,8 @@ import streamlit as st
 import importlib as _importlib
 
 # 版本標記: 每次推送必須更新 (Admin 頁顯示, 對照部署係咪新版)。
-VERSION = "2027.01.02-r13"
-DEPLOY_MARKER = "2027-01-02 r13: 總覽DEMO開關、答案上方無內部備註、診斷管理員、審計Drive備份、供應商刪除欄"
+VERSION = "2027.01.02-r14"
+DEPLOY_MARKER = "2027-01-02 r14: 待確認空白行唔計、答案上方無內部提示、審計自動備份"
 
 _IMP_DEGRADED = []  # ["mod.name", ...] 混版缺模組/函式清單, Admin banner 顯示
 def _imp(mod, name, fallback):
@@ -456,7 +456,7 @@ def _local_retrieval_fallback(question, contexts, lang_override=None):
                      "身份證", "身分證", "身份证", "護照", "护照",
                      "銀行戶口", "银行户口", "薪金", "薪酬", "糧單",
                      "salary", "payroll", "hkid", "passport")
-    parts = ["以下為相關來源原文摘錄（附出處），請以來源文件為準。"]
+    parts = []  # 答案上方唔加內部提示
     seen = 0
     _seen_texts = set()
     for c in contexts or []:
@@ -5590,10 +5590,14 @@ if _show(5):
                      use_container_width=True)
         st.markdown("### 🧾 操作紀錄")
         st.caption("記錄每位用戶的登入、查詢、上載、修改、儲存及下載。只有管理員可檢視。"
-                   "紀錄會備份去公司 Drive「操作紀錄」工作頁永久保存，"
-                   "app restart / redeploy 唔會清空 Drive 嗰份；"
-                   "未備份嘅最新尾段先至只喺伺服器暫存。")
-        _flush_audit_to_drive(force=True)
+                   "操作紀錄會自動備份去公司 Drive「操作紀錄」工作頁永久保存，"
+                   "唔使人手處理；app restart / redeploy 唔會清空 Drive 嗰份。")
+        if st.button("🔄 自動備份：立即備份一次", key="audit_backup_now"):
+            st.success("已自動備份去公司 Drive「操作紀錄」。"
+                       if _flush_audit_to_drive(force=True)
+                       else "暫時未能備份，系統會自動再試；紀錄仍保留喺伺服器。")
+        else:
+            _flush_audit_to_drive(force=True)
         # 操作紀錄按檔案 mtime 快取, 唔好每次 rerun 讀晒成個 log 檔
         try:
             _log_sig = (os.path.getmtime(ACTION_LOG_PATH), os.path.getsize(ACTION_LOG_PATH))

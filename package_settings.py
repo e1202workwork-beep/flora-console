@@ -1,7 +1,7 @@
 """公司 Package 設定: 核心 Sales/Finance/lookup, add-on 部門另購。"""
 
 # 防混版標記: 必須同 app_full.VERSION 一致, Admin 頁逐模組檢查。
-MODULE_VERSION = "2027.01.02-r13"
+MODULE_VERSION = "2027.01.02-r14"
 from datetime import date, timedelta
 
 PACKAGES = ["Free", "Standard", "Growth", "Pro"]

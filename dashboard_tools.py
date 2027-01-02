@@ -11,7 +11,7 @@ KPI 卡、近12月趨勢、應收賬齡、Top 客戶、逾期清單、支出分�
 唔好列表/報表出 0 但剩餘金額又有數。
 """
 
-MODULE_VERSION = "2027.01.02-r13"
+MODULE_VERSION = "2027.01.02-r14"
 REPORT_BASIS = ("口徑：開單按發票日期計發票總額；已收款按每筆收款日期；"
                 "支出按 Finance 報表日期；收款率係累計已收÷累計開單；"
                 "逾期係未付清且過付款到期日（冇到期日按開單＋30日）。")
@@ -251,7 +251,9 @@ def build_dashboard(tables, today=None):
     # 待辦提醒
     alerts = []
     pending = _rows(tables.get("待確認收款"))
-    pending = [r for r in pending if _s(r.get("狀態")) in ("待確認", "")]
+    # 空白行 (只有 No./Transaction ID) 唔係待確認收款, 唔好計入筆數
+    pending = [r for r in pending if _s(r.get("狀態")) in ("待確認", "")
+               and any(_s(r.get(c)) for c in ("客戶", "單號", "金額", "日期"))]
     if pending:
         alerts.append(f"待確認收款 {len(pending)} 筆，合共 HK${sum(num(r.get('金額')) for r in pending):,.0f}")
     if overdue:

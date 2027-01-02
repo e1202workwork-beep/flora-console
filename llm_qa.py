@@ -5,7 +5,7 @@ API key 存放於 Streamlit Secrets（OPENROUTER_API_KEY），不寫入程式碼
 不記錄 key、問題或資料內容。"""
 
 # 防混版標記: 必須同 app_full.VERSION 一致, Admin 頁逐模組檢查。
-MODULE_VERSION = "2027.01.02-r13"
+MODULE_VERSION = "2027.01.02-r14"
 import os
 import threading
 
@@ -428,7 +428,8 @@ def is_retrieval_fallback(answer):
     a = str(answer or "").lstrip()
     return a.startswith(("今次未能生成 AI 答案", "以下為與問題最相關的來源原文摘錄",
                          "The AI answer could not be generated",
-                         "Relevant source excerpts are shown below"))
+                         "Relevant source excerpts are shown below",
+                         "【來源："))
 
 
 def diagnose_llm_config():
@@ -812,14 +813,9 @@ def build_retrieval_fallback(question, contexts, lang_override=None):
     snippets = deduped
     if not snippets:
         return plain_not_found(question, lang_override)
-    if english:
-        lines = ["Relevant source excerpts are shown below. "
-                 "Please rely on the source documents."]
-    else:
-        lines = ["以下為與問題最相關的來源原文摘錄，請以來源文件為準。"]
+    lines = []  # 唔好喺答案上方加內部提示, 直接出原文摘錄+出處
     for doc, excerpt in snippets:
-        lines.append(f"\n【來源：{doc}】\n{excerpt}" if doc
-                     else f"\n{excerpt}")
+        lines.append(f"【來源：{doc}】\n{excerpt}" if doc else excerpt)
     return "\n".join(lines)
 
 
