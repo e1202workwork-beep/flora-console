@@ -20,8 +20,8 @@ import streamlit as st
 import importlib as _importlib
 
 # 版本標記: 每次推送必須更新 (Admin 頁顯示, 對照部署係咪新版)。
-VERSION = "2027.01.02-r16"
-DEPLOY_MARKER = "2027-01-02 r16: 摘錄內部備註過濾、AI重試模型選擇"
+VERSION = "2027.01.02-r17"
+DEPLOY_MARKER = "2027-01-02 r17: 查詢頁唔再列機密資料夾"
 
 _IMP_DEGRADED = []  # ["mod.name", ...] 混版缺模組/函式清單, Admin banner 顯示
 def _imp(mod, name, fallback):
@@ -2228,7 +2228,6 @@ if (_logged_ok_now or _is_admin) and _active_page in (3, 5, 6, 7):
 if _show(1):
   with t1:
     st.subheader(T("search"))
-    st.caption(T("scope").format(levels=allowed_levels()))
     # 查閱索引範圍: 查詢之前先揀範圍, 只查嗰個範圍, 快啲準啲。
     # 只顯示有權限部門, 冇權限唔出現唔洩露; 展覽會/其他係文件分類。
     _scope_depts = [d for d in ("Sales", "Marketing", "Finance",
