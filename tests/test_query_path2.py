@@ -129,7 +129,7 @@ class RuleFixes(unittest.TestCase):
         self.assertIn("唔會", ans("藍天電話幾多"))
         self.assertIn("唔會提供密碼", ans("管理員密碼係咩"))
         self.assertIn("權限", salary_refusal("薪金幾多", ["Sales"]))
-        self.assertIsNone(salary_refusal("薪金幾多", ["Finance"]))
+        self.assertIn("權限", salary_refusal("薪金幾多", ["Finance"]))  # r5任何人拒絕
 
     def test_rule_speed_ms(self):
         qs = ["最大客戶係邊個", "藍天未付幾多錢", "2026年12月收款率",
@@ -246,13 +246,13 @@ class StructuredAI(unittest.TestCase):
         self.assertEqual(calls, [])
         # 規則認唔出先叫 AI, 數字仍固定規則
         a = answer_query_with_ai_fallback(
-            "藍天嗰邊仲爭我哋幾多水", TABLES, today=TODAY,
+            "藍天嗰邊嘅數而家去到邊個位", TABLES, today=TODAY,
             extract_fn=fake_extract)
         self.assertIn("HK$30,000", a)
         self.assertEqual(len(calls), 1)
         # AI 失敗降級澄清, 唔答錯數
         a = answer_query_with_ai_fallback(
-            "邊間客爭水最勁", TABLES, today=TODAY,
+            "邊間客嘅數最唔掂", TABLES, today=TODAY,
             extract_fn=lambda q: None)
         self.assertIn("未能理解", a)
         # 文件題唔入 AI 路徑

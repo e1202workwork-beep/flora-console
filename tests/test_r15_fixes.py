@@ -19,5 +19,5 @@ class R15(unittest.TestCase):
   self.assertEqual(pending_count(rows),1)
   self.assertEqual(len(append_report([blank],real)),1)
  def test_version(self):
-  s=open('app_full.py',encoding='utf-8').read();self.assertIn('2027.01.02-r15',s)
+  s=open('app_full.py',encoding='utf-8').read();self.assertIn('2027.01.02-r16',s)
 if __name__=='__main__':unittest.main()

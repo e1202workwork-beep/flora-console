@@ -326,7 +326,7 @@ class RateLimitDegradeTest(unittest.TestCase):
                 mock.patch.object(L, "get_api_key",
                                   return_value="sk-or-x"):
             ans, _ = L.ask_llm("退款要幾耐", CTX)
-        self.assertEqual(len(calls), 1)  # 限流唔串行試第二個模型
+        self.assertEqual(len(calls), 2)  # r16 限流試路由器一次
         self.assertIn("14個工作天", ans)
         self.assertIn("退款政策.txt", ans)
         self.assertNotIn("茶水間", ans)

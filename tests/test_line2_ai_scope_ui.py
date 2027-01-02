@@ -228,7 +228,7 @@ class LlmFailureTest(unittest.TestCase):
         with mock.patch.object(llm_qa, "_call_model", limited):
             ans, _ = llm_qa.ask_llm("開放時間係幾時", CTX)
             self.assertTrue(llm_qa.is_retrieval_fallback(ans))
-            self.assertEqual(len(calls), 1)
+            self.assertEqual(len(calls), 2)  # r16 路由器重試一次
             self.assertEqual(llm_qa.LAST_LLM_FAILURE["category"],
                              "rate_limited")
 

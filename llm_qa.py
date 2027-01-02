@@ -5,7 +5,7 @@ API key 存放於 Streamlit Secrets（OPENROUTER_API_KEY），不寫入程式碼
 不記錄 key、問題或資料內容。"""
 
 # 防混版標記: 必須同 app_full.VERSION 一致, Admin 頁逐模組檢查。
-MODULE_VERSION = "2027.01.02-r15"
+MODULE_VERSION = "2027.01.02-r16"
 import os
 import threading
 
@@ -309,8 +309,9 @@ _ANSWER_CACHE_TTL = 3600.0
 
 def _reset_llm_state():
     """清除冷卻及診斷紀錄（供測試及管理員手動重設）。"""
-    global LAST_LLM_FAILURE, LAST_LLM_SUCCESS
+    global LAST_LLM_FAILURE, LAST_LLM_SUCCESS, _LAST_SUCCESS_MODEL
     global _cooldown_until, _cooldown_category
+    _LAST_SUCCESS_MODEL = None
     LAST_LLM_FAILURE = None
     LAST_LLM_SUCCESS = None
     _cooldown_until = 0.0
@@ -342,7 +343,8 @@ def _record_failure(category, model=None, status=None, attempts=0,
 
 
 def _record_success(model, attempts, elapsed_ms):
-    global LAST_LLM_SUCCESS
+    global LAST_LLM_SUCCESS, _LAST_SUCCESS_MODEL
+    _LAST_SUCCESS_MODEL = model
     LAST_LLM_SUCCESS = {
         "model": model,
         "attempts": attempts,
@@ -403,10 +405,14 @@ def _classify_error(exc):
 # 只有型號本身唔存在/冇合規端點，先值得試下一個型號（路由器）。
 # 供應商暫時不可用、限流、逾時、驗證、額度問題換型號多數都係
 # 同一結局，逐個試只會燒免費每日額度同拉長等待，即時降級原文。
-_RETRY_NEXT_MODEL = {"model_not_found", "no_compliant_endpoint", "provider_unavailable", "empty_response", "timeout", "network"}
-_STOP_CATEGORIES = {"auth", "rate_limited", "bad_request", "credits",
-                    "provider_unavailable", "timeout", "network",
-                    "empty_response", "unknown"}
+# r16: 限流/壞請求/未知多數係單一模型或供應商問題, 路由器另一供應商
+# 可能成功, 試多一次 (上限兩個模型, 零保留路由不變)。帳戶層 auth/
+# credits/每日額度換模型冇用, 即停唔燒額度。
+_RETRY_NEXT_MODEL = {"model_not_found", "no_compliant_endpoint",
+                     "provider_unavailable", "empty_response", "timeout",
+                     "network", "rate_limited", "bad_request", "unknown"}
+_STOP_CATEGORIES = {"auth", "credits", "quota_exhausted_daily"}
+_LAST_SUCCESS_MODEL = None
 
 
 def _models_to_try():
@@ -417,10 +423,17 @@ def _models_to_try():
                   if m.endswith(":free") or m == "openrouter/free"]
         models = list(dict.fromkeys(models))[:3]
         if models:
+            if _LAST_SUCCESS_MODEL in models:
+                models.remove(_LAST_SUCCESS_MODEL)
+                models.insert(0, _LAST_SUCCESS_MODEL)
             return models
         _log.warning("llm_qa OPENROUTER_FREE_MODELS override ignored: "
                      "no free model id")
-    return list(OPENROUTER_FREE_MODELS)
+    models = list(OPENROUTER_FREE_MODELS)
+    if _LAST_SUCCESS_MODEL in models:
+        models.remove(_LAST_SUCCESS_MODEL)
+        models.insert(0, _LAST_SUCCESS_MODEL)
+    return models
 
 
 def is_retrieval_fallback(answer):
@@ -486,6 +499,47 @@ def _detect_language(question, lang_override=None):
     return lang_override or lang
 
 
+_INTERNAL_NOTE_CATS = {
+    "folder": ("folder", "資料夾", "文件夾", "檔案夾", "目錄路徑",
+               "confidential/", "shared/", "drive 路徑", "存放位置"),
+    "whatsapp": ("whatsapp", "whats app", "wa 群", "群組訊息",
+                 "聊天記錄", "聊天紀錄", "對話記錄", "對話紀錄"),
+    "internal": ("內部溝通", "內部通訊", "內部訊息", "內部備註",
+                 "內部註記", "內部留言", "同事留言", "internal note",
+                 "internal communication", "internal message",
+                 "僅供內部", "只供內部"),
+}
+_QUESTION_ASKS = {
+    "folder": ("folder", "資料夾", "文件夾", "檔案夾", "邊度搵",
+               "放喺邊", "存放", "路徑", "目錄"),
+    "whatsapp": ("whatsapp", "whats app", "群組", "聊天", "對話"),
+    "internal": ("內部溝通", "內部通訊", "內部訊息", "內部備註",
+                 "內部註記", "內部留言", "同事留言", "internal"),
+}
+
+
+def strip_internal_notes(question, text):
+    """r16: 摘錄/AI 上下文剔走提及 folder/WhatsApp/內部溝通嘅段落,
+    除非問題本身問嗰類嘢。逐句/逐行判斷, 政策正文唔受影響。"""
+    import re as _re
+    q = str(question or "").lower()
+    banned = []
+    for cat, keys in _INTERNAL_NOTE_CATS.items():
+        if not any(k in q for k in _QUESTION_ASKS[cat]):
+            banned.extend(keys)
+    if not banned:
+        return str(text or "")
+    out_lines = []
+    for line in str(text or "").splitlines():
+        segs = _re.findall(r"[^。；;]+[。；;]?", line)
+        kept = [seg for seg in segs
+                if not any(k in seg.lower() for k in banned)]
+        joined = "".join(kept).strip()
+        if joined:
+            out_lines.append(joined)
+    return "\n".join(out_lines).strip()
+
+
 def filter_contexts_for_ai(question, contexts):
     """送 AI / 降級顯示之前過濾個人資料 (零容忍):
     - 薪金文件一律唔入; 個人文件/個人檔案內容唔相關唔入
@@ -519,7 +573,8 @@ def filter_contexts_for_ai(question, contexts):
                 and not personal_doc_named(question, doc):
             continue
         nc = dict(c)
-        nc["text"] = mask_personal_text(text)
+        nc["text"] = strip_internal_notes(question,
+                                          mask_personal_text(text))
         if nc["text"]:
             out.append(nc)
     return out
@@ -729,12 +784,13 @@ def _excerpt_window(question, text, width=600):
             + ("……" if end < len(text) else ""))
 
 
-def _mask_answer(answer):
+def _mask_answer(answer, question=""):
     """AI 答案最後遮蔽: 就算模型抄咗段落入面嘅個人資料出嚟,
     出街之前都要遮走 (同摘錄同一套規則)。"""
     try:
         from knowledge import mask_personal_text
-        return mask_personal_text(str(answer or ""))
+        return strip_internal_notes(question,
+                                    mask_personal_text(str(answer or "")))
     except Exception:
         return str(answer or "")
 
@@ -948,7 +1004,7 @@ def ask_llm(question, contexts, api_key=None, lang_override=None):
     if answer:
         _CALL_STATS["knowledge_success"] += 1
         answer = _mask_answer(
-            verify_citations(answer, ranked, question=question)[0])
+            verify_citations(answer, ranked, question=question)[0], question)
         if len(_ANSWER_CACHE) >= _ANSWER_CACHE_MAX:
             _ANSWER_CACHE.pop(next(iter(_ANSWER_CACHE)))
         _ANSWER_CACHE[cache_key] = (_time.monotonic(), answer)
@@ -1058,17 +1114,17 @@ def ask_llm_stream(question, contexts, api_key=None, lang_override=None):
         # 唔好未遮就顯示俾用戶睇。
         _hold += piece or ""
         if len(_hold) > 40:
-            yield _mask_answer(_hold[:-40])
+            yield _mask_answer(_hold[:-40], question)
             _hold = _hold[-40:]
     if produced and _hold:
-        yield _mask_answer(_hold)
+        yield _mask_answer(_hold, question)
     if not produced:
         _CALL_STATS["knowledge_failures"] += 1
         yield build_retrieval_fallback(question, contexts, lang_override)
     else:
         _CALL_STATS["knowledge_success"] += 1
         full = _mask_answer(verify_citations(
-            "".join(pieces), ranked, question=question)[0])
+            "".join(pieces), ranked, question=question)[0], question)
         if len(_ANSWER_CACHE) >= _ANSWER_CACHE_MAX:
             _ANSWER_CACHE.pop(next(iter(_ANSWER_CACHE)))
         _ANSWER_CACHE[cache_key] = (_time.monotonic(), full)
@@ -1171,8 +1227,11 @@ def extract_query_intent(question, api_key=None, timeout=8.0):
                 return None
             except Exception as exc:
                 category, status = _classify_error(exc)
-                if category in _RETRY_NEXT_MODEL and attempts < 2:
-                    continue  # 模型不存在/冇合規端點先值得試路由器
+                if category in {"model_not_found",
+                                "no_compliant_endpoint",
+                                "provider_unavailable",
+                                "empty_response"} and attempts < 2:
+                    continue  # 意圖路限流即停, 唔燒額度; 知識路先重試
                 _record_failure(
                     category, model=model, status=status,
                     attempts=attempts,

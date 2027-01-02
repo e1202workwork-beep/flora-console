@@ -20,8 +20,8 @@ import streamlit as st
 import importlib as _importlib
 
 # 版本標記: 每次推送必須更新 (Admin 頁顯示, 對照部署係咪新版)。
-VERSION = "2027.01.02-r15"
-DEPLOY_MARKER = "2027-01-02 r15: 政策後備無內部備註診斷、空白問題報告唔計"
+VERSION = "2027.01.02-r16"
+DEPLOY_MARKER = "2027-01-02 r16: 摘錄內部備註過濾、AI重試模型選擇"
 
 _IMP_DEGRADED = []  # ["mod.name", ...] 混版缺模組/函式清單, Admin banner 顯示
 def _imp(mod, name, fallback):
@@ -485,7 +485,12 @@ def _local_retrieval_fallback(question, contexts, lang_override=None):
         # 逐句遮蔽: 個人句剔走, 電郵/電話/身份證/銀行戶口遮蔽
         _kept = []
         for _seg in _re.findall(r"[^。；;，,]+[。；;，,]?", text):
-            if any(k in _seg.lower() for k in _personal_doc + (
+            _internal = tuple(k for k in (
+                    "folder", "資料夾", "文件夾", "whatsapp",
+                    "內部溝通", "內部通訊", "內部訊息", "內部備註",
+                    "internal note", "internal communication")
+                    if k not in _q)
+            if any(k in _seg.lower() for k in _personal_doc + _internal + (
                     "住址", "出生日期", "緊急聯絡", "住喺", "住在")):
                 continue
             _seg = _re.sub(r"[\w.+-]+@[\w-]+\.[\w.]+",
