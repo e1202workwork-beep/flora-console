@@ -20,7 +20,7 @@ import streamlit as st
 import importlib as _importlib
 
 # 版本標記: 每次推送必須更新 (Admin 頁顯示, 對照部署係咪新版)。
-VERSION = "2027.01.02-r8"
+VERSION = "2027.01.02-r9"
 DEPLOY_MARKER = "2027-01-01 r6: cookie bridge 改內置 html，移除 component 黃色警告"
 
 _IMP_DEGRADED = []  # ["mod.name", ...] 混版缺模組/函式清單, Admin banner 顯示
@@ -58,6 +58,25 @@ def _fb_num(v):
     except (TypeError, ValueError):
         return 0.0
 
+def _fb_line_amount(line):
+    # 同 order_lines.line_amount 一致: 有單價用數量×單價（Amt 可能係
+    # 編輯器未更新嘅 0），冇單價先用儲存 Amt。
+    _p = _fb_num((line or {}).get("Unit Price"))
+    if _p:
+        return round((_fb_num((line or {}).get("Qty")) or 1) * _p, 2)
+    return round(_fb_num((line or {}).get("Amt")), 2)
+
+def _fb_is_blank_line(r):
+    # 同 order_lines.is_blank_line 一致: description 空白但有數量/單價/
+    # 金額唔係空白行，唔可以剔走令合計變 0（舊 fallback 只睇
+    # description，混版嗰陣空描述行金額即刻唔見）。
+    r = r or {}
+    _desc = str(r.get("Description") or r.get("描述") or "").strip()
+    _item = str(r.get("Item") or r.get("項目") or "").strip()
+    if _item or (_desc and _desc != "其他"):
+        return False
+    return not _fb_num(r.get("Unit Price")) and not _fb_line_amount(r)
+
 def _fb_line(order):
     amt = _fb_num((order or {}).get("Amt") or (order or {}).get("總額(自動)"))
     return {"Item": (order or {}).get("Item", ""),
@@ -88,26 +107,24 @@ _FALLBACKS = {
             or [_fb_line(order)],
     ("order_lines", "lines_by_tx"): lambda rows: {},
     ("order_lines", "expand_order_rows"): lambda order, lines: [order],
-    ("order_lines", "is_blank_line"):
-        lambda r: not str((r or {}).get("Description") or "").strip()
-        or str((r or {}).get("Description")).strip() == "其他",
+    ("order_lines", "is_blank_line"): _fb_is_blank_line,
     ("order_lines", "normalize_line"): lambda r, i=1: {
         "Item": (r or {}).get("Item", ""),
         "Description": (r or {}).get("Description") or "其他",
         "Qty": _fb_num((r or {}).get("Qty")) or 1,
         "Unit Price": _fb_num((r or {}).get("Unit Price")),
-        "Amt": (_fb_num((r or {}).get("Qty")) or 1)
-               * _fb_num((r or {}).get("Unit Price"))},
+        "Amt": _fb_line_amount(r)},
     ("order_lines", "lines_total"):
-        lambda lines: sum(_fb_num((l or {}).get("Amt")) for l in lines or []),
+        lambda lines: round(sum(_fb_line_amount(l)
+                                for l in lines or []), 2),
     ("order_lines", "apply_lines_to_order"): lambda order, lines: (
-        order, lines, sum(_fb_num((l or {}).get("Amt")) for l in lines or [])),
+        {**(order or {}),
+         "Amt": f"{round(sum(_fb_line_amount(l) for l in lines or []), 2):,.2f}"},
+        lines,
+        round(sum(_fb_line_amount(l) for l in lines or []), 2)),
     ("order_lines", "product_sales"): lambda *a, **k: {},
     ("order_lines", "meaningful_lines"): lambda lines: [
-        l for l in (lines or [])
-        if str((l or {}).get("Description") or "").strip()
-        and str((l or {}).get("Description")).strip() != "其他"
-        or _fb_num((l or {}).get("Amt"))],
+        l for l in (lines or []) if not _fb_is_blank_line(l)],
     ("finance_tools", "parse_bank_statement_pdf"):
         lambda *a, **k: pd.DataFrame(),
     ("finance_tools", "receivables"): lambda *a, **k: pd.DataFrame(
@@ -123,6 +140,10 @@ _FALLBACKS = {
         lambda r: _fb_num((r or {}).get("Amt") or (r or {}).get("總額(自動)")),
     ("payment_tools", "sync_due_alias"): lambda r: dict(r or {}),
     ("payment_tools", "pending_orphans"): lambda rows, known: [],
+    ("payment_tools", "cleanup_pending_orphans"):
+        lambda rows, known: (list(rows or []), []),
+    ("payment_tools", "sync_payment_fields"):
+        lambda r, m=None: dict(r or {}),
     ("payment_tools", "can_delete_pending"): lambda *a, **k: False,
     ("payment_tools", "delete_pending_audit"): lambda r: "（版本不一致）",
     ("payment_tools", "payment_state"): lambda r, m=None: {
@@ -168,6 +189,7 @@ _FALLBACKS = {
     ("aggregate_tools", "answer_query"): lambda *a, **k: None,
     ("aggregate_tools", "answer_query_cached"): lambda *a, **k: None,
     ("aggregate_tools", "agg_cache_stats"): lambda *a, **k: {},
+    ("aggregate_tools", "agg_cache_clear"): lambda *a, **k: None,
     ("aggregate_tools", "TABLE_DEPT"): {},
     ("aggregate_tools", "sensitive_refusal"): lambda q: None,
     ("aggregate_tools", "salary_refusal"): lambda *a, **k: None,
@@ -393,23 +415,79 @@ scope_options = _imp("knowledge", "scope_options",
 scope_agg_tables = _imp("knowledge", "scope_agg_tables", lambda tables, *a, **k: [])
 agg_permission_ok = _imp("knowledge", "agg_permission_ok", _stub_false)
 def _local_retrieval_fallback(question, contexts, lang_override=None):
-    """AI 失敗/模組混版時嘅 app 層降級: 出檢索原文片段+出處, 唔空白。
-    contexts 只可以係已過權限過濾嘅段落 (呼叫方負責)。"""
+    """AI 失敗/模組混版時嘅 app 層降級: 只出相關檢索原文片段+出處。
+    優先用 llm_qa.build_retrieval_fallback (個人資料遮蔽+相關性過濾+
+    冇答案明講冇); 模組缺失嗰陣用下面保守版, 都唔可以原封不動
+    倒頭 5 段原文出嚟 (之前個人文件/無關文件會直接漏出)。"""
+    _delegate = globals().get("build_retrieval_fallback")
+    if _delegate is not None and _delegate is not _local_retrieval_fallback:
+        try:
+            return _delegate(question, contexts,
+                             lang_override=lang_override)
+        except Exception:
+            pass
+    import re as _re
+    _q = str(question or "").lower()
+    _terms = [t for t in _re.findall(r"[a-z0-9]{2,}|[\u4e00-\u9fff]{2,}", _q)
+              if t not in ("文件", "資料", "內容", "政策", "公司", "問題",
+                           "相關", "有咩", "點樣", "係邊", "邊度", "幾多")]
+    _bigrams = {t[i:i + 2] for t in _terms
+                if _re.fullmatch(r"[\u4e00-\u9fff]+", t)
+                for i in range(len(t) - 1)}
+    _terms = list(dict.fromkeys(_terms + sorted(_bigrams)))
+    _personal_doc = ("個人資料", "个人资料", "緊急聯絡", "紧急联络",
+                     "身份證", "身分證", "身份证", "護照", "护照",
+                     "銀行戶口", "银行户口", "薪金", "薪酬", "糧單",
+                     "salary", "payroll", "hkid", "passport")
     parts = ["AI 暫時未能作答，以下係檢索到嘅相關原文片段（附出處），"
              "請先參考；稍後可撳「再問一次」。"]
     seen = 0
     for c in contexts or []:
         text = str((c or {}).get("text") or "").strip()
+        doc = str((c or {}).get("doc") or "來源").strip()
+        if not text or any(k in doc.lower() for k in _personal_doc):
+            continue
+        if _terms and not any(t in (doc + " " + text).lower()
+                              for t in _terms):
+            continue
+        # 答案屬性檢查: 淨係提過主題詞唔算相關
+        # (退款表格放喺茶水間 != 退款政策; 公司地址附近有超市 != 地址)
+        _value_pat = None
+        if "退款" in _q:
+            _value_pat = r"退回|全額|工作天|refund"
+        elif "地址" in _q or "本公司" in _q:
+            _value_pat = r"室|樓|號|centre|center|building|地址[:：]"
+        elif "年假" in _q or "大假" in _q:
+            _value_pat = r"\d+\s*(?:日|天|days)|annual leave"
+        elif "批核" in _q:
+            _value_pat = r"經理|總監|主管|批核|審批|approv"
+        if _value_pat and not _re.search(
+                _value_pat, doc + " " + text, flags=_re.I):
+            continue
+        # 逐句遮蔽: 個人句剔走, 電郵/電話/身份證/銀行戶口遮蔽
+        _kept = []
+        for _seg in _re.findall(r"[^。；;，,]+[。；;，,]?", text):
+            if any(k in _seg.lower() for k in _personal_doc + (
+                    "住址", "出生日期", "緊急聯絡", "住喺", "住在")):
+                continue
+            _seg = _re.sub(r"[\w.+-]+@[\w-]+\.[\w.]+",
+                           "[電郵已隱藏]", _seg)
+            _seg = _re.sub(r"\b[A-Za-z]{1,2}\d{6}\(?[0-9A]\)?\b",
+                           "[身份證已隱藏]", _seg)
+            _seg = _re.sub(r"(?<!\d)\d{3}-\d{6,9}-\d{1,3}(?!\d)",
+                           "[銀行戶口已隱藏]", _seg)
+            _seg = _re.sub(r"(?<!\d)(?:\+?852[-\s]?)?[235689]\d{3}"
+                           r"[-\s]?\d{4}(?!\d)", "[電話已隱藏]", _seg)
+            _kept.append(_seg)
+        text = "".join(_kept).strip()
         if not text:
             continue
-        doc = str((c or {}).get("doc") or "來源").strip()
         parts.append(f"**{doc}**\n\n{text[:800]}")
         seen += 1
-        if seen >= 5:
+        if seen >= 3:
             break
     if not seen:
-        return ("AI 暫時未能作答，檢索亦未搵到相關片段。"
-                "請換關鍵字再試，或去「增加知識」頁補充文件。")
+        return "資料入面搵唔到相關內容。"
     return "\n\n---\n\n".join(parts)
 
 def _fb_ask_llm(question, contexts=None, **k):
@@ -1025,6 +1103,15 @@ def _bump_ws_version(name, own_save=False):
     session 表版本跟返新版，唔好俾版本檢查當舊表清走啱啱開嘅單。"""
     _WS_VERSION[name] = _WS_VERSION.get(name, 0) + 1
     _WS_SAVED_AT[name] = _time.time()
+    # 訂單/收款一改（開單/改單/刪單/新增或刪除收款/待確認配對），
+    # process-wide 查詢答案快取一齊清: 版本鍵只綁今次載入嘅表組，
+    # 範圍外/未載入嘅相依表（收款紀錄/訂單明細）改咗都唔可以答舊數。
+    if name in ("Sales", "Sales棺材", "收款紀錄", "訂單明細",
+                "待確認收款", "Finance"):
+        try:
+            _fn("aggregate_tools", "agg_cache_clear")()
+        except Exception:
+            pass
     try:
         for _ck in ("ai_answer_cache", "_ai_fallback_cache"):
             st.session_state.pop(_ck, None)
@@ -1247,11 +1334,12 @@ def sync_order_payment(dept, idx_list, invoice):
     for pos, idx in enumerate(idx_list):
         _pos = df.index.get_loc(idx)
         for col, val in (("Status", stt["status"]), ("Paid", stt["status"]),
+                         ("狀態", stt["status"]),
                          ("Paid date", stt["latest_date"]),
                          ("付款日期", stt["latest_date"])):
             if col in df.columns:
                 _set_cell(df, _pos, col, val)
-        for col in ("Paid Amount", "付款金額"):
+        for col in ("Paid Amount", "付款金額", "已收金額"):
             if col in df.columns:
                 _set_cell(df, _pos, col,
                           f"{stt['paid']:,.2f}" if pos == 0 and stt["paid"] else "")
@@ -2370,7 +2458,8 @@ if _show(1):
             display_df(st, order_matches, use_container_width=True)
             for _, row in order_matches.iterrows():
                 ctx = row_to_context(row)
-                st.write(f"{ctx['訂單編號']} — {ctx['客戶名稱']}，金額 ${ctx['金額']}，日期 {ctx['日期']}，狀態 {ctx['狀態']}，Email {ctx['Email']}")
+                # 查詢頁唔出客戶電郵 (零容忍), 就算訂單表有都唔顯示
+                st.write(f"{ctx['訂單編號']} — {ctx['客戶名稱']}，金額 ${ctx['金額']}，日期 {ctx['日期']}，狀態 {ctx['狀態']}")
             st.caption("詳細篩選、出件請去查詢訂單頁。")
             st.divider()
         _ws_hits=[]
@@ -2381,11 +2470,13 @@ if _show(1):
             if not (_is_admin or _demo_mode() or _dept_perm(_ws_dept[_name]) != "無"
                     or (_name in ("Sales", "Sales棺材") and _perm("查詢訂單") != "無")):
                 continue  # 冇部門權限唔載入唔顯示, 唔靠提示詞
-            if f"dept_{_name}" not in st.session_state:
-                _dr=_drive_worksheet("get_worksheet", _name)
-                if _dr and _dr.get("csv"):
-                    import io as _io2
-                    st.session_state[f"dept_{_name}"]=pd.read_csv(_io2.StringIO(_dr["csv"]), dtype=str).fillna("")
+            # 版本檢查: 其他頁/用戶開刪改單或收款 save bump 之後，
+            # session 舊表唔可以再拎嚟答查詢（新單唔見/刪咗仲喺度/
+            # 已付金額舊數）。load_dept_df 會按版本/TTL 重載。
+            if (f"dept_{_name}" not in st.session_state
+                    or st.session_state.get(f"_dept_ver_{_name}", -1)
+                    != _WS_VERSION.get(_name, 0)):
+                load_dept_df(_name)
         for _dk,_label in (("dept_Sales","銷售 — 其他產品 / 服務"),("dept_Sales棺材","銷售 — 棺材"),("dept_CRM","客戶資料"),("dept_Finance","財務")):
             _sheet = _dk[len("dept_"):]
             if _q_scope != "以上全部" and _ws_dept[_sheet] != _q_scope:
@@ -2401,7 +2492,13 @@ if _show(1):
                 if len(_m): _ws_hits.append((_label,_m))
         for _label,_m in _ws_hits:
             st.markdown(f"**{_label}**：{len(_m)} 行")
-            display_df(st, _m, use_container_width=True)
+            _drop = [c for c in _m.columns if any(
+                k in str(c).lower() for k in
+                ("email", "電郵", "电话", "電話", "phone", "mobile",
+                 "身份證", "身分證", "hkid", "護照", "passport",
+                 "銀行戶口", "银行户口", "住址", "出生"))]
+            display_df(st, _m.drop(columns=_drop) if _drop else _m,
+                       use_container_width=True)
         if not results and order_matches.empty and not _ws_hits:
             if _q_scope != "以上全部":
                 st.info(f"「{_scope_labels.get(_q_scope, _q_scope)}」範圍冇搵到"
@@ -2419,6 +2516,7 @@ if _show(1):
         # 候選只嚟自用戶有權限嘅 results (allowed_levels 已過濾) 同 Shared 索引,
         # 唔會洩露冇權限嘅文件名。
         _scope_gate = False
+        _gate_action = None
         _conf_level = assess_confidence(results, search_q)
         if q == q_input:
             # 展覽會資料範圍有兩個或以上候選展會而問題冇指明邊個,
@@ -2456,6 +2554,7 @@ if _show(1):
             _enum_q = any(k in search_q for k in
                           ("全部", "所有", "逐項", "列出", "list all", "every"))
             _gate = knowledge_gate(search_q, results, _cands, _q_scope, _conf_level)
+            _gate_action = _gate.get("action")
             if _gate.get("action") == "choose" and not _enum_q:
                 _scope_gate = True
                 st.markdown("**你問緊邊一個？揀咗我先針對嗰個範圍查，答得快啲準啲。**")
@@ -2491,6 +2590,11 @@ if _show(1):
         st.markdown(T("ai_answer"))
         if _scope_gate:
             st.caption("揀咗範圍先作答，唔會估。")
+        elif _gate_action == "none" and not index_hits and not _ws_hits \
+                and order_matches.empty:
+            # 冇答案就一句明講冇: 唔彈候選、唔拎總數/無關段落代替、
+            # 唔燒 AI 額度。索引/工作表有命中先至繼續下面流程。
+            st.markdown("資料入面搵唔到相關內容。")
         elif is_list_question(search_q):
             _entries = list_knowledge_entries(
                 DB_PATH, tuple(allowed_levels()),
@@ -3639,7 +3743,10 @@ if _show(7):
                 st.session_state[_key] = ensure_workbench(ensure_columns(
                     st.session_state[_key],
                     _dept_pages["Sales棺材"][1] + ["項目名稱", "Payment due",
-                                                   "單價（自動）", "總額（自動）"]))
+                                                   "單價（自動）", "總額（自動）",
+                                                   # 部分付款要入到金額+日期，
+                                                   # 唔好得返 Paid 狀態一格
+                                                   "付款金額", "付款日期"]))
                 # 總額半形/全形括號欄同步，邊邊有數列表都唔出 0
                 _df_c = st.session_state[_key]
                 for _i, _r in enumerate(_df_c.to_dict("records")):
@@ -3788,12 +3895,29 @@ if _show(7):
                 _cp1,_cp2=st.columns(2)
                 _cp_row=_cp1.number_input("複製邊一行做新訂單",min_value=1,max_value=len(st.session_state[_key]),value=1,key=f"copyrow_{_d}")
                 if _cp2.button("複製成行",key=f"copybtn_{_d}"):
-                    _newrow=st.session_state[_key].iloc[[int(_cp_row)-1]].copy()
-                    if _d == "CRM" and "Sub" in _newrow.columns:
-                        _base = str(_newrow.iloc[0].get("簡稱") or _newrow.iloc[0].get("客戶名稱") or "").strip()
-                        _n = sum(1 for v in st.session_state[_key].get("簡稱", []) if str(v).strip() == _base) + 1
-                        _set_cell(_newrow, 0, "Sub", f"{_base}_{_n}")
-                    st.session_state[_key]=ensure_workbench(pd.concat([st.session_state[_key],_newrow],ignore_index=True))
+                    # 同表格下「複製成行」同一路徑: duplicate_row 俾新
+                    # Transaction ID（舊做法原樣 concat 連 TX 都複製，
+                    # 明細/附件綁錯單），即刻儲存 bump 版本清查詢快取，
+                    # 唔好淨係改 session 令查詢答舊數、refresh 又唔見。
+                    _src_idx_cp = int(_cp_row) - 1
+                    _copied_cp, _new_idx_cp = duplicate_row(
+                        st.session_state[_key], _src_idx_cp)
+                    if _new_idx_cp >= 0:
+                        _src_cp = st.session_state[_key].iloc[_src_idx_cp].to_dict()
+                        st.session_state[_key] = _copied_cp
+                        _drive_worksheet("save_worksheet", _d,
+                                         _copied_cp.to_csv(index=False))
+                        if _d == "Sales":
+                            _lmap_cp2 = _fn("order_lines", "lines_by_tx")
+                            _ol_cp2 = _fn("order_lines", "order_lines")
+                            replace_order_lines(
+                                _copied_cp.iloc[_new_idx_cp].to_dict(),
+                                _ol_cp2(_src_cp, _lmap_cp2(
+                                    lines_df().to_dict("records"))),
+                                "複製訂單")
+                        _log_action(f"{_d} 複製成行",
+                                    f"第 {_src_idx_cp + 1} 行 -> 第 {_new_idx_cp + 1} 行")
+                        st.session_state[f"clicked_row_{_d}"] = _new_idx_cp + 1
                     st.rerun()
             if _d == "月結":
                 _rows=[]
@@ -4109,7 +4233,7 @@ if _show(7):
                         _dd = {"中轉站":["", DEFAULT_TRANSFER_STATION["名稱"]],"款式":list(STYLE_PRICE),"箱形":list(BOX_PRICE),"尺寸":list(SIZE_PRICE),"瞻仰鏡架":list(MIRROR_PRICE),"棺材保護套":list(COVER_PRICE),"名牌":["要","不要"],"把手":["要","不要"],"襯布":["白色","香檳色","黃色","白色 / 香檳色"]}
                         _ORDER = {
                             "Sales": ["Invoice Date","Customer","Sub","Attn","Tel","Email","Address","Address 2","Country","Delivery Attn","Delivery Address","Invoice No.","Delivery Note No.","PO No.","General description","Item","Description","Unit Price","Qty","Amt","Currency","Payment due","Paid date","Paid Amount","Status"],
-                            "Sales棺材": ["訂購日期","客戶","Sub","聯絡人","電話","款式","箱形","尺寸","把手","瞻仰鏡架","名牌","襯布","棺材保護套","數量","單價(自動)","單價（自動）","總額(自動)","總額（自動）","先人名字","轉運站/送貨","中轉站","送貨地址","送貨日期","時間","提貨日期","Date of INV","INV NO.","生產單編號","Remarks","Payment due","Paid"],
+                            "Sales棺材": ["訂購日期","客戶","Sub","聯絡人","電話","款式","箱形","尺寸","把手","瞻仰鏡架","名牌","襯布","棺材保護套","數量","單價(自動)","單價（自動）","總額(自動)","總額（自動）","先人名字","轉運站/送貨","中轉站","送貨地址","送貨日期","時間","提貨日期","Date of INV","INV NO.","生產單編號","Remarks","Payment due","付款日期","付款金額","Paid"],
                         }.get(_d, [])
                         # widget key 綁 Transaction ID：排序/刪除後同一行號換咗
                         # 另一張單，舊值（尤其到期日）唔會黐住新單儲存。
@@ -4165,6 +4289,36 @@ if _show(7):
                             if _d == "Sales" and _c in ("Item", "Description", "Unit Price", "Qty", "Amt"):
                                 _vals[_c] = _cur  # 明細行編輯器為準, 唔重複入
                                 continue
+                            if (_d in ("Sales", "Sales棺材")
+                                    and _c in ("Paid Amount", "Paid date",
+                                               "付款金額", "付款日期")
+                                    and _vmode == "修改" and len(_edited)):
+                                # 已有收款明細: 累計/最新日期係推導值，
+                                # 人手改呢格儲存嗰陣會俾明細覆寫，
+                                # 索性只讀顯示，改收款去查詢訂單頁
+                                # 「修改付款資料」加/刪每筆明細。
+                                _inv_form = str(_edited.iloc[int(_row_idx)].get(
+                                    "Invoice No.", "") or _edited.iloc[int(_row_idx)].get(
+                                    "INV NO.", "") or "").strip()
+                                _rmap_form = _fn("payment_tools",
+                                                 "receipts_by_invoice")(
+                                    receipts_df().to_dict("records"))
+                                if _inv_form and _rmap_form.get(_inv_form):
+                                    _st_form = _fn("payment_tools",
+                                                   "payment_state")(
+                                        _edited.iloc[int(_row_idx)].to_dict(),
+                                        _rmap_form)
+                                    _derived_pay = (
+                                        f"{_st_form['paid']:,.2f}"
+                                        if _c in ("Paid Amount", "付款金額")
+                                        else _st_form["latest_date"])
+                                    _vals[_c] = _derived_pay
+                                    st.text_input(
+                                        _col_label(_c) + "（自動，收款明細累計）",
+                                        value=_derived_pay,
+                                        key=f"vedit_ro_{_vk_base}_{_c}",
+                                        disabled=True)
+                                    continue
                             if _d in ("Sales", "Sales棺材") and _c in ("Status", "Paid"):
                                 # 付款狀態由收款累計推導, 只讀顯示一個, 唔俾人手改到不一致
                                 _ps_form = _fn("payment_tools", "payment_state")
@@ -4289,6 +4443,31 @@ if _show(7):
                             if _d == "Sales" and _line_records is not None:
                                 _apply_lines = _fn("order_lines", "apply_lines_to_order")
                                 _vals, _line_records, _ltotal = _apply_lines(_vals, _line_records)
+                            if _d in ("Sales", "Sales棺材"):
+                                # 付款狀態/已付金額/日期儲存嗰刻一齊推導
+                                # 同步: 表單入部分付款金額+日期，狀態即刻
+                                # 變「部分付款」；已有收款明細就跟累計/
+                                # 最新日期。唔好存低狀態未付但已收有數
+                                # 嗰種不一致（r6）。只寫返表本身有嘅欄，
+                                # 唔俾棺材表多咗 Paid Amount 等新欄。
+                                _sync_pay = _fn("payment_tools",
+                                                "sync_payment_fields")
+                                _rmap_save = _fn("payment_tools",
+                                                 "receipts_by_invoice")(
+                                    receipts_df().to_dict("records"))
+                                _synced = _sync_pay(dict(_vals), _rmap_save)
+                                if isinstance(_synced, dict):
+                                    for _pc in ("Status", "Paid", "狀態",
+                                                "Paid Amount", "付款金額",
+                                                "已收金額", "Paid date",
+                                                "付款日期"):
+                                        if _pc in _vals and _pc in _synced:
+                                            _vals[_pc] = _synced[_pc]
+                                            if _pc == "Paid":
+                                                # Paid 欄係付款狀態顯示欄，
+                                                # 寫狀態文字唔係 Y/空白
+                                                _vals[_pc] = _synced.get(
+                                                    "Status", _vals[_pc])
                             if _vmode == "新增":
                                 st.session_state[_key] = ensure_workbench(pd.concat([st.session_state[_key], pd.DataFrame([_vals])], ignore_index=True))
                                 _saved_idx = len(st.session_state[_key]) - 1
@@ -4540,6 +4719,47 @@ if _show(7):
                                         st.warning("已喺畫面刪除，但未確認"
                                                    "存入 Drive，請再儲存。")
                                     st.rerun()
+                            # 一鍵清理全部孤兒: 同一權限+確認，逐筆 audit，
+                            # 已確認/有一張單號搵得返嘅永遠唔清。
+                            _cleanup_fn = _fn("payment_tools",
+                                              "cleanup_pending_orphans")
+                            _bc1, _bc2 = st.columns([2, 1])
+                            _bulk_confirm = _bc1.checkbox(
+                                f"我確認一次過刪除全部 {len(_orphans)} 筆孤兒紀錄，"
+                                "明白唔可以復原",
+                                key="pend_orphan_bulk_confirm")
+                            if _bc2.button("一鍵清理全部孤兒",
+                                           key="pend_orphan_bulk_del",
+                                           disabled=not _bulk_confirm):
+                                if not _can_del_pend(_dept_perm("Finance"),
+                                                     _is_admin):
+                                    st.error("你冇 Finance 可編輯權限，"
+                                             "唔可以刪除待確認收款。")
+                                else:
+                                    _kept_p, _removed_p = _cleanup_fn(
+                                        _pend.to_dict("records"),
+                                        _known_invs)
+                                    if not _removed_p:
+                                        st.error("已經冇孤兒紀錄，未刪除。")
+                                    else:
+                                        _pend = ensure_workbench(pd.DataFrame(
+                                            _kept_p, columns=_pend.columns))
+                                        st.session_state["dept_待確認收款"] = _pend
+                                        _sv_bulk = _drive_worksheet(
+                                            "save_worksheet", "待確認收款",
+                                            _pend.to_csv(index=False))
+                                        for _rp in _removed_p:
+                                            _log_action(
+                                                "刪除待確認收款孤兒紀錄",
+                                                _pend_audit(_rp))
+                                        if _sv_bulk and _sv_bulk.get("ok"):
+                                            st.success(
+                                                f"已清理 {len(_removed_p)} 筆"
+                                                "孤兒紀錄，audit 已記錄。")
+                                        else:
+                                            st.warning("已喺畫面刪除，但未確認"
+                                                       "存入 Drive，請再儲存。")
+                                        st.rerun()
                         else:
                             st.caption("刪除孤兒紀錄要 Finance 可編輯權限"
                                        "或管理員。")
@@ -4582,6 +4802,13 @@ if _show(7):
                             if st.form_submit_button("Save"):
                                 if not _invs:
                                     st.warning("請先入 Invoice No.")
+                                elif _missing:
+                                    # 單號搵唔到就入待確認 = 即刻變孤兒，
+                                    # 之後永遠配唔到銀行紀錄。先開訂單/
+                                    # 改啱單號先入，唔好製造新孤兒。
+                                    st.warning(
+                                        "搵唔到訂單：" + "、".join(_missing)
+                                        + "。請先開訂單或改啱單號，未入待確認。")
                                 else:
                                     _pend.loc[len(_pend)] = {"客戶":_p_cust,"單號":", ".join(_invs),"金額":_p_amt,"貨幣":_p_cur,"日期":str(_p_date or ""),"方法":_p_m,"狀態":"待確認","配對銀行紀錄":"","備註":""}
                                     st.session_state["dept_待確認收款"]=ensure_workbench(_pend)
@@ -4634,6 +4861,24 @@ if _show(7):
                                 if st.button("③ 確認入賬",key="pend_confirm"):
                                     _pi=_pend_opts[_selp]
                                     _bank_amt = _bank_opts[_selb][1]
+                                    # 入賬前先驗全部單號搵得返: 有一張
+                                    # 搵唔到就成筆停，唔好入咗部分收款
+                                    # 先發現，更加唔可以標已確認又綁走
+                                    # 銀行紀錄令筆錢唔見去向。
+                                    _inv_info3 = _fn("finance_tools",
+                                                     "invoice_info")
+                                    _split3 = _fn("finance_tools",
+                                                  "split_invoice_nos")
+                                    _missing3 = [
+                                        v for v in _split3(
+                                            _pend.at[_pi, "單號"])
+                                        if not _inv_info3(order_dfs(), v)]
+                                    if _missing3:
+                                        st.error(
+                                            "以下單號搵唔到訂單，未確認入賬："
+                                            + "、".join(_missing3)
+                                            + "。請先開訂單或改啱單號。")
+                                        st.stop()
                                     _detail = mark_invoices_paid(
                                         _pend.at[_pi,"單號"], _bank_amt,
                                         str(_pend.at[_pi,"貨幣"] or "HKD"),

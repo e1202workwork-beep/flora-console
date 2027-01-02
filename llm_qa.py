@@ -5,7 +5,7 @@ API key 存放於 Streamlit Secrets（OPENROUTER_API_KEY），不寫入程式碼
 不記錄 key、問題或資料內容。"""
 
 # 防混版標記: 必須同 app_full.VERSION 一致, Admin 頁逐模組檢查。
-MODULE_VERSION = "2027.01.02-r8"
+MODULE_VERSION = "2027.01.02-r9"
 import os
 import threading
 
@@ -37,6 +37,7 @@ SYSTEM_PROMPT = (
     "唔准俾選擇、唔准列候選文件、唔准用唔相關段落砌答案。"
     "引用只可以引真係支持嗰句答案嘅段落; 段落冇講嘅嘢唔好引嗰份文件。"
     "問展覽日期/地點/費用嗰陣, 答案要講明係邊場展覽 (名稱+年份), 日期、地點、費用只答用戶問嗰項。"
+    "個人資料零容忍: 答案唔可以出現任何個人嘅電話、電郵、身份證、護照、銀行戶口、住址、出生日期或薪金, 就算資料段落有都唔好寫出嚟。"
 )
 
 
@@ -484,40 +485,39 @@ def _detect_language(question, lang_override=None):
 
 
 def filter_contexts_for_ai(question, contexts):
-    """送 AI / 降級顯示之前過濾無關個人資料: 電郵、電話、身份證
-    號碼一律遮蔽; 薪金/證件行成行剔走。查詢頁本身拒絕呢啲問題,
-    片段入面順帶出現都唔可以俾模型/用戶睇到。業務內容照保留。"""
-    import re as _re
+    """送 AI / 降級顯示之前過濾個人資料 (零容忍):
+    - 薪金文件一律唔入; 個人文件/個人檔案內容唔相關唔入
+      (問題指名嗰個人先保留, 內容仍然逐行遮蔽);
+    - 其餘段落逐行遮蔽: 個人行成行剔, 電郵/電話/身份證/銀行戶口/
+      信用卡遮蔽 (knowledge.mask_personal_text, 同 app 共用一套)。
+    之前只遮電郵電話身份證信用卡: 銀行戶口、護照、冇冒號嘅住址、
+    「陳大文電話…住將軍澳」呢類行全部漏出摘錄。"""
+    try:
+        from knowledge import (is_personal_doc, is_salary_doc,
+                               looks_personal_text, mask_personal_text,
+                               personal_doc_named)
+    except Exception:
+        # 混版缺新函數: 保守遮蔽, 唔好原封不動送出
+        def mask_personal_text(t):
+            import re as _r
+            t = _r.sub(r"[\w.+-]+@[\w-]+\.[\w.]+", "[電郵已隱藏]", t or "")
+            t = _r.sub(r"(?<!\d)(?:\+?852[-\s]?)?[235689]\d{3}[-\s]?\d{4}(?!\d)",
+                       "[電話已隱藏]", t)
+            return t
+        is_personal_doc = is_salary_doc = lambda d, s="": False
+        looks_personal_text = lambda t: False
+        personal_doc_named = lambda q, d: False
     out = []
     for c in contexts or []:
+        doc = str(c.get("doc", "") or "")
         text = str(c.get("text", "") or "")
-        kept = []
-        for line in text.splitlines() or [text]:
-            low = line.lower()
-            if any(k in low for k in ("薪金", "薪酬", "工資", "工资",
-                                      "出糧", "出粮", "糧單", "salary",
-                                      "payroll", "身份證", "身分證",
-                                      "身份证", "證件號碼", "hkid",
-                                      "出生日期", "出生年月", "date of birth",
-                                      "個人住址", "私人地址", "住址:",
-                                      "住址：", "home address",
-                                      "護照號碼", "护照号码", "passport no",
-                                      "銀行戶口密碼", "信用卡號碼",
-                                      "信用卡号码")):
-                continue
-            line = _re.sub(r"[\w.+-]+@[\w-]+\.[\w.]+",
-                           "[電郵已隱藏]", line)
-            line = _re.sub(r"\b[A-Za-z]{1,2}\d{6}\(?[0-9A]\)?\b",
-                           "[身份證已隱藏]", line)
-            # 信用卡 16 位 (有冇空格/橫線) 一律遮; 公司收款戶口唔喺呢度遮,
-            # 付款問題本身可能要答嗰個戶口, 由權限/拒絕規則把關。
-            line = _re.sub(r"(?<!\d)(?:\d[ -]?){15}\d(?!\d)",
-                           "[信用卡已隱藏]", line)
-            line = _re.sub(r"(?<!\d)(?:\+852[-\s]?)?[235689]\d{3}"
-                           r"[-\s]?\d{4}(?!\d)", "[電話已隱藏]", line)
-            kept.append(line)
+        if is_salary_doc(doc):
+            continue
+        if (is_personal_doc(doc) or looks_personal_text(text)) \
+                and not personal_doc_named(question, doc):
+            continue
         nc = dict(c)
-        nc["text"] = "\n".join(kept).strip()
+        nc["text"] = mask_personal_text(text)
         if nc["text"]:
             out.append(nc)
     return out
@@ -537,6 +537,16 @@ def _question_terms(question):
     m = _re.match(r"^(.*?)（用戶已揀：([^。]+)。", q)
     if m:
         q = m.group(1) + " " + m.group(2)
+    # 疑問/口語虛詞唔係主題: 「年假有幾多日」主題係年假,
+    # 「太空船去火星要幾耐」唔可以俾太空船保險段落靠撞中太空船入圍。
+    for _stop in ("有幾多日", "有幾多", "幾多日", "要幾耐", "幾耐",
+                  "係邊度", "喺邊度", "係邊個", "係邊間", "邊個", "邊間",
+                  "邊度", "點樣做", "點做", "點計", "係點", "點分",
+                  "有咩", "係咩", "咩嚟", "請問", "唔該", "幫我查下",
+                  "查下", "俾我睇", "話我知", "要唔要", "可唔可以",
+                  "係唔係", "有冇", "點樣", "幾時", "幾多", "係邊",
+                  "喺邊", "點"):
+        q = q.replace(_stop, " ")
     terms = []
     for run in _re.findall(r"[\u4e00-\u9fff]{2,}", q):
         if run not in _RELEVANCE_STOP:
@@ -549,6 +559,39 @@ def _question_terms(question):
         if w not in _RELEVANCE_STOP and w not in terms:
             terms.append(w)
     return terms
+
+
+def _value_hit(question, doc, text):
+    """段落有冇真係載住答案屬性, 唔係淨係提過主題詞:
+    「公司地址附近有超市」唔係公司地址, 「退款表格放喺茶水間」
+    唔係退款政策。已知意圖先檢查, 其他問題唔擋。"""
+    import re as _re
+    q = str(question or "")
+    hay = (doc + " " + text).lower()
+    intent = _direct_intent(question)
+    patterns = {
+        "address": r"室|樓|号|號|道\d|街\d|centre|center|building|"
+                   r"plaza|tower|地址[:：]|address[:：]",
+        "approver": r"經理|经理|總監|总监|主管|批核|審批|审批|approv",
+        "catalogue": r"hk\$|\$\s*\d|元|價|价|目錄|目录|catalog",
+        "supplier_price": r"hk\$|\$\s*\d|元|最低|最平|cheapest|報價|报价",
+        "department": r"負責|负责|職責|职责|部門|部门|sales|finance|"
+                      r"procurement|marketing|admin",
+        "payment": r"bank|fps|cheque|轉賬|转账|付款|payment",
+        "process": r"收據|收据|退回|reimburs|步驟|步骤|第一步|提交|"
+                   r"流程|申請|申请|claim",
+    }
+    pat = patterns.get(intent or "")
+    if pat is None:
+        if "退款" in q:
+            pat = r"退回|全額|全额|工作天|七日|7日|refund"
+        elif "年假" in q or "大假" in q:
+            pat = r"\d+\s*(?:日|天|days)|annual leave|大假|年假"
+        elif "報銷" in q or "墊支" in q:
+            pat = patterns["process"]
+    if pat is None:
+        return True
+    return bool(_re.search(pat, hay, flags=_re.I))
 
 
 def _context_relevance(question, context):
@@ -575,6 +618,10 @@ def _context_relevance(question, context):
     for s in syns:
         if s in text_s or s in doc_s:
             score += 0.5
+    # 淨係提過主題詞、冇答案屬性嘅段落封頂喺入圍門檻之下
+    # (茶水間通告唔入公司地址/退款摘錄)。
+    if score >= 2.0 and not _value_hit(question, doc, text):
+        score = 1.5
     return score
 
 
@@ -594,9 +641,26 @@ def rank_contexts(question, contexts, limit=8):
             continue
         seen.add(key)
         rel = _context_relevance(question, c)
-        # r8: 單個常見二字詞命中唔算相關 (無意義問題會撈到無關段);
-        # 要 >=2 分 (檔名命中/兩個詞/同義詞組合) 先入片段。
-        if enum or rel >= 2.0:
+        # 相關性雙門檻: 分數夠 + 主題詞覆蓋率夠。淨係撞中頭兩個字
+        # (太空船去火星 vs 太空船保險) 唔算相關, 唔入摘錄唔送 AI,
+        # 冇答案就明講冇。同義詞命中 + 答案屬性齊先豁免覆蓋率
+        # (入貨最抵 -> 供應商最低價報價)。
+        terms = _question_terms(question)
+        hay = (str(c.get("doc", "")) + " " + str(c.get("text", ""))).lower()
+        try:
+            from knowledge import concept_synonyms, to_simp
+            hay_s = to_simp(hay)
+            hits = sum(1 for t in terms if to_simp(t) in hay_s)
+            syn_hit = any(s in hay_s for s in concept_synonyms(question))
+        except Exception:
+            hits = sum(1 for t in terms if t in hay)
+            syn_hit = False
+        ratio = hits / len(terms) if terms else 1.0
+        keep = enum or (rel >= 2.0 and ratio >= 0.5) or (
+            syn_hit and rel >= 1.0
+            and _value_hit(question, str(c.get("doc", "")),
+                           str(c.get("text", ""))))
+        if keep:
             scored.append((-rel, i, c))
     scored.sort(key=lambda x: (x[0], x[1]))
     return [c for _r, _i, c in scored[:limit]]
@@ -629,6 +693,16 @@ def _excerpt_window(question, text, width=600):
     end = min(len(text), start + width)
     return (("……" if start else "") + text[start:end].strip()
             + ("……" if end < len(text) else ""))
+
+
+def _mask_answer(answer):
+    """AI 答案最後遮蔽: 就算模型抄咗段落入面嘅個人資料出嚟,
+    出街之前都要遮走 (同摘錄同一套規則)。"""
+    try:
+        from knowledge import mask_personal_text
+        return mask_personal_text(str(answer or ""))
+    except Exception:
+        return str(answer or "")
 
 
 def plain_not_found(question, lang_override=None):
@@ -817,7 +891,8 @@ def ask_llm(question, contexts, api_key=None, lang_override=None):
                                          lang_override)
     if answer:
         _CALL_STATS["knowledge_success"] += 1
-        answer = verify_citations(answer, ranked, question=question)[0]
+        answer = _mask_answer(
+            verify_citations(answer, ranked, question=question)[0])
         if len(_ANSWER_CACHE) >= _ANSWER_CACHE_MAX:
             _ANSWER_CACHE.pop(next(iter(_ANSWER_CACHE)))
         _ANSWER_CACHE[cache_key] = (_time.monotonic(), answer)
@@ -918,18 +993,26 @@ def ask_llm_stream(question, contexts, api_key=None, lang_override=None):
         return
     prompt = _build_prompt(question, contexts, lang_override)
     produced, pieces = False, []
+    _hold = ""
     for piece in _stream_openrouter(prompt, key):
         if piece and piece.strip():
             produced = True
         pieces.append(piece or "")
-        yield piece
+        # 留尾 40 字先出: 電話/電郵俾串流切開兩段都遮得住,
+        # 唔好未遮就顯示俾用戶睇。
+        _hold += piece or ""
+        if len(_hold) > 40:
+            yield _mask_answer(_hold[:-40])
+            _hold = _hold[-40:]
+    if produced and _hold:
+        yield _mask_answer(_hold)
     if not produced:
         _CALL_STATS["knowledge_failures"] += 1
         yield build_retrieval_fallback(question, contexts, lang_override)
     else:
         _CALL_STATS["knowledge_success"] += 1
-        full = verify_citations("".join(pieces), ranked,
-                                question=question)[0]
+        full = _mask_answer(verify_citations(
+            "".join(pieces), ranked, question=question)[0])
         if len(_ANSWER_CACHE) >= _ANSWER_CACHE_MAX:
             _ANSWER_CACHE.pop(next(iter(_ANSWER_CACHE)))
         _ANSWER_CACHE[cache_key] = (_time.monotonic(), full)

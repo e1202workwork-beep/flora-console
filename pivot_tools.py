@@ -221,6 +221,29 @@ def enrich_payment(df, receipts_rows=None):
     for _legacy in ("Status", "Paid", "狀態"):
         if _legacy in out.columns:
             out[_legacy] = out["付款狀態"]
+    # 已付金額/日期一齊同步推導值: 唔好狀態寫「部分付款」但
+    # Paid Amount 出 0/舊數、Paid date 空白（r6 實測不一致）。
+    # 同一 invoice 多行 + 有收款明細: 累計只寫第一行（同
+    # sync_order_payment 一致），唔逐行重複計；日期每行都寫最新。
+    _seen_inv = set()
+    _paid_txt, _paid_date = [], []
+    for _r, _s in zip(out.to_dict("records"), states):
+        _inv = str(_r.get("Invoice No.") or _r.get("INV NO.")
+                            or "").strip()
+        _has_receipts = bool((rmap or {}).get(_inv)) if _inv else False
+        if _has_receipts and _inv in _seen_inv:
+            _paid_txt.append("")
+        else:
+            _paid_txt.append(f"{_s['paid']:,.2f}" if _s["paid"] else "")
+            if _has_receipts:
+                _seen_inv.add(_inv)
+        _paid_date.append(_s["latest_date"])
+    for _amt_col in ("Paid Amount", "付款金額", "已收金額"):
+        if _amt_col in out.columns:
+            out[_amt_col] = _paid_txt
+    for _date_col in ("Paid date", "付款日期"):
+        if _date_col in out.columns:
+            out[_date_col] = _paid_date
     return out
 
 

@@ -2,7 +2,7 @@
 純 pandas, 唔靠 Streamlit, 可以獨立測試。"""
 
 # 防混版標記: 必須同 app_full.VERSION 一致, Admin 頁逐模組檢查。
-MODULE_VERSION = "2027.01.02-r8"
+MODULE_VERSION = "2027.01.02-r9"
 import math
 
 import pandas as pd
@@ -376,12 +376,11 @@ def invoice_info(dfs, invoice, receipts_rows=None):
     dept, idx, rows = hits[0]
     customer = next((clean_cell(r.get(c)) for r in rows for c in CUSTOMER_COLS
                      if clean_cell(r.get(c))), "")
-    amount = 0.0
-    for r in rows:
-        for c in ("Amt", "總額(自動)", "總額（自動）", "金額", "Total"):
-            if to_num(r.get(c)):
-                amount += to_num(r.get(c))
-                break
+    # 金額口徑同 payment_tools.order_amount 一致: 表頭空白/0 就
+    # 數量×單價，唔好 description 空白/明細未回填嗰陣總額出 0，
+    # 之後部分付款剩餘/狀態全部跟住錯。
+    from payment_tools import order_amount as _order_amount
+    amount = sum(_order_amount(r) for r in rows)
     currency = next((clean_cell(r.get(c)) for r in rows
                      for c in ("Currency", "貨幣") if clean_cell(r.get(c))), "")
     from payment_tools import payment_state, receipts_by_invoice

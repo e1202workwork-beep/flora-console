@@ -49,7 +49,7 @@ class VersionMarkerTest(unittest.TestCase):
         # 同 app VERSION 一致, 唔准得個別模組標記。
         import importlib
         v = _app_version()
-        self.assertEqual(v, "2027.01.02-r7")
+        self.assertEqual(v, "2027.01.02-r9")
         for name in ("order_lines", "payment_tools", "finance_tools",
                      "aggregate_tools", "workflow_tools", "workflow_ui",
                      "approval_tools", "access_settings", "company_config",
@@ -72,7 +72,7 @@ class VersionMarkerTest(unittest.TestCase):
         self.assertLess(i_fb, i_doc)
         self.assertIn("_table_allowed", src)
         self.assertIn("_recs = []  # 有權冇紀錄", src)
-        self.assertIn("answer_query_cached(q_input, _agg_data, _agg_vkey)",
+        self.assertIn("answer_query_cached(q_input, _agg_data, _agg_vkey, allowed_depts",
                       src)
         self.assertIn("耗時", src)
         self.assertIn("快取命中", src)

@@ -5,7 +5,7 @@ Confidential 內容有獨立 level 欄位, 搜尋前先按權限過濾, 未解�
 """
 
 # 防混版標記: 必須同 app_full.VERSION 一致, Admin 頁逐模組檢查。
-MODULE_VERSION = "2027.01.02-r8"
+MODULE_VERSION = "2027.01.02-r9"
 import os
 import re
 import sqlite3
@@ -99,6 +99,8 @@ _SCOPE_KEYWORDS = [
                "公司地址", "辦公室地址", "办公室地址", "company address",
                "office address", "公司資料", "公司资料", "company profile",
                "保安", "security policy", "私隱", "隐私", "privacy",
+               "部門職責", "部门职责", "部門範圍", "部门范围", "部門分工",
+               "組織架構", "组织架构", "org chart",
                "訪客", "访客", "門禁", "门禁", "倉庫", "仓库", "warehouse")),
     ("Sales", ("sales", "銷售", "销售", "crm", "訂單", "订单", "客戶",
                "客户", "quotation", "報價", "报价", "退貨", "退货",
@@ -148,12 +150,136 @@ def is_salary_doc(doc_name, source=""):
     return any(to_simp(k).lower() in hay for k in SALARY_KEYWORDS)
 
 
-def doc_visible_to(doc_name, allowed_depts, privileged=False):
-    """薪金/出糧文件只俾 Finance (或管理員/示範) 睇, 其他文件照舊。
-    全部範圍搜尋都要過呢關, 唔可以靠範圍選單隱藏就算。"""
-    if privileged or not is_salary_doc(doc_name):
+# 個人資料文件: 查詢頁零容忍。唔相關嘅個人文件唔可以因為撞中
+# 通用詞 (年假/公司地址/退款) 就入摘錄、候選清單或者送 AI;
+# 檔名本身 (陳大文個人資料) 都係披露。政策文件 (員工年假政策/
+# 員工手冊) 唔係個人文件, 唔好誤殺。
+PERSONAL_DOC_KEYWORDS = (
+    "個人資料", "个人资料", "個人檔案", "个人档案", "私人資料",
+    "私人档案", "緊急聯絡", "紧急联络", "emergency contact",
+    "身份證", "身分證", "身份证", "hkid", "護照", "护照", "passport",
+    "銀行戶口", "银行户口", "銀行帳戶", "银行账户", "銀行賬戶",
+    "出生日期", "出生年月", "date of birth", "住址", "住址表",
+    "員工資料表", "员工资料表", "人事檔案", "人事档案", "員工檔案",
+    "员工档案", "personal data", "personal file", "糧單", "粮单",
+)
+
+
+def is_personal_doc(doc_name, source=""):
+    hay = to_simp(f"{doc_name or ''} {source or ''}").lower()
+    if any(to_simp(k).lower() in hay for k in PERSONAL_DOC_KEYWORDS):
         return True
-    return "Finance" in set(allowed_depts or [])
+    return is_salary_doc(doc_name, source)
+
+
+def personal_doc_named(question, doc_name):
+    """問題有冇指名呢份個人文件/嗰個人。指名先可以考慮入摘錄
+    (內容仍然逐行遮蔽); 淨係撞中主題詞唔算指名。"""
+    q = re.sub(r"\s+", "", str(question or "").lower())
+    base = entity_base_name(doc_name) if "entity_base_name" in globals() \
+        else str(doc_name or "")
+    rest = re.sub(r"\s+", "", base.lower())
+    for k in PERSONAL_DOC_KEYWORDS + SALARY_KEYWORDS:
+        rest = rest.replace(to_simp(k).lower(), "").replace(k.lower(), "")
+    rest = rest.strip("_-·. ")
+    if len(rest) >= 2 and rest in q:
+        return True
+    # 檔名頭嘅人名 (陳大文個人資料 -> 陳大文) 出現喺問題都算指名
+    m = re.match(r"([\u4e00-\u9fff]{2,4})", base)
+    return bool(m and m.group(1) in str(question or "")
+                and m.group(1) not in ("員工", "公司", "部門", "個人"))
+
+
+_PERSONAL_LINE_DROP = (
+    "薪金", "薪酬", "工資", "工资", "出糧", "出粮", "糧單", "粮单",
+    "salary", "payroll", "身份證", "身分證", "身份证", "證件號碼",
+    "证件号码", "hkid", "出生日期", "出生年月", "出生:", "出生：",
+    "date of birth", "個人住址", "私人地址", "住址", "home address",
+    "護照", "护照", "passport", "銀行戶口", "银行户口", "銀行帳戶",
+    "银行账户", "銀行賬戶", "戶口號碼", "账户号码", "賬戶號碼",
+    "信用卡號碼", "信用卡号码", "緊急聯絡", "紧急联络",
+    "emergency contact", "個人資料", "个人资料",
+    # 個人假期用量 (陳小明年假用晒) 唔係政策, 唔入摘錄
+    "年假已用", "年假用晒", "年假用咗", "假期餘額", "假期余额",
+    "剩餘年假", "剩余年假",
+)
+# 住 + 地點係個人行蹤/住址, 成行剔; 「住宿費/住宿安排」係業務唔剔。
+_PERSONAL_RESIDENCE = re.compile(
+    r"(住喺|住在|住係|現居|现居|居於|居于|住址|住宅地址|"
+    r"住[\u4e00-\u9fff]{2,3}(?=[，。；\s]|$))")
+
+
+def mask_personal_text(text):
+    """摘錄/AI 上下文/AI 答案共用遮蔽: 個人行成行剔走, 其餘行入面
+    電郵/電話/身份證/護照/銀行戶口/信用卡一律遮蔽。業務內容保留。
+    之前只遮電郵電話身份證信用卡, 銀行戶口 123-456789-001、
+    護照 AB1234567、住址冇冒號嗰啲全部漏出。"""
+    out = []
+    # PDF 切片多數冇換行, 成段一行: 逐句處理, 個人句剔走、
+    # 同段嘅政策句保留, 唔好成段冇咗或者成段漏出。
+    _segments = []  # (行號, 子句連標點)
+    for _li, _ln in enumerate(
+            str(text or "").splitlines() or [str(text or "")]):
+        _segments.extend(
+            (_li, s) for s in re.findall(r"[^。；;，,]+[。；;，,]?", _ln)
+            if s.strip())
+    for _li, line in _segments:
+        low = line.lower()
+        if any(k in low for k in _PERSONAL_LINE_DROP):
+            continue
+        if _PERSONAL_RESIDENCE.search(line) and not any(
+                k in line for k in ("住宿", "住宅項目", "住宅项目")):
+            continue
+        # 出生日期裸寫 (出生 1980-01-02) 都係個人行
+        if re.search(r"出生\s*[:：]?\s*(?:19|20)\d{2}", line):
+            continue
+        line = re.sub(r"[\w.+-]+@[\w-]+\.[\w.]+", "[電郵已隱藏]", line)
+        line = re.sub(r"\b[A-Za-z]{1,2}\d{6}\(?[0-9A]\)?\b",
+                      "[身份證已隱藏]", line)
+        # 護照號碼 (字母+7-9位數字), 唔好誤遮訂單/發票編號:
+        # 只喺護照字眼附近或者純 AB1234567 形狀先遮由上面行剔處理;
+        # 呢度遮 HKSAR 形狀 C12345678 之類要跟住證件字眼先算。
+        line = re.sub(r"(?<!\d)(?:\d[ -]?){15}\d(?!\d)",
+                      "[信用卡已隱藏]", line)
+        # 銀行戶口: 3-6-3 / 3-9-3 等分段數字 (123-456789-001),
+        # 日期同電話唔係呢個形狀; 金額冇咁多段。
+        line = re.sub(r"(?<!\d)\d{3}-\d{6,9}-\d{1,3}(?!\d)",
+                      "[銀行戶口已隱藏]", line)
+        line = re.sub(r"(?<!\d)(?:\+?852[-\s]?|\(852\)\s?)?"
+                      r"[235689]\d{3}[-\s]?\d{4}(?!\d)",
+                      "[電話已隱藏]", line)
+        out.append((_li, line))
+    _lines = {}
+    for _li, _seg in out:
+        _lines.setdefault(_li, []).append(_seg)
+    return "\n".join("".join(v).strip()
+                     for _k, v in sorted(_lines.items())).strip()
+
+
+def looks_personal_text(text):
+    """內容本身係個人檔案 (多個個人標記) 而唔係政策文件順帶提一句。"""
+    t = str(text or "").lower()
+    markers = ("住址", "護照", "护照", "銀行戶口", "银行户口",
+               "緊急聯絡", "紧急联络", "出生日期", "身份證", "身分證",
+               "身份证", "個人資料", "个人资料", "糧單", "粮单",
+               "hkid", "passport", "emergency contact")
+    hits = sum(1 for m in markers if m in t)
+    # 兩個以上個人標記先算個人檔案; 會議/政策文件順帶一行身份證/
+    # 電郵, 逐行遮蔽保留其餘業務內容就夠, 唔好成份剔走。
+    return hits >= 2
+
+
+def doc_visible_to(doc_name, allowed_depts, privileged=False):
+    """薪金/出糧文件只俾 Finance (或管理員/示範) 睇; 其他個人資料
+    文件只俾管理員/示範, 連檔名都唔俾一般用戶喺查詢頁見到。
+    全部範圍搜尋都要過呢關, 唔可以靠範圍選單隱藏就算。"""
+    if privileged:
+        return True
+    if is_salary_doc(doc_name):
+        return "Finance" in set(allowed_depts or [])
+    if is_personal_doc(doc_name):
+        return False
+    return True
 
 
 def scope_agg_tables(tables, scope, table_dept):
@@ -243,11 +369,22 @@ def is_exhibition_question(question):
 # 「參展費/展期/展覽地點」對英文 fee/dates/venue 文件亦零命中。
 # 概念組: 問題出現組內任何一個詞, 其他詞做同義檢索詞 (權重低過原詞)。
 _CONCEPTS = [
-    ("年假", "annual leave", "大假"), ("病假", "sick leave", "病假紙"),
+    ("年假", "annual leave", "大假", "有薪假", "幾多日假"),
+    ("病假", "sick leave", "病假紙", "醫生紙", "醫生證明"),
     ("假期", "leave", "holiday"), ("產假", "maternity leave"),
     ("退款", "refund"), ("退貨", "returns", "return policy"),
     ("換貨", "exchange"), ("保養", "warranty"), ("維修", "repair"),
-    ("報銷", "reimbursement", "expense claim"), ("加班", "overtime"),
+    ("報銷", "reimbursement", "expense claim", "墊支", "實報實銷",
+     "攞返錢", "交收據", "claim返"),
+    ("批核", "審批", "批准", "批核人", "approver", "approval",
+     "簽核", "邊個批", "邊位批"),
+    ("最低價", "最平", "最抵", "cheapest", "lowest price", "最低報價"),
+    ("產品目錄", "目錄", "catalogue", "catalog", "價目表", "產品清單",
+     "price list", "有咩產品"),
+    ("部門範圍", "部門職責", "部門分工", "負責範圍", "department scope",
+     "邊個部門負責", "部門做啲咩"),
+    ("本公司", "我哋公司", "公司地址", "辦公室地址"),
+    ("加班", "overtime"),
     ("遲到", "late arrival", "lateness"), ("離職", "辭職", "resignation",
      "resign"), ("試用期", "probation"), ("折扣", "discount"),
     ("送貨", "delivery"), ("運費", "shipping fee", "delivery fee"),
@@ -269,7 +406,8 @@ _CONCEPTS = [
     ("牆", "wall"), ("封閉牆", "closed wall"), ("圖紙", "drawing"),
     ("交圖", "drawing submission"), ("合約", "contract"),
     ("員工", "employee", "staff"), ("客戶", "customer", "client"),
-    ("供應商", "supplier"), ("採購", "procurement", "purchasing"),
+    ("供應商", "supplier", "vendor"),
+    ("採購", "procurement", "purchasing", "買嘢", "入貨"),
     ("庫存", "inventory", "stock"), ("發票", "invoice"),
     ("會議", "meeting"), ("培訓", "training"),
     ("考核", "appraisal", "performance review"), ("晉升", "promotion"),
@@ -311,17 +449,48 @@ def direct_answer_intent(question):
     呢類問題唔應該彈「你問緊邊一個」候選 (之前展覽會範圍問公司地址、
     Finance 範圍問付款方式都會彈); 有多個值就直接列晒標明係咩。
     展覽場地/展期/參展費唔係 direct: 多場展會未指明要先揀。"""
-    q = to_simp(question or "").lower()
+    # 繁簡都查: to_simp 會將邊/點/辦轉走, 淨查 simp 版會漏繁體講法
+    q = to_simp(question or "").lower() + " " + (question or "").lower()
     raw = (question or "").lower()
     if is_list_question(question):
         return "list"
     if any(k in q for k in ("公司地址", "辦公室地址", "办公室地址",
-                            "company address", "office address")) or (
+                            "company address", "office address",
+                            "本公司喺邊", "本公司係邊", "本公司地址",
+                            "我哋公司喺邊", "我哋公司係邊", "公司喺邊度",
+                            "公司係邊度", "倉庫地址", "仓库地址")) or (
             "地址" in q and not is_exhibition_question(question)):
         return "address"
     # 展覽專屬付款/流程每場唔同, 未指明邊場唔係公司單一答案。
     if is_exhibition_question(question) and "公司" not in q:
         return None
+    # 公司層面政策單一答案: 批核人/報銷點做/產品目錄/部門範圍/
+    # 最低價供應商。唔彈候選, 檢索冇就明講冇 (唔用總數代替)。
+    if any(k in q for k in ("批核人", "邊個批", "邊位批", "邊個審批",
+                            "邊個批准", "approver", "approval matrix",
+                            "批核表", "審批表")):
+        return "approver"
+    if any(k in q for k in ("產品目錄", "产品目录", "價目表", "价目表",
+                            "產品清單", "产品清单", "catalogue",
+                            "catalog", "price list", "有咩產品",
+                            "有咩貨賣")):
+        return "catalogue"
+    if any(k in q for k in ("部門範圍", "部门范围", "部門職責",
+                            "部门职责", "部門分工", "邊個部門負責",
+                            "哪个部门负责", "部門做啲咩", "部門負責咩",
+                            "department scope")) or re.search(
+            r"(sales|marketing|finance|procurement|hr|admin)\s*部門"
+            r"(做|負責|管)", q):
+        return "department"
+    if any(k in q for k in ("最低價供應商", "最低价供应商",
+                            "邊間供應商最平", "边间供应商最平",
+                            "供應商最平", "供應商最抵",
+                            "cheapest supplier",
+                            "lowest price supplier")):
+        return "supplier_price"
+    if any(k in q for k in ("報銷點", "报销点", "報銷要點", "墊支",
+                            "垫支", "攞返錢", "claim返")):
+        return "process"
     if any(k in q for k in ("付款方式", "付款條款", "付款条款",
                             "點樣付款", "点样付款", "點付款", "點俾錢",
                             "点俾钱", "點畀錢", "payment method",
@@ -349,6 +518,19 @@ def is_list_question(question):
     return bool(re.search(r"(列出|列晒|list).{0,6}(文件|資料|條目|政策|documents|files)", q))
 
 
+_GENERIC_ATTR_WORDS = ("開放時間", "开放时间", "展期", "入場", "入场",
+                       "門票", "门票", "參展費", "参展费", "攤位費",
+                       "交圖", "交图", "展台", "攤位", "摊位",
+                       "opening hours", "show dates", "admission")
+
+
+def _is_generic_attr_question(question):
+    """展覽通用屬性問題 (冇指明邊場): 開放時間/展期/入場嗰類。
+    呢類先至喺檢索弱命中嗰陣都值得彈候選俾用戶揀邊場。"""
+    q = to_simp(question or "").lower() + " " + (question or "").lower()
+    return any(k in q for k in _GENERIC_ATTR_WORDS)
+
+
 def results_have_answer(results):
     """檢索結果係咪真係有答到嘅嘢。冇/覆蓋太低 = 明講冇,
     唔好彈候選俾用戶揀一堆唔相關文件 (no-answer 唔係 ambiguous)。"""
@@ -372,8 +554,11 @@ def knowledge_gate(question, results, candidates, scope=None,
     if not results_have_answer(results):
         # 展覽通用屬性 (開放時間/展期) 檢索弱命中都可能係多場未指明,
         # 有候選就先揀; 其他 no-answer 直接講冇, 唔彈候選。
+        # 淨係揀咗展覽會範圍唔夠: 無意義問題喺展覽會範圍都唔可以
+        # 彈一堆展會候選出嚟 (nonsense 唔係 ambiguous)。
         if candidates and len(candidates) >= 2 and (
-                scope == "展覽會" or is_exhibition_question(question)):
+                is_exhibition_question(question)
+                or _is_generic_attr_question(question)):
             return {"action": "choose", "reason": "exhibition_unnamed"}
         return {"action": "none", "reason": "no_answer"}
     if needs_two_stage(scope, question, candidates, confidence,
@@ -468,8 +653,43 @@ def entity_candidates(question, names, limit=6):
             continue
         if any(g in key for g in _GENERIC_CANDIDATES):
             continue
+        # 個人/薪金文件唔入候選: 檔名本身已經係披露, 唔相關更加唔出。
+        # 問題指名嗰個人都唔出候選 (直接查嗰份, 唔使揀)。
+        if is_personal_doc(base) or is_salary_doc(base):
+            continue
         seen.add(key)
         bases.append(base)
+    # 相關性過濾: 候選要同問題有共同 distinctive 詞 (或者同義詞),
+    # 唔好將檢索弱命中嘅無關文件成批彈出嚟俾用戶揀。
+    # 通用屬性問題 (開放時間/展期) 本身冇實體詞, 候選照出俾用戶揀邊場;
+    # 列全部/逐項都照出 (needs_two_stage 會擋住唔彈)。
+    if bases and not _is_generic_attr_question(question) and not any(
+            k in (question or "") for k in
+            ("全部", "所有", "逐項", "列出", "list all", "every")):
+        q_simp = to_simp(question or "").lower()
+        q_bigrams = {q_simp[i:i + 2]
+                     for run in re.findall(r"[\u4e00-\u9fff]{2,}", q_simp)
+                     for i in range(len(run) - 1)}
+        q_words = {w for w in re.findall(r"[a-z]{2,}|20\d{2}", q_simp)
+                   if w not in _CAND_STOP_TOKENS}
+        syns = set(concept_synonyms(question))
+        _generic_bg = {"公司", "文件", "资料", "資料", "内容",
+                       "內容", "问题", "問題", "相关", "相關", "边个",
+                       "邊個", "边间", "邊間", "几多", "幾多", "点样",
+                       "點樣", "系边", "係邊", "边度", "邊度"}
+        q_bigrams -= _generic_bg
+
+        def _relevant(base):
+            b_simp = to_simp(base).lower()
+            if any(bg in b_simp for bg in q_bigrams):
+                return True
+            if any(re.search(rf"\b{re.escape(w)}\b", b_simp)
+                   for w in q_words):
+                return True
+            return any(s and s in b_simp for s in syns)
+
+        if q_bigrams or q_words:
+            bases = [b for b in bases if _relevant(b)]
     q_years = set(re.findall(r"20\d{2}", question or ""))
     for base in bases:
         if not _candidate_named_in_question(question, base):
@@ -498,7 +718,8 @@ def needs_two_stage(scope, question, candidates, confidence="medium",
     if direct_answer_intent(question):
         return False
     if results is not None and not results_have_answer(results) and not (
-            scope == "展覽會" or is_exhibition_question(question)):
+            is_exhibition_question(question)
+            or _is_generic_attr_question(question)):
         return False
     if any(k in (question or "") for k in
            ("全部", "所有", "逐項", "列出", "list all", "every")):
@@ -956,6 +1177,31 @@ def search(query, allowed_levels=("Shared",), top_n=5, db_path=DB_PATH,
         _attr_boosts.append(re.compile(
             r"bank transfer|fps|cheque|credit card|转数快|轉數快|"
             r"银行转账|銀行轉賬|支票|付款"))
+    _intent_q = direct_answer_intent(query)
+    if _intent_q == "approver" or "批核" in _q_simp:
+        _attr_boosts.append(re.compile(
+            r"批核|审批|審批|批准|approver|approval|经理|經理|总监|總監|"
+            r"总经理|總經理|主管|部门头|部門頭|head"))
+    if _intent_q in ("supplier_price", "catalogue") or any(
+            k in _q_simp for k in ("最平", "最抵", "最低价", "最低價",
+                                   "目錄", "目录", "价目", "價目")):
+        _attr_boosts.append(re.compile(
+            r"最低|最平|最抵|cheapest|hk\$|港币|港幣|每箱|每件|/箱|"
+            r"catalogue|catalog|价目|價目|目錄|目录"))
+        # 問最平/最抵: 真係寫明最低價嗰段要贏淨係有金額門檻嘅批核表
+        _attr_boosts.append(re.compile(
+            r"最低价|最低價|最平|最抵|cheapest|lowest price"))
+    if _intent_q == "department":
+        _attr_boosts.append(re.compile(
+            r"负责|負責|职责|職責|范围|範圍|分工|sales|finance|"
+            r"procurement|marketing|admin|hr"))
+    if any(k in _q_simp for k in ("年假", "大假", "annual leave")):
+        _attr_boosts.append(re.compile(
+            r"\d+\s*(?:日|天|days)|annual leave|大假|年假"))
+    if any(k in _q_simp for k in ("报销", "報銷", "垫支", "墊支")):
+        _attr_boosts.append(re.compile(
+            r"报销|報銷|reimbursement|收据|收據|退回|实报实销|"
+            r"實報實銷|claim"))
 
     def _count_term(text, term):
         # 英文詞用 word boundary (fee 唔可以命中 feedback), 容許複數;
@@ -1049,6 +1295,15 @@ def search(query, allowed_levels=("Shared",), top_n=5, db_path=DB_PATH,
                 scored.append({"doc": doc_name, "level": level, "text": chunk_text_val,
                                "summary": summary, "score": score, "suspicious": _inj,
                                "coverage": round(_cov, 3)})
+    # 個人/薪金文件唔入檢索結果 (摘錄/候選/AI 上下文嘅源頭):
+    # 撞中通用詞唔算相關; 問題指名嗰個人先保留 (內容之後逐行遮蔽),
+    # 薪金文件一律唔出 (查詢頁薪金零容忍, Finance 去 Finance 頁睇)。
+    # 薪金文件 search 層保留 (Finance 範圍/權限由 doc_visible_to 把關,
+    # 摘錄/候選/AI 層一律剔走); 其他個人文件唔相關唔入結果。
+    scored = [h for h in scored
+              if is_salary_doc(h["doc"])
+              or not is_personal_doc(h["doc"])
+              or personal_doc_named(query, h["doc"])]
     # 版本加分只喺同名文件多個版本同時命中先用, 唔好污染無關搜尋
     _bases = {}
     for _h in scored:

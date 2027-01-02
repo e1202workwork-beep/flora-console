@@ -11,7 +11,7 @@
 """
 
 # 防混版標記: 必須同 app_full.VERSION 一致, Admin 頁逐模組檢查。
-MODULE_VERSION = "2027.01.02-r8"
+MODULE_VERSION = "2027.01.02-r9"
 import math
 import re
 import re as _re
@@ -178,6 +178,21 @@ def is_bare_name_query(q):
         return False
     if any(w in s for w in _BARE_STOP):
         return False
+    # 問句唔係裸名: 太空船去火星要幾耐/病假要唔要醫生紙/公司有冇養恐龍
+    # 之前全部當客戶名, 答「搵唔到客戶紀錄」截走文件查詢同明講冇。
+    if any(w in s for w in ("要唔要", "有冇", "係唔係", "可唔可以",
+                            "點樣", "點解", "幾時", "幾耐", "邊度",
+                            "邊個", "邊間", "邊張", "邊樣", "咩", "乜",
+                            "點", "幾", "邊", "嗎", "呢", "呀", "啦",
+                            "笑話", "天氣", "政策", "假期", "年假",
+                            "病假", "報銷", "目錄", "地址", "問題",
+                            "無意義", "意義")):
+        return False
+    # 純小寫拉丁單詞 (asdfgh/xyzzy123) 唔當裸客戶名截走文件查詢;
+    # 全大寫縮寫 (ABC) 照算, 真客戶全名/簡稱有意圖字嗰陣照解析。
+    if re.fullmatch(r"[a-z][a-z0-9\-]*", s) and not str(
+            q or "").strip().isupper():
+        return False
     return True
 
 
@@ -256,6 +271,10 @@ def _colloquial_kind(s):
                 s, ("邊度", "邊樣", "邊類", "邊項")) and _has(
                 s, ("最多", "最大", "最高"))):
         return "expense_category"
+    if "月份" in s and _has(s, ("最高", "最多", "最好", "最大")) and _has(
+            s, ("收入", "收款", "收錢", "開單", "銷售", "生意", "入賬",
+                "回款")):
+        return "best_month"
     if "邊個月" in s and _has(s, ("生意最好", "做得最好", "生意最高",
                                   "最好生意", "入最多", "入得最多",
                                   "入錢最多", "收錢最多", "收款最多",
@@ -569,7 +588,37 @@ _PRODUCT_WORDS = ("產品銷售", "貨品銷售", "邊樣產品", "邊種產品"
                   "top product", "by product", "by description")
 
 
+_KNOWLEDGE_TOPICS = (
+    "年假", "病假", "產假", "大假", "員工手冊", "報銷", "墊支",
+    "批核人", "邊個批", "邊位批", "邊個審批", "產品目錄", "價目表",
+    "產品清單", "有咩產品", "部門範圍", "部門職責", "部門分工",
+    "邊個部門負責", "部門做啲咩", "最低價供應商", "邊間供應商最平",
+    "供應商最平", "供應商最抵", "入貨最抵", "入貨最平",
+    "公司地址", "本公司", "我哋公司喺邊", "我哋公司係邊",
+    "付款方式", "合約條款", "政策係點", "指引係點", "流程係點",
+    "點樣申請", "點申請", "申請程序",
+)
+# 明確數字表意圖: 有呢啲先至唔俾知識題守衛擋 (報銷總額/待批核幾多張)
+_KNOWLEDGE_NUMERIC_OVERRIDE = (
+    "總額", "金額", "幾多錢", "多少錢", "幾多張", "幾張單", "狀態",
+    "排名", "收入", "未付", "已付", "支出", "開支", "銷售額",
+    "賣得", "訂單", "幾多人", "人數", "到期", "應付",
+)
+
+
+def _is_knowledge_question(s):
+    """文件/政策題: 交知識檢索, 唔好俾數字引擎用總數/搵唔到客戶截走。
+    年假有幾多日、採購邊個批核、最低價供應商、產品目錄、部門範圍
+    之前分別答搵唔到「年假」紀錄、採購入貨 0 張、澄清降級, 用戶
+    永遠去唔到 PDF 段落 (PDF 查詢 1% 嘅主因之一)。"""
+    if not _has(s, _KNOWLEDGE_TOPICS):
+        return False
+    return not _has(s, _KNOWLEDGE_NUMERIC_OVERRIDE)
+
+
 def _entity(s):
+    if _is_knowledge_question(s):
+        return None
     # 意圖先行: 彙總/收款率/淨現金流/最大客戶/最近訂單/邊個月最高
     if _has(s, ("預測", "forecast")) and _has(s, ("現金流", "收入", "銷售")):
         return None
@@ -684,6 +733,10 @@ def _entity(s):
     if _has(s, W["staff"]) and (_has(s, ("幾多", "多少", "數量", "count"))
                                  or re.search(r"[\u4e00-\u9fff]{2,}部", s)):
         return "staff"
+    # Sales部門有幾多人 / 邊個部門人最多: 部門人數, 唔好跌去 AI 澄清
+    if ("部門" in s and _has(s, ("幾多人", "人數", "人最多", "最多人",
+                                 "幾多位", "headcount"))):
+        return "staff"
     if _has(s, W["marketing"]):
         return "marketing"
     # 未找/未俾 分流: 供應商/採購/合約/我哋要找 -> 待付款;
@@ -752,6 +805,8 @@ TABLE_DEPT = {
 
 
 def _intent(s, q):
+    if _is_knowledge_question(s):
+        return False
     if _colloquial_kind(s):
         return True
     if _has(s, ("產品", "貨品")) and _has(s, ("有冇", "呢樣", "呢款")):
@@ -1253,6 +1308,8 @@ def needed_tables(q):
     if sensitive_refusal(q):
         return []  # app 先出拒絕句, 唔載表唔檢索
     _s0 = _norm(q)
+    if _is_knowledge_question(_s0):
+        return []  # 文件/政策題, 唔載數字表
     if _has(_s0, ("公司地址", "付款方式", "點樣付款")) and not _has(
             _s0, ("幾多", "總額", "金額")):
         return []  # 知識檢索題, 唔載數字表
@@ -2704,6 +2761,8 @@ def answer_query(q, tables, today=None, allowed_depts=None):
     _sens = sensitive_refusal(q)
     if _sens:
         return _sens
+    if _is_knowledge_question(_norm(q)):
+        return None  # 交知識檢索, 唔用總數/搵唔到客戶代替
     _lk = _lookup_answer(q, tables)
     if _lk:
         return _lk
@@ -2902,6 +2961,14 @@ def answer_query(q, tables, today=None, allowed_depts=None):
     if entity == "contract":
         rows = [r for r in tables.get("Admin合約") or []
                 if _s(_first(r, ("合約編號", "事項/合約名稱")))]
+        # 指名合約 (藍天合約月費) 而合約表冇嗰行: 交知識檢索/兩段式揀
+        # 相似文件, 唔好答「合約共 0 份」總數代替嗰份合約。
+        _cm = re.match(r"([\u4e00-\u9fffA-Za-z]{2,}?)(?:合約|合同)", s)
+        if _cm and _cm.group(1) not in _GENERIC_MENTION and not any(
+                _cm.group(1) in _s(_first(
+                    r, ("事項/合約名稱", "合約編號", "供應商", "客戶")))
+                for r in rows):
+            return None
         soon = [r for r in rows if (d := _parse_date(r.get("到期日")))
                 and today <= d <= today + timedelta(days=30)]
         expired = [r for r in rows if (d := _parse_date(r.get("到期日")))
@@ -2957,11 +3024,15 @@ def answer_query(q, tables, today=None, allowed_depts=None):
             rows = [r for r in rows if _s(_first(
                 r, ("部門", "Department"))) in (_dept[1], _dept[2])]
             if group != "dept":
-                _dn = _dept[2] if _dept[2].endswith(("部", "部門")) else _dept[2] + "部門"
+                _raw = _dept[1] if _dept[1] in (
+                    "Sales", "Marketing", "Finance", "Procurement",
+                    "HR", "Admin") else _dept[2]
+                _dn = _raw if _raw.endswith(("部", "部門")) else _raw + "部門"
                 return (f"{_dn}員工共 {len(rows)} 位。"
                         "（由 HR 表直接計算，唔經 AI。）")
         if rows:
-            if group == "dept":
+            if group == "dept" or _has(s, ("人最多", "最多人",
+                                            "邊個部門")):
                 items = [(None, 0, "HKD", r, "") for r in rows]
                 return f"員工按部門：\n{_group_answer(items, 'dept', 'count', '位')}\n（直接計算，唔經 AI。）"
             return f"員工共 {len(rows)} 位。（由 HR 表直接計算，唔經 AI。）"
@@ -3298,13 +3369,17 @@ _NUMERIC_HINT = ("幾多", "幾錢", "多少", "總額", "金額", "收入", "�
                  "最細", "最舊", "到期最遲", "最遲找數", "水電",
                  "銀行收費", "採購申請", "客戶總數", "總額")
 _DOC_HINT = ("政策", "假期", "交圖", "展覽", "攤位", "地址", "付款方式",
-             "點樣付款", "流程", "指引", "條款", "點寫", "內容係")
+             "點樣付款", "流程", "指引", "條款", "點寫", "內容係",
+             "年假", "病假", "報銷", "批核人", "產品目錄", "價目表",
+             "部門範圍", "部門職責", "本公司", "手冊")
 
 
 def looks_like_numeric_query(q):
     """似唔似數字/業務問題 (AI 理解路徑閘; 文件題唔好入嚟燒額度)。"""
     s = _norm(q)
     if sensitive_refusal(q):
+        return False
+    if _is_knowledge_question(s):
         return False
     if _colloquial_kind(s):
         return True

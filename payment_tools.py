@@ -6,7 +6,7 @@
 """
 
 # 防混版標記: 必須同 app_full.VERSION 一致, Admin 頁逐模組檢查。
-MODULE_VERSION = "2027.01.02-r8"
+MODULE_VERSION = "2027.01.02-r9"
 import math
 import re
 from collections import defaultdict
@@ -192,6 +192,21 @@ def pending_orphans(rows, known_invoices):
         if not invs or not any(v in known for v in invs):
             out.append((i, r))
     return out
+
+
+def cleanup_pending_orphans(rows, known_invoices):
+    """清理待確認孤兒: 回傳 (kept, removed)，原順序、原 dict 唔改。
+
+    只清未確認 + 單號空白/全部搵唔到 + 有實際內容嘅行；已確認永遠
+    保留（就算單號之後搵唔到，入賬紀錄唔可以靜默消失），多單號
+    有一張搵得返就保留，空白佔位行唔當孤兒刪（唔刪空氣）。
+    caller 負責權限檢查、確認、audit 同儲存。"""
+    orphan_idx = {i for i, r in pending_orphans(rows, known_invoices)
+                  if any(clean(r.get(c)) for c in
+                         ("客戶", "單號", "金額", "日期", "方法", "備註"))}
+    kept = [r for i, r in enumerate(rows or []) if i not in orphan_idx]
+    removed = [r for i, r in enumerate(rows or []) if i in orphan_idx]
+    return kept, removed
 
 
 def can_delete_pending(perm, is_admin=False):

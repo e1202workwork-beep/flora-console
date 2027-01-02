@@ -113,9 +113,11 @@ def casket_total(row):
 
 
 def service_line_amount(row):
-    amt = _s(row, "Amt", "Amount")
+    # Amt 存咗 "0.00"（明細編輯器金額欄未更新/description 空白嗰陣
+    # 嘅佔位）唔可以遮住數量×單價，唔係 invoice 行金額出 0。
+    amt = _num(_s(row, "Amt", "Amount"))
     if amt:
-        return _num(amt)
+        return amt
     return _num(_s(row, "Unit Price")) * (_num(_s(row, "Qty"), 1) or 1)
 
 

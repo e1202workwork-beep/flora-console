@@ -75,10 +75,13 @@ def show_table(st, df, key, label_fn=None, required=(), select=False):
     """
     out = ensure_columns(df, required)
     cols = list(out.columns)
+    # label_fn 冇俾（workflow 採購/HR/Admin 頁）唔可以傳 format_func=None
+    # 俾 st.multiselect: Streamlit 會拎 None 去 format 每個選項 -> TypeError
+    # 成頁冧（採購批核撳入去即爆）。冇 label_fn 就用 str。
     shown = st.multiselect(
         "顯示欄位", cols, default=cols,
         key=f"showcols_{key}_{abs(hash(tuple(cols))) % 999999}",
-        format_func=label_fn) if cols else []
+        format_func=label_fn if callable(label_fn) else str) if cols else []
     view = out[shown] if shown else out
     if select:
         event = display_df(st, view, label_fn=label_fn,
