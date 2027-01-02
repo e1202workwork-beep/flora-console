@@ -5,7 +5,7 @@ Confidential 內容有獨立 level 欄位, 搜尋前先按權限過濾, 未解�
 """
 
 # 防混版標記: 必須同 app_full.VERSION 一致, Admin 頁逐模組檢查。
-MODULE_VERSION = "2027.01.02-r27"
+MODULE_VERSION = "2027.01.03-r28"
 import os
 import re
 import sqlite3
@@ -136,6 +136,75 @@ def folder_of(doc_name="", source=""):
 def folder_scope(doc_name="", source=""):
     folder = folder_of(doc_name, source)
     return _FOLDER_SCOPES.get(folder)
+
+
+# ---- r28: 測試清單/預期答案唔係知識內容 ----
+# 獨立測試包、重測電郵、測試報告入面有題目同預期答案; 一旦入索引,
+# 「量子退貨」會變成存在、摘錄會出預期答案俾人抄 (P1)。呢類內容
+# 入庫、檢索、清單、摘錄一律排除/遮走, 唔靠刪真文件。
+_TEST_DOC_MARKERS = (
+    "獨立ai實體測試包", "獨立實體測試包", "獨立重測", "實體測試報告",
+    "測試包", "test-r23", "test_r23", "test-r28", "alldesk r2",
+    "獨立ai測試", "獨立測試包",
+)
+_TEST_LINE_MARKERS = (
+    "獨立ai實體測試包", "獨立實體測試包", "獨立重測", "實體測試報告",
+    "測試包", "預期答案", "預期：", "預期:", "評分標準", "評分：",
+    "判定（啱", "判定(啱", "test-r23-", "test-r28-",
+    "請按附件測試包", "測完將報告寄返", "獨立實體測試，",
+    "重點重測", "失敗項、", "預期完好", "預期原訂單金額",
+    "預期明講冇", "預期超過", "預期逾期",
+)
+
+def _test_compact(text):
+    return re.sub(r"[\s_\-·:：/\\]+", "", str(text or "").lower())
+
+def is_test_doc(doc_name="", source=""):
+    hay = _test_compact(f"{doc_name or ''} {source or ''}")
+    return any(_test_compact(m) in hay for m in _TEST_DOC_MARKERS)
+
+def is_test_content(doc_name="", text="", source=""):
+    """文件本身係測試包/報告, 或者內容主要係題目+預期答案清單。"""
+    if is_test_doc(doc_name, source):
+        return True
+    t = str(text or "")
+    if not t:
+        return False
+    hits = sum(1 for m in _TEST_LINE_MARKERS if m in t.lower()
+               or m in t)
+    # 兩類以上強標記先成份當測試內容, 順帶提一句測試唔誤殺真文件
+    return hits >= 2
+
+def strip_test_content(text):
+    """逐行/逐段遮走測試清單行, 真內容保留 (2nd Brain 全文入面
+    夾住重測電郵嗰陣, 唔可以成份文件剔走, 亦唔可以出預期答案)。"""
+    out = []
+    skipping = False
+    for line in str(text or "").splitlines():
+        low = line.lower()
+        compact = _test_compact(line)
+        strong = any(_test_compact(m) in compact
+                     for m in _TEST_LINE_MARKERS)
+        # 重測電郵/報告段落: 由標題行開始跳到下一個日期標題/空段
+        if re.search(r"alldesk\s*r\d+\s*獨立", low) or \
+                "獨立重測" in line or "實體測試報告" in line:
+            skipping = True
+            continue
+        if skipping:
+            if re.match(r"^\s*20\d{2}-\d{2}-\d{2}\s*[｜|]", line) and \
+                    "獨立" not in line and "測試" not in line:
+                skipping = False
+            else:
+                continue
+        if strong:
+            continue
+        # 題目清單行: 編號 + 問句 + 預期/判定, 唔係政策原文
+        if re.match(r"^\s*[-*]?\s*\d{1,3}[.、．]\s*", line) and any(
+                k in line for k in ("預期", "判定", "必須明講", "唔准",
+                                    "判錯", "判「", "合格", "不合格")):
+            continue
+        out.append(line)
+    return "\n".join(out).strip()
 
 
 def classify_doc(doc_name, source=""):
@@ -565,6 +634,26 @@ _TOPIC_ONTOLOGY = {
                   "quotation"),
         "attributes": ("到期", "續約", "续约", "expiry", "金額", "金额"),
     },
+    "reimbursement": {
+        "scopes": ("Finance", "HR", "Admin"),
+        "terms": ("報銷", "报销", "墊支", "垫支", "reimbursement",
+                  "expense claim", "實報實銷", "实报实销"),
+        "attributes": ("上限", "收據", "收据", "單據", "单据", "審批",
+                       "审批", "批核", "金額", "金额", "limit", "cap"),
+    },
+    "travel": {
+        "scopes": ("Finance", "HR", "Admin"),
+        "terms": ("出差", "津貼", "津贴", "差旅", "travel allowance",
+                  "business trip", "住宿費", "住宿费"),
+        "attributes": ("津貼", "津贴", "每日", "上限", "住宿", "交通",
+                       "膳食", "allowance", "per day"),
+    },
+    "company_policy": {
+        "scopes": ("HR", "Admin"),
+        "terms": ("公司政策", "員工手冊", "员工手册", "company policy",
+                  "staff handbook", "employee handbook"),
+        "attributes": ("政策", "手冊", "手册", "規定", "规定"),
+    },
     "sales": {
         "scopes": ("Sales",),
         "terms": ("訂單", "订单", "客戶", "客户", "報價", "报价",
@@ -675,6 +764,8 @@ def doc_permitted(doc_name, allowed_depts, privileged=False, text="",
     list/UI 共用真源): 文件 scopes 同用戶 permitted scopes 冇交集
     就唔可見, 「全部」都唔例外 (冇 Finance 權限睇唔到 Finance 文件)。
     個人/薪金再過 doc_visible_to。"""
+    if is_test_doc(doc_name, source):
+        return False
     if not doc_visible_to(doc_name, allowed_depts, privileged,
                           source=source, granted_folders=granted_folders):
         return False
@@ -916,8 +1007,11 @@ def nonexistent_modifier(question, contexts):
     回修飾詞或 None。通用詞/已知 topic 詞唔算修飾詞。"""
     q = str(question or "")
     corpus = _compact(" ".join(
-        f"{c.get('doc', '')} {c.get('text', '')}" if isinstance(c, dict)
-        else str(c or "") for c in contexts or []))
+        f"{c.get('doc', '')} {strip_test_content(c.get('text', ''))}"
+        if isinstance(c, dict) and not is_test_doc(c.get("doc", ""))
+        else "" if isinstance(c, dict)
+        else strip_test_content(str(c or ""))
+        for c in contexts or []))
     known = set()
     for spec in _TOPIC_ONTOLOGY.values():
         known.update(spec["terms"])
@@ -926,7 +1020,8 @@ def nonexistent_modifier(question, contexts):
         known.update(expansions)
     # 修飾詞 + topic 名詞 (退貨/退款/政策/指引/攤位/假期...)
     pattern = (r"([\u4e00-\u9fff]{2,4}?)(退貨|退货|退款|換貨|换货|政策|"
-               r"指引|攤位|摊位|假期|年假|病假|展覽|展览|產品|产品)")
+               r"指引|攤位|摊位|假期|年假|病假|展覽|展览|產品|产品|"
+               r"辦公室|办公室|公司政策|報銷|报销|津貼|津贴)")
     for modifier, _noun in re.findall(pattern, q):
         mod = modifier.strip()
         # 剝走疑問/通用前綴, 例如「有冇量子退貨」-> 量子
@@ -966,10 +1061,22 @@ def exact_phrase_from_question(question):
         "邊份", "边份", "邊度寫", "边度写", "邊度有", "原文", "出處",
         "出处", "來源", "来源", "有冇寫", "有无写", "寫咗", "写了",
         "exact", "原句", "提過", "提过", "有冇文件", "有无文件"))
-    for phrase in ("原訂單金額", "原订单金额", "3個工作天", "3 个工作天",
-                   "三個工作天", "7日", "7 日", "七日"):
-        if phrase in q and (asks_source or q.strip(" ？?。") == phrase):
-            return phrase.replace(" ", "")
+    compact_q = re.sub(r"\s+", "", q)
+    for phrase in ("原訂單金額", "原订单金额", "3個工作天", "3个工作天",
+                   "三個工作天", "三个工作天", "7日", "七日",
+                   "保持完好", "貨品完好"):
+        if phrase in compact_q and (asks_source or
+                                    compact_q.strip("？?。") == phrase):
+            return phrase
+    # 通用 exact 值: 「邊份文件提過 X」X 係短片語 (2-12字) 照抽,
+    # 唔使逐個值硬編; 問句外殼剝走先。
+    m2 = re.search(r"(?:邊份文件|边份文件|有冇文件|有无文件|邊份|边份)"
+                   r"(?:提過|提过|寫咗|写了|講|讲|有)?[「『\"]?"
+                   r"([^，。？?「」『』\"]{2,12})", q)
+    if m2 and asks_source:
+        cand = m2.group(1).strip(" 嘅的")
+        if cand and cand not in ("退貨", "退货", "退款", "政策", "指引"):
+            return cand
     return None
 
 
@@ -1018,6 +1125,12 @@ def direct_answer_intent(question):
                             "cheapest supplier",
                             "lowest price supplier")):
         return "supplier_price"
+    if any(k in q for k in ("公司政策", "company policy", "員工手冊",
+                            "员工手册", "年假", "病假", "annual leave",
+                            "sick leave", "報銷上限", "报销上限",
+                            "出差津貼", "出差津贴", "差旅津貼",
+                            "travel allowance")):
+        return "policy"
     if any(k in q for k in ("報銷點", "报销点", "報銷要點", "墊支",
                             "垫支", "攞返錢", "claim返")):
         return "process"
@@ -1043,9 +1156,15 @@ def is_list_question(question):
                             "列出文件", "列出全部文件", "列出所有文件",
                             "知識庫有", "知识库有", "索引有咩",
                             "what documents", "list documents",
-                            "list all documents", "what files")):
+                            "list all documents", "what files",
+                            "文件名稱", "文件名称", "有咩展覽",
+                            "展覽會資料有咩", "展览会资料有咩")):
+        # 「文件名稱」要連列出/有咩先係清單, 淨問名稱唔算
+        if "文件名稱" in q or "文件名称" in q:
+            return any(k in q for k in ("列出", "列晒", "有咩", "清單",
+                                        "清单", "list"))
         return True
-    return bool(re.search(r"(列出|列晒|list).{0,6}(文件|資料|條目|政策|documents|files)", q))
+    return bool(re.search(r"(列出|列晒|list).{0,8}(文件|資料|條目|政策|名稱|名称|documents|files)", q))
 
 
 _GENERIC_ATTR_WORDS = ("開放時間", "开放时间", "展期", "入場", "入场",
@@ -1193,7 +1312,8 @@ def entity_candidates(question, names, limit=6):
             continue
         # 個人/薪金文件唔入候選: 檔名本身已經係披露, 唔相關更加唔出。
         # 問題指名嗰個人都唔出候選 (直接查嗰份, 唔使揀)。
-        if is_personal_doc(base) or is_salary_doc(base):
+        if is_personal_doc(base) or is_salary_doc(base) \
+                or is_test_doc(base):
             continue
         seen.add(key)
         bases.append(base)
@@ -1333,9 +1453,9 @@ def strip_code_comments(text):
     return "\n".join(out).strip()
 
 def sanitize_knowledge_text(doc_name, text, source=""):
-    if is_code_doc(doc_name, source):
+    if is_code_doc(doc_name, source) or is_test_doc(doc_name, source):
         return ""
-    return strip_code_comments(text)
+    return strip_test_content(strip_code_comments(text))
 
 
 def chunk_text(text, size=CHUNK_SIZE, overlap=CHUNK_OVERLAP):
@@ -1484,14 +1604,14 @@ def delete_knowledge_doc(doc_name, db_path=DB_PATH):
 
 
 def purge_test_knowledge_docs(db_path=DB_PATH):
-    """清走獨立測試留低嘅合成文件 TEST-R23-DOC (只限呢個標記)。"""
+    """清走獨立測試留低嘅合成/測試包文件 (強標記先刪索引)。"""
     if not os.path.exists(db_path):
         return []
     conn = sqlite3.connect(db_path)
     try:
         names = [r[0] for r in conn.execute(
-            "SELECT DISTINCT doc_name FROM chunks"
-            " WHERE doc_name LIKE '%TEST-R23-DOC%'")]
+            "SELECT DISTINCT doc_name FROM chunks")
+            if is_test_doc(r[0]) or "TEST-" in str(r[0]).upper()]
     except sqlite3.Error:
         names = []
     finally:
@@ -1528,9 +1648,9 @@ def list_knowledge_entries(db_path=DB_PATH, allowed_levels=("Shared",),
         conn.close()
     out = []
     for doc, level, n_chunks, summary in rows:
-        if is_code_doc(doc):
+        if is_code_doc(doc) or is_test_doc(doc):
             continue
-        summary = strip_code_comments(summary or "")
+        summary = strip_test_content(strip_code_comments(summary or ""))
         if any(x in doc.lower() for x in
                ("2nd_brain", "2nd brain", "master_index", "master index")):
             continue
@@ -1578,7 +1698,7 @@ def entity_index(db_path=DB_PATH, allowed_levels=("Shared",), scope=None,
     return out
 
 
-def list_answer(entries, question=""):
+def list_answer(entries, question="", scope=None):
     """列清單問題嘅確定性答案 (唔使 AI, 唔燒額度): 按分類列實體名;
     冇條目就一句明講冇。entries 可以係 list_knowledge_entries 或
     entity_index 嘅結果。"""
@@ -1596,9 +1716,29 @@ def list_answer(entries, question=""):
             seen.add(key)
             grouped.setdefault(key[0], []).append(
                 {"entity": key[1], "docs": [e.get("doc", "")]})
-    # 全部範圍問展覽會文件清單: 只列展覽會, 唔溝其他部門/個人文件。
-    if is_exhibition_question(question) and any(
-            k in (question or "") for k in ("文件", "清單", "清单", "list")):
+    # 全部範圍問展覽會文件清單 / 揀咗展覽會範圍列清單: 只列展覽會,
+    # 唔溝其他部門/個人文件。分類名唔一定係「展覽會」(文件可以歸
+    # 其他但 scopes/topics 有 exhibition), 按 scopes/topics 篩,
+    # 唔好淨靠 category key 篩到一條都冇。
+    _want_exh = scope == "展覽會" or (
+        is_exhibition_question(question) and any(
+            k in (question or "") for k in ("文件", "清單", "清单", "list",
+                                            "名稱", "名称", "有咩")))
+    if _want_exh and not isinstance(entries, dict):
+        _exh = [e for e in (entries or [])
+                if e.get("category") == "展覽會"
+                or "展覽會" in (e.get("scopes") or [])
+                or "exhibition" in (e.get("topics") or [])
+                or classify_doc(e.get("doc", "")) == "展覽會"]
+        grouped, seen = {}, set()
+        for e in _exh:
+            key = ("展覽會", e.get("entity", e.get("doc", "")))
+            if key in seen or is_test_doc(e.get("doc", "")):
+                continue
+            seen.add(key)
+            grouped.setdefault("展覽會", []).append(
+                {"entity": key[1], "docs": [e.get("doc", "")]})
+    elif _want_exh:
         grouped = {k: v for k, v in grouped.items() if k == "展覽會"}
     total = sum(len(v) for v in grouped.values())
     if not total:
@@ -1621,7 +1761,7 @@ def list_answer(entries, question=""):
             _ent = entity_base_name(g['entity'])
             if any(x in _ent.lower() for x in
                     ("2nd brain", "2nd_brain", "master index",
-                     "master_index")):
+                     "master_index")) or is_test_doc(_ent):
                 continue
             if is_personal_doc(_ent) or is_salary_doc(_ent):
                 # 個人/薪金檔名遮蔽: 只講有呢類文件, 唔出人名檔名。
@@ -2036,9 +2176,14 @@ def search(query, allowed_levels=("Shared",), top_n=5, db_path=DB_PATH,
     # 薪金文件 search 層保留 (Finance 範圍/權限由 doc_visible_to 把關,
     # 摘錄/候選/AI 層一律剔走); 其他個人文件唔相關唔入結果。
     scored = [h for h in scored
-              if is_salary_doc(h["doc"])
-              or not is_personal_doc(h["doc"])
-              or personal_doc_named(query, h["doc"])]
+              if not is_test_doc(h["doc"])
+              and (is_salary_doc(h["doc"])
+                   or not is_personal_doc(h["doc"])
+                   or personal_doc_named(query, h["doc"]))]
+    for _h in scored:
+        _h["text"] = strip_test_content(_h.get("text", ""))
+        _h["summary"] = strip_test_content(_h.get("summary", ""))
+    scored = [h for h in scored if h.get("text")]
     # r26 hybrid 語義重排 + fail-closed: TF-IDF 語義分入總分;
     # exact phrase 只留原文真係有嗰句嘅文件; 不存在修飾詞直接冇結果,
     # 唔用普通 topic 文件代替; 覆蓋同語義都低嘅弱命中剔走。

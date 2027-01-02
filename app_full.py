@@ -12,8 +12,8 @@ import streamlit as st
 import importlib as _importlib
 
 # 版本標記: 每次推送必須更新 (Admin 頁顯示, 對照部署係咪新版)。
-VERSION = "2027.01.02-r27"
-DEPLOY_MARKER = "2027-01-02 r27: structured metadata/semantic/permission/pending真源"
+VERSION = "2027.01.03-r28"
+DEPLOY_MARKER = "2027-01-03 r28: 文件路由/canonical/遮蔽改寫/測試排除/明細總額"
 
 _IMP_DEGRADED = []  # ["mod.name", ...] 混版缺模組/函式清單, Admin banner 顯示
 def _imp(mod, name, fallback):
@@ -132,6 +132,13 @@ _FALLBACKS = {
         lines,
         round(sum(_fb_line_amount(l) for l in lines or []), 2)),
     ("order_lines", "product_sales"): lambda *a, **k: {},
+    ("order_lines", "initial_editor_lines"):
+        lambda order=None, *a, **k: [_fb_line(order or {})],
+    ("llm_qa", "rewrite_question"):
+        lambda q, *a, **k: {"rewrite": q, "keywords": [],
+                            "topic": "general", "source": "local"},
+    ("llm_qa", "expanded_search_query"):
+        lambda q, rw=None, *a, **k: q,
     ("order_lines", "meaningful_lines"): lambda lines: [
         l for l in (lines or []) if not _fb_is_blank_line(l)],
     ("finance_tools", "parse_bank_statement_pdf"):
@@ -284,7 +291,7 @@ _EXPECTED_FUNCS = {
                   "list_knowledge_entries", "entity_index", "list_answer",
                   "is_list_question", "knowledge_gate", "doc_permitted",
                   "document_metadata", "semantic_scores"),
-    "llm_qa": ("ask_llm", "ask_llm_stream", "build_retrieval_fallback", "canonical_document_answer",
+    "llm_qa": ("ask_llm", "ask_llm_stream", "build_retrieval_fallback", "canonical_document_answer", "rewrite_question", "expanded_search_query", "local_rewrite_question", "validate_rewrite",
                "is_retrieval_fallback", "parse_clarification",
                "resolve_choice_input", "strip_internal_notes",
                "clean_source_label"),
@@ -1264,7 +1271,8 @@ def ensure_seed_knowledge():
                 conn.close()
         import hashlib
         for fname in sorted(os.listdir(KNOWLEDGE_DOCS_DIR)):
-            if not fname.endswith(".txt") or "TEST-R23-DOC" in fname:
+            if not fname.endswith(".txt") or "TEST-R23-DOC" in fname \
+                    or "TEST-" in fname.upper():
                 continue
             fpath = os.path.join(KNOWLEDGE_DOCS_DIR, fname)
             with open(fpath, encoding="utf-8") as f:
@@ -1296,7 +1304,7 @@ def fetch_knowledge_from_drive():
         files = (r.json() or {}).get("files") or {}
         os.makedirs(KNOWLEDGE_DOCS_DIR, exist_ok=True)
         for name, text in files.items():
-            if "TEST-R23-DOC" in name:
+            if "TEST-R23-DOC" in name or "TEST-" in name.upper():
                 try:
                     os.remove(os.path.join(KNOWLEDGE_DOCS_DIR, name))
                 except OSError:
@@ -1795,10 +1803,13 @@ def confidential_contexts():
     for folder in granted_folders():
         for name, text in sorted(fetch_confidential_knowledge(folder).items()):
             try:
-                from knowledge import is_code_doc as _icd, strip_code_comments as _scc
-                if _icd(name):
+                from knowledge import (is_code_doc as _icd,
+                                       is_test_doc as _itd,
+                                       strip_code_comments as _scc,
+                                       strip_test_content as _stc)
+                if _icd(name) or _itd(name):
                     continue
-                text = _scc(text)
+                text = _stc(_scc(text))
             except Exception:
                 if name.lower().endswith((".py", ".js", ".ts", ".java", ".gs")):
                     continue
@@ -1866,7 +1877,17 @@ def all_index_entries():
     if not os.path.exists(INDEX_FILE):
         return []
     with open(INDEX_FILE, encoding="utf-8") as f:
-        return [e.strip() for e in f.read().split("=" * 40) if e.strip()]
+        _entries = [e.strip() for e in f.read().split("=" * 40)
+                    if e.strip()]
+    try:
+        from knowledge import is_test_content as _itc_idx, \
+            strip_test_content as _stc_idx
+        _entries = [_stc_idx(e) for e in _entries
+                    if not _itc_idx((e.splitlines() or [""])[0], e)]
+        _entries = [e for e in _entries if e.strip()]
+    except Exception:
+        pass
+    return _entries
 
 
 def format_index_entry(entry):
@@ -1904,7 +1925,16 @@ def _all_full_entries():
     if not os.path.exists(FULL_FILE):
         return []
     with open(FULL_FILE, encoding="utf-8") as f:
-        return [e.strip() for e in f.read().split("=" * 40) if e.strip()]
+        _full = [e.strip() for e in f.read().split("=" * 40) if e.strip()]
+    try:
+        from knowledge import is_test_content as _itc_full, \
+            strip_test_content as _stc_full
+        _full = [_stc_full(e) for e in _full
+                 if not _itc_full((e.splitlines() or [""])[0], e)]
+        _full = [e for e in _full if e.strip()]
+    except Exception:
+        pass
+    return _full
 
 
 def get_detail_for_entry(entry_text):
@@ -2607,7 +2637,7 @@ if _show(1):
                              tuple(sorted(_agg_allowed)), _privileged,
                              _demo_mode(), _q_scope,
                              bool(globals().get("_wants_demo")) if False else
-                             ("DEMO" in q_input.upper() or "示範" in q_input),
+                             ("DEMO" in q_input.upper() or "TEST" in q_input.upper() or "示範" in q_input),
                              tuple(sorted(_DEPT_LABELS.items())))
                 _hits_before = agg_cache_stats().get("hit", 0)
                 _t0 = _time.perf_counter()
@@ -2639,6 +2669,7 @@ if _show(1):
                 if _agg_ans:
                     st.markdown("**回答**")
                     if not _demo_mode() and ("DEMO" in q_input.upper()
+                                             or "TEST" in q_input.upper()
                                              or "示範" in q_input):
                         st.caption("以下包括示範（DEMO）數據。")
                     st.markdown(_clean_query_render(_agg_ans))
@@ -2681,6 +2712,18 @@ if _show(1):
         st.session_state.pop("qa_pending", None)
         if q_input not in (_qa_resolved.get("input_key"), _qa_resolved.get("question")):
             st.session_state.pop("qa_resolved", None)
+    # r28 AI 改寫: 口語問題先改寫成正式意思 (AI 只睇問題文字,
+    # 零保留; 失敗跌返本地語義), 原題+改寫一齊搜本地索引。
+    # Canonical/gate/清單判斷照用原題, 改寫唔可以改走數字/否定。
+    _search_expanded = search_q
+    if q and q == q_input and not is_list_question(search_q):
+        try:
+            _rw_fn = _fn("llm_qa", "rewrite_question")
+            _exp_fn = _fn("llm_qa", "expanded_search_query")
+            _rw = _rw_fn(search_q)
+            _search_expanded = _exp_fn(search_q, _rw)
+        except Exception:
+            _search_expanded = search_q
     if q:
         _t_q0 = _time.perf_counter()
         conf_contexts = confidential_contexts()
@@ -2691,10 +2734,10 @@ if _show(1):
         # 平行檢索: 索引元數據同知識 FTS 同時查, 唔串行等
         from concurrent.futures import ThreadPoolExecutor as _TPE
         with _TPE(max_workers=2) as _ex:
-            _f_idx = _ex.submit(search_index_entries, search_q)
+            _f_idx = _ex.submit(search_index_entries, _search_expanded)
             _f_res = _ex.submit(
                 lambda: search(
-                    search_q, _allowed_levels_now, 20, DB_PATH,
+                    _search_expanded, _allowed_levels_now, 20, DB_PATH,
                     _scope_docs,
                     None if _q_scope == "以上全部" else _q_scope,
                     allowed_depts=_real_depts,
@@ -2862,7 +2905,8 @@ if _show(1):
                           ("全部", "所有", "逐項", "列出", "list all", "every"))
             _gate = knowledge_gate(search_q, results, _cands, _q_scope, _conf_level)
             _gate_action = _gate.get("action")
-            if _gate.get("action") == "choose" and not _enum_q:
+            if _gate.get("action") == "choose" and not _enum_q \
+                    and not is_list_question(search_q):
                 _scope_gate = True
                 st.markdown("**你問緊邊一個？揀咗我先針對嗰個範圍查，答得快啲準啲。**")
                 _qid2 = hashlib.md5(q.encode("utf-8")).hexdigest()[:8]
@@ -2898,18 +2942,23 @@ if _show(1):
         _answer_label.markdown("**回答**")
         if _scope_gate:
             st.caption("揀咗範圍先作答，唔會估。")
-        elif _gate_action == "none" and not index_hits and not _ws_hits \
-                and order_matches.empty:
-            # 冇答案就一句明講冇: 唔彈候選、唔拎總數/無關段落代替、
-            # 唔燒 AI 額度。索引/工作表有命中先至繼續下面流程。
-            st.markdown("資料入面搵唔到相關內容。")
         elif is_list_question(search_q):
             _entries = list_knowledge_entries(
                 DB_PATH, tuple(allowed_levels()),
                 None if _q_scope == "以上全部" else _q_scope,
                 _real_depts, privileged=_privileged)
             _answer_label.markdown("**知識庫清單**")
-            st.markdown(_clean_query_render(list_answer(_entries, search_q)))
+            try:
+                _list_out = list_answer(_entries, search_q,
+                                        scope=_q_scope)
+            except TypeError:
+                _list_out = list_answer(_entries, search_q)
+            st.markdown(_clean_query_render(_list_out))
+        elif _gate_action == "none" and not index_hits and not _ws_hits \
+                and order_matches.empty:
+            # 冇答案就一句明講冇: 唔彈候選、唔拎總數/無關段落代替、
+            # 唔燒 AI 額度。索引/工作表有命中先至繼續下面流程。
+            st.markdown("資料入面搵唔到相關內容。")
         else:
             # 後台摘要 memory 排最前: AI 先睇每份大文件嘅重點摘要,
             # 之後先係關鍵字段落、全部索引條目同對中條目全文 (完整性唔減)。
@@ -3466,13 +3515,24 @@ if _show(3):
         _include_demo_orders = _demo_mode() or st.checkbox(
             "包括示範（DEMO）訂單", value=False, key=f"orders_demo_{_sd}",
             help="預設只顯示真訂單，同總覽及查詢一致。")
-        if not _include_demo_orders:
+        _include_test_orders = st.checkbox(
+            "包括測試（TEST）訂單（清理用）", value=False,
+            key=f"orders_test_{_sd}",
+            help="預設隱藏 TEST 合成訂單，唔計入真訂單；開嚟先搵得返嚟刪除清理。")
+        if not _include_demo_orders or not _include_test_orders:
             try:
-                from dashboard_tools import is_demo_row as _is_demo_row
-                _demo_mask = [_is_demo_row(r)
+                from dashboard_tools import (is_demo_row as _is_demo_row,
+                                             is_test_row as _is_test_row)
+                _demo_mask = [(_is_demo_row(r) and not _is_test_row(r)
+                               and not _include_demo_orders)
+                              or (_is_test_row(r)
+                                  and not _include_test_orders)
                               for r in _sdf.to_dict("records")]
                 if any(_demo_mask):
-                    st.caption(f"已隱藏 {sum(_demo_mask)} 張示範（DEMO）訂單。")
+                    st.caption(
+                        f"已隱藏 {sum(_demo_mask)} 張示範／測試（DEMO／TEST）"
+                        "訂單，唔計入真訂單；要清理 TEST 單就開上面"
+                        "「包括測試（TEST）訂單」。")
                     _sdf = _sdf[[not x for x in _demo_mask]]
             except Exception:
                 pass
@@ -4915,47 +4975,109 @@ if _show(7):
                             _lt2 = _fn("order_lines", "lines_total")
                             _nl2 = _fn("order_lines", "normalize_line")
                             st.markdown("**訂單明細（每行一個 description，自己價錢）**")
-                            st.caption("自由打 description，填數量同單價，金額自動計；加行／刪行喺表入面做。訂單總額 = 明細合計，唔使再打 total。")
+                            st.caption("逐行填描述、數量、單價，金額即刻自動計（數量 × 單價）；訂單總額 = 明細合計，唔使再打 total。")
                             _cur_order = {} if _vmode == "新增" or not len(_edited) else _edited.iloc[int(_row_idx)].to_dict()
+                            _init_fn = _fn("order_lines", "initial_editor_lines")
                             if _vmode == "新增":
-                                _init_lines = [{"Item": "", "Description": "", "Qty": 1,
-                                                "Unit Price": 0, "Amt": 0}]
+                                _init_lines = _init_fn(
+                                    _vals,
+                                    header_amount=_safe_num(_vals.get("Amt")),
+                                    header_unit_price=_safe_num(
+                                        _vals.get("Unit Price")))
                             else:
-                                # 一張單全部明細: 明細表 + 同單號其他行, 唔好只出第一項
                                 _init_lines, _merged_siblings = _collect2(
                                     _cur_order, lines_df().to_dict("records"),
                                     _edited.to_dict("records"))
-                            st.caption(f"呢張單共 {len(_init_lines)} 項明細")
-                            _line_df = pd.DataFrame([{"Item": l.get("Item", ""),
-                                                      "Description": l["Description"],
-                                                      "Qty": _safe_num(l["Qty"]) or 1,
-                                                      "Unit Price": _safe_num(l["Unit Price"]),
-                                                      "Amt": (_safe_num(l["Qty"]) or 1) * _safe_num(l["Unit Price"]) if _safe_num(l["Unit Price"]) else _safe_num(l["Amt"])}
-                                                     for l in _init_lines])
                             import hashlib as _hl_lines
-                            _init_sig = _hl_lines.md5(repr(_init_lines).encode()).hexdigest()[:10]
-                            _line_key = f"lines_{_vmode}_{_cur_order.get(TX_ID, 'new')}_{_row_idx}_{_init_sig}"
-                            _edited_lines = st.data_editor(
-                                _line_df, num_rows="dynamic", use_container_width=True,
-                                hide_index=True, key=_line_key,
-                                column_config={
-                                    "Item": st.column_config.TextColumn("項目"),
-                                    "Description": st.column_config.TextColumn("描述（自由填）"),
-                                    "Qty": st.column_config.NumberColumn("數量", min_value=0),
-                                    "Unit Price": st.column_config.NumberColumn("單價", min_value=0),
-                                    "Amt": st.column_config.NumberColumn("金額（自動）"),
-                                }, disabled=(["Amt"] if _can_edit_dept else True))
-                            # 空白行/「其他 0.00」佔位行唔計入合計，唔好覆寫訂單金額
-                            _line_records = [_nl2(r, i + 1) for i, r in enumerate(
-                                _edited_lines.fillna("").to_dict("records"))
-                                if not _is_blank2(r)]
+                            _init_sig = _hl_lines.md5(
+                                repr(_init_lines).encode()).hexdigest()[:10]
+                            _line_key = (f"lines_{_vmode}_"
+                                         f"{_cur_order.get(TX_ID, 'new')}_"
+                                         f"{_row_idx}_{_init_sig}")
+                            _count_key = _line_key + "_count"
+                            if _count_key not in st.session_state:
+                                st.session_state[_count_key] = max(
+                                    1, len(_init_lines))
+                            _n_lines = int(st.session_state[_count_key])
+                            st.caption(f"呢張單共 {_n_lines} 項明細")
+                            _raw_lines = []
+                            for _li in range(_n_lines):
+                                _base = (_init_lines[_li]
+                                         if _li < len(_init_lines) else {})
+                                _c1, _c2, _c3, _c4 = st.columns(
+                                    [3, 1, 1.4, 1.4])
+                                with _c1:
+                                    _desc = st.text_input(
+                                        f"描述（第{_li + 1}行）",
+                                        value=str(_base.get(
+                                            "Description") or ""),
+                                        key=f"{_line_key}_desc_{_li}",
+                                        disabled=not _can_edit_dept)
+                                with _c2:
+                                    _qty = st.number_input(
+                                        f"數量（第{_li + 1}行）",
+                                        min_value=0.0, step=1.0,
+                                        value=float(_safe_num(
+                                            _base.get("Qty")) or 1),
+                                        key=f"{_line_key}_qty_{_li}",
+                                        disabled=not _can_edit_dept)
+                                with _c3:
+                                    _price = st.number_input(
+                                        f"單價（第{_li + 1}行）",
+                                        min_value=0.0, step=1.0,
+                                        value=float(_safe_num(
+                                            _base.get("Unit Price"))),
+                                        key=f"{_line_key}_price_{_li}",
+                                        disabled=not _can_edit_dept)
+                                _amt = round((_qty or 1) * _price, 2) \
+                                    if _price else _safe_num(
+                                        _base.get("Amt"))
+                                with _c4:
+                                    st.number_input(
+                                        f"金額（第{_li + 1}行，自動）",
+                                        value=float(_amt), disabled=True,
+                                        key=f"{_line_key}_amt_{_li}_"
+                                            f"{_amt}")
+                                _raw_lines.append({
+                                    "Item": _base.get("Item", ""),
+                                    "Description": _desc,
+                                    "Qty": _qty or 1,
+                                    "Unit Price": _price,
+                                    "Amt": _amt})
+                            _lc1, _lc2 = st.columns(2)
+                            with _lc1:
+                                if st.button("＋ 加一行明細",
+                                             key=_line_key + "_add",
+                                             disabled=not _can_edit_dept):
+                                    st.session_state[_count_key] = \
+                                        _n_lines + 1
+                                    st.rerun()
+                            with _lc2:
+                                if st.button("－ 刪最後一行",
+                                             key=_line_key + "_del",
+                                             disabled=not _can_edit_dept
+                                             or _n_lines <= 1):
+                                    st.session_state[_count_key] = \
+                                        _n_lines - 1
+                                    st.rerun()
+                            _line_records = [_nl2(r, i + 1) for i, r in
+                                             enumerate(_raw_lines)
+                                             if not _is_blank2(r)]
                             if not _line_records:
-                                _line_records = [_nl2({"Description": _vals.get("Description") or _vals.get("Item") or "其他", "Qty": _safe_num(_vals.get("Qty")) or 1,
-                                                       "Unit Price": _safe_num(_vals.get("Unit Price")) or _safe_num(_vals.get("Amt"))}, 1)]
-                            display_df(st, pd.DataFrame([{"項目": l.get("Item", ""),
-                                                        "描述": l["Description"], "數量": l["Qty"],
-                                                        "單價": l["Unit Price"], "金額": l["Amt"]}
-                                                       for l in _line_records]))
+                                _line_records = [_nl2(
+                                    {"Description": _vals.get("Description")
+                                     or _vals.get("Item") or "其他",
+                                     "Qty": _safe_num(_vals.get("Qty")) or 1,
+                                     "Unit Price": _safe_num(
+                                         _vals.get("Unit Price"))
+                                     or _safe_num(_vals.get("Amt"))}, 1)]
+                            display_df(st, pd.DataFrame(
+                                [{"項目": l.get("Item", ""),
+                                  "描述": l["Description"],
+                                  "數量": l["Qty"],
+                                  "單價": l["Unit Price"],
+                                  "金額": l["Amt"]}
+                                 for l in _line_records]))
                             st.caption(f"明細合計（訂單總額）：{_lt2(_line_records):,.2f}")
                         if st.button(_tr("儲存新增") if _vmode == "新增" else _tr("儲存修改"), key=f"vsave_{_d}"):
                             if _d == "Sales" and _line_records is not None:

@@ -137,9 +137,11 @@ class R24Knowledge(unittest.TestCase):
         out = list_answer(list_knowledge_entries(self.db, privileged=True))
         self.assertNotIn("陳大文", out)
         self.assertNotIn("eric", out.lower())
+        # r28: 測試文件入庫嗰刻已排除, purge 冇嘢要清
         index_text("TEST-R23-DOC.txt", "test", db_path=self.db)
-        self.assertEqual(purge_test_knowledge_docs(self.db),
-                         ["TEST-R23-DOC.txt"])
+        self.assertEqual(purge_test_knowledge_docs(self.db), [])
+        self.assertNotIn("TEST-R23-DOC.txt",
+                         [r["doc"] for r in search("test", db_path=self.db)])
         self.assertGreater(delete_knowledge_doc("退貨指引.txt",
                                                 db_path=self.db), 0)
         self.assertNotIn("退貨指引.txt", [r["doc"] for r in search("退貨政策", db_path=self.db)])

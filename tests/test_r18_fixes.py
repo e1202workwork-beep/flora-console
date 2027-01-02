@@ -62,9 +62,9 @@ class R18(unittest.TestCase):
 
     def test_app_render_paths(self):
         s = open("app_full.py", encoding="utf-8").read()
-        self.assertIn("2027.01.02-r27", s)
+        self.assertIn("2027.01.03-r28", s)
         self.assertIn("_clean_query_render(_agg_ans)", s)
-        self.assertIn("_clean_query_render(list_answer", s)
+        self.assertIn("_clean_query_render(_list_out", s)
         self.assertNotIn('label = folder.replace("confidential/"', s)
         self.assertNotIn("[data/sample_orders.xlsx]", s)
         self.assertNotIn("2nd_Brain_Master (Google Doc", s.split(

@@ -9,7 +9,7 @@ Confidential 閘口: Email + 6位數 OTP
 """
 
 # 防混版標記: 必須同 app_full.VERSION 一致, Admin 頁逐模組檢查。
-MODULE_VERSION = "2027.01.02-r27"
+MODULE_VERSION = "2027.01.03-r28"
 import hashlib
 import hmac
 import json

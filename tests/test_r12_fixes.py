@@ -14,5 +14,5 @@ class R12(unittest.TestCase):
   self.assertNotIn('**來源原文摘錄**',self.s)
   self.assertIn('示範唔讀真公司部門改名/設定',self.s)
   self.assertIn('st.session_state["company_package"] = _pkg_norm(None)',self.s)
-  self.assertIn('2027.01.02-r27',self.s)
+  self.assertIn('2027.01.03-r28',self.s)
 if __name__=='__main__':unittest.main()

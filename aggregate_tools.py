@@ -11,7 +11,7 @@
 """
 
 # 防混版標記: 必須同 app_full.VERSION 一致, Admin 頁逐模組檢查。
-MODULE_VERSION = "2027.01.02-r27"
+MODULE_VERSION = "2027.01.03-r28"
 import math
 import re
 import re as _re
@@ -182,6 +182,8 @@ def is_bare_name_query(q):
         return False
     # 問句唔係裸名: 太空船去火星要幾耐/病假要唔要醫生紙/公司有冇養恐龍
     # 之前全部當客戶名, 答「搵唔到客戶紀錄」截走文件查詢同明講冇。
+    if any(ch.isdigit() for ch in s) or "詳情" in s or "详情" in s:
+        return False
     if any(w in s for w in ("要唔要", "有冇", "係唔係", "可唔可以",
                             "點樣", "點解", "幾時", "幾耐", "邊度",
                             "邊個", "邊間", "邊張", "邊樣", "咩", "乜",
@@ -645,11 +647,63 @@ _KNOWLEDGE_NUMERIC_OVERRIDE = (
 )
 
 
+_RECORD_INTENT = ("總額", "總共", "合共", "一共", "幾多筆", "幾筆",
+                  "幾多張", "幾張", "幾多單",
+                  "紀錄", "記錄", "列表", "邊啲", "哪些", "已退款",
+                  "退款咗", "退咗款", "支出總", "費用總")
+_POLICY_INTENT = ("政策", "指引", "規定", "條款", "上限", "點計",
+                  "點申請", "點樣申請", "申請程序", "醫生紙", "醫生證明",
+                  "幾多日", "幾多天", "津貼", "意思", "定義",
+                  "邊份文件", "文件提過", "有冇文件", "列出文件",
+                  "有咩文件", "文件清單", "文件名稱")
+
+
+def _is_document_intent(s):
+    """r28 文件/政策意圖先過數字/訂單/退款紀錄路由。
+    「退款金額點計」係政策唔係退款紀錄;「退貨貨品狀態」入面狀態
+    唔係訂單狀態;「原訂單金額」入面訂單唔係訂單查詢。明確紀錄
+    意圖 (總額/幾多筆/紀錄/邊啲) 先至行數字引擎。"""
+    if _has(s, ("邊份文件", "边份文件", "文件提過", "文件提过",
+                "有冇文件", "有无文件", "列出文件", "有咩文件",
+                "文件清單", "文件清单", "展覽會資料有咩",
+                "展览会资料有咩")):
+        return True
+    if _has(s, ("標攤", "标摊", "標準攤位", "标准摊位",
+                "standard booth")) and not _has(s, _RECORD_INTENT):
+        return True
+    if _has(s, ("意思", "定義", "定义")) and not _has(
+            s, ("訂單", "订单", "客戶", "客户")):
+        return True
+    _returns = _has(s, ("退貨", "退货", "退款", "損壞", "损坏",
+                        "原訂單金額", "原订单金额", "return", "refund")) \
+        or ("退" in s and _has(s, ("買咗", "買了", "买了", "貨品",
+                                   "货品", "損壞", "损坏")))
+    if _returns:
+        # 政策講法: 點計/定扣費/狀態/條件/期限/買咗幾日/原金額
+        if _has(s, _POLICY_INTENT + ("扣費", "扣费", "手續費", "手续费",
+                                     "狀態", "状态", "條件", "条件",
+                                     "完好", "買咗", "買了", "买了",
+                                     "原訂單", "原订单", "幾日內",
+                                     "几日内", "工作天", "可唔可以退",
+                                     "可以退", "能退")):
+            return True
+        if not _has(s, _RECORD_INTENT):
+            return True
+        return False
+    if _has(s, ("公司政策", "company policy", "年假", "病假", "產假",
+                "annual leave", "sick leave")):
+        return not _has(s, ("總額", "總共", "合共", "幾多筆", "支出"))
+    if _has(s, ("報銷", "报销", "墊支", "垫支", "出差", "差旅")):
+        if _has(s, _POLICY_INTENT):
+            return True
+        return not _has(s, _RECORD_INTENT + ("支出", "費用", "费用"))
+    return False
+
+
 def _is_knowledge_question(s):
-    """文件/政策題: 交知識檢索, 唔好俾數字引擎用總數/搵唔到客戶截走。
-    年假有幾多日、採購邊個批核、最低價供應商、產品目錄、部門範圍
-    之前分別答搵唔到「年假」紀錄、採購入貨 0 張、澄清降級, 用戶
-    永遠去唔到 PDF 段落 (PDF 查詢 1% 嘅主因之一)。"""
+    """文件/政策題: 交知識檢索, 唔好俾數字引擎用總數/搵唔到客戶截走。"""
+    if _is_document_intent(s):
+        return True
     if not _has(s, _KNOWLEDGE_TOPICS):
         return False
     return not _has(s, _KNOWLEDGE_NUMERIC_OVERRIDE)
@@ -928,6 +982,47 @@ def _alias_forms(name, extra=()):
     return {f for f in forms if len(f) >= 2}
 
 
+
+_PLACEHOLDER_NAMES = {"不存在", "不存在有限公司", "不存在公司", "假公司",
+                      "假客戶", "測試公司", "测试公司", "nonexistent",
+                      "no such company"}
+
+
+def _is_placeholder_name(name):
+    return _core_name(_s(name)) in {_core_name(x)
+                                    for x in _PLACEHOLDER_NAMES} \
+        or _s(name) in _PLACEHOLDER_NAMES
+
+
+def is_test_row(row):
+    """TEST/DEMO/佔位合成行: 單號/客戶/名稱欄以 TEST-/DEMO- 開頭
+    或者佔位公司名。描述入面順帶有 test 字唔算。"""
+    if not isinstance(row, dict):
+        return False
+    for col in ("Invoice No.", "INV NO.", "單號", "Customer", "客戶",
+                "客戶名稱", "供應商", "Supplier", "申請編號", "項目",
+                "員工姓名", "事項/合約名稱", "合約編號"):
+        v = _s(row.get(col))
+        if not v:
+            continue
+        if re.match(r"(?i)^TEST[-_]", v) or \
+                _is_placeholder_name(v):
+            return True
+    return False
+
+
+def _filter_test_tables(tables, q):
+    """預設總額/列表排除 TEST/DEMO 合成行; 明確問 TEST/DEMO 先計
+    (流程測試要查得返自己開嗰張, 清理先搵得到)。"""
+    if re.search(r"(?i)\b(TEST|DEMO)\b|示範|示范", str(q or "")):
+        return tables
+    out = {}
+    for name, rows in (tables or {}).items():
+        out[name] = [r for r in (rows or []) if not is_test_row(r)] \
+            if isinstance(rows, list) else rows
+    return out
+
+
 def _customer_index(tables):
     """{canonical全名: set(forms)}: CRM 為準, 訂單表名按 core 合併
     (訂單寫簡稱、CRM 寫全名都係同一間)。"""
@@ -935,7 +1030,7 @@ def _customer_index(tables):
     core_to_canon = {}
     for r in tables.get("CRM") or []:
         canon = _s(_first(r, ("客戶名稱", "Customer")))
-        if not canon:
+        if not canon or _is_placeholder_name(canon):
             continue
         extra = [_s(r.get(c)) for c in
                  ("簡稱", "公司簡稱", "中文公司名稱", "英文公司名稱")]
@@ -944,7 +1039,7 @@ def _customer_index(tables):
     for tname in ("Sales", "Sales棺材"):
         for r in tables.get(tname) or []:
             nm = _s(_first(r, ("Customer", "客戶", "客戶名稱")))
-            if not nm:
+            if not nm or _is_placeholder_name(nm):
                 continue
             canon = core_to_canon.get(_core_name(nm), nm)
             index.setdefault(canon, set()).update(_alias_forms(nm))
@@ -1024,6 +1119,9 @@ def _resolve_customer(s, tables):
     ok->[canonical...] / ambiguous->[canonical...] /
     similar->(candidate,[canonical...]) / notfound->candidate / none->None
     """
+    _cand0 = _candidate_mention(s)
+    if _cand0 and _is_placeholder_name(_cand0):
+        return "notfound", _cand0
     index = _customer_index(tables)
     if not index:
         cand = _candidate_mention(s)
@@ -1188,6 +1286,26 @@ def _lookup_answer(q, tables):
     # 口語意圖交 aggregate 分流, 唔好喺度誤判實體 (最耐冇買嘢等)
     if _colloquial_kind(s):
         return None
+    if _has(s, ("第一張真訂單", "第一张真订单", "列表第一張",
+                "列表第一张", "第一張訂單詳情", "第一张订单详情",
+                "第一張單詳情", "第一张单详情")):
+        _orders0 = [o for o in (tables.get("Sales") or []) +
+                    (tables.get("Sales棺材") or [])
+                    if not is_test_row(o) and _s(_first(
+                        o, ("Invoice No.", "INV NO.", "單號")))]
+        if not _orders0:
+            return "資料入面冇真訂單紀錄。"
+        _o0 = _orders0[0]
+        _inv0 = _s(_first(_o0, ("Invoice No.", "INV NO.", "單號")))
+        _st0 = payment_state(
+            _o0, receipts_by_invoice(tables.get("收款紀錄") or []))
+        return (f"{_inv0}：客戶 {_s(_first(_o0, ('客戶', 'Customer', '客戶名稱')))}，"
+                f"金額 {_fmt(_currency(_o0), _st0['amount'])}，"
+                f"已收 {_fmt(_currency(_o0), _st0['paid'])}，"
+                f"剩餘 {_fmt(_currency(_o0), _st0['remaining'])}，"
+                f"狀態 {_st0['status']}，貨幣 {_currency(_o0)}，"
+                f"發票日期 {_s(_first(_o0, ('Invoice Date', '發票日期', '訂購日期')))}，"
+                f"到期日 {_s(_first(_o0, ('付款到期日', '到期日', 'Due Date')))}。")
     if _has(s, _DEMONSTRATIVE_ORDER) and not re.search(
             r"[A-Za-z]{2,}-\d{3,}|\d{4,}", q or ""):
         _recent = []
@@ -1301,13 +1419,22 @@ def _lookup_answer(q, tables):
             break
     else:
         m = re.search(r"([A-Za-z]{1,}[\-/]\d[\w\-/]*\d|[A-Za-z]{2,}-\d{3,}|\d{4}-\d{3,})", q or "")
-    bare = re.search(r"(?:查訂單|訂單|invoice)\s*(\d{4,})|(\d{4,})\s*號單", s)
+    bare = None if re.search(r"\d{4}\s*年\s*\d{1,2}\s*月", q or "") \
+        else re.search(
+        r"(?:查訂單|訂單|invoice|查|#)\s*(\d{3,})"
+        r"|(\d{3,})\s*(?:號單|号单|詳情|详情)", str(q or "") + " " + s)
     inv = None
     if m: inv = m.group(1).upper()
     elif bare:
         num = bare.group(1) or bare.group(2)
-        cands = [o for o in orders if _s(_first(o, ("Invoice No.", "INV NO.", "單號"))).endswith("-" + num)
-                 or _s(_first(o, ("Invoice No.", "INV NO.", "單號"))) == num]
+        def _inv_match(_o):
+            _inv = _s(_first(_o, ("Invoice No.", "INV NO.", "單號")))
+            _digits = re.sub(r"\D", "", _inv)
+            return (_inv == num or _inv.endswith("-" + num)
+                    or _inv.upper().endswith(num)
+                    or (_digits and _digits.endswith(num)
+                        and len(num) >= 4))
+        cands = [o for o in orders if _inv_match(o)]
         if len(cands) == 1: inv = _s(_first(cands[0], ("Invoice No.", "INV NO.", "單號")))
         elif len(cands) > 1:
             return ("【需要揀選】\n你指邊一張單？\n" + "\n".join(
@@ -1380,7 +1507,7 @@ def needed_tables(q):
         return ["Sales", "Sales棺材", "收款紀錄", "CRM", "訂單明細"]
     if _has(_norm(q), _DEMONSTRATIVE_ORDER) or is_bare_name_query(q):
         return ["Sales", "Sales棺材", "CRM", "收款紀錄"]
-    if re.search(r"[A-Za-z]{2,}-\d{3,}|[A-Z]{2,}-[A-Z0-9]+(?:-[A-Z0-9]+)*|[\w.+-]+@[\w-]+\.[\w.]+|查客戶|查訂單|號單", q or ""):
+    if re.search(r"[A-Za-z]{2,}-\d{3,}|[A-Z]{2,}-[A-Z0-9]+(?:-[A-Z0-9]+)*|[\w.+-]+@[\w-]+\.[\w.]+|查客戶|查訂單|號單|(?:查|訂單|#)\s*\d{3,}|\d{3,}\s*(?:詳情|详情)|第一張真訂單|第一张真订单", q or ""):
         return ["Sales", "Sales棺材", "CRM", "收款紀錄"]
     s = _norm(q)
     if not _intent(s, q):
@@ -2897,6 +3024,7 @@ def _answer_query_impl(q, tables, today=None, allowed_depts=None):
         return _sens
     if _is_knowledge_question(_norm(q)):
         return None  # 交知識檢索, 唔用總數/搵唔到客戶代替
+    tables = _filter_test_tables(tables, q)
     _lk = _lookup_answer(q, tables)
     if _lk:
         return _lk

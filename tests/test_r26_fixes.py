@@ -257,10 +257,12 @@ class WorkflowUiHelpers(unittest.TestCase):
         rows = [{"Customer": "甲", "Invoice No.": "INV1",
                  "Description": "A", "Qty": "2", "Unit Price": "100",
                  "Amt": "200.00", "Currency": "HKD"}]
+        # r28 supersedes r26: 生成總額跟所選明細合計 (2x100=200),
+        # 表頭 180 差額唔加「調整／折扣」幻影行。
         html, total = service_invoice_html(rows, order_total=180)
-        self.assertEqual(total, 180)
-        self.assertIn("調整／折扣", html)
-        self.assertEqual(document_total(rows, "Sales", order_total=180), 180)
+        self.assertEqual(total, 200)
+        self.assertNotIn("調整／折扣", html)
+        self.assertEqual(document_total(rows, "Sales", order_total=180), 200)
         self.assertEqual(service_line_amount(
             {"Qty": "1", "Unit Price": "500", "Amt": "450"}), 450)
 

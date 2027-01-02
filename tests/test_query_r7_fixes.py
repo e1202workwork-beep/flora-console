@@ -48,7 +48,7 @@ class TotalBreakdownTest(unittest.TestCase):
 class SingleOrderTest(unittest.TestCase):
     def test_smallest_and_oldest(self):
         a = ans("最細一張單係邊張")
-        self.assertIn("TEST-B-20270101", a)
+        self.assertIn("INV-1024", a)
         self.assertIn("口徑：按訂單金額", a)
         a = ans("最舊訂單係邊張")
         self.assertIn("INV-1003", a)

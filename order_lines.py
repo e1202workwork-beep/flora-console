@@ -10,7 +10,7 @@ import math
 import re
 
 # 防混版標記: 必須同 app_full.VERSION 一致, Admin 頁逐模組檢查。
-MODULE_VERSION = "2027.01.02-r27"
+MODULE_VERSION = "2027.01.03-r28"
 from collections import defaultdict
 
 LINE_TABLE = "訂單明細"
@@ -294,3 +294,34 @@ def delete_line_count(order, line_rows=None, sibling_orders=None):
     lines, _merged = collect_order_lines(order, line_rows or [],
                                          sibling_orders or [])
     return len(meaningful_lines(lines))
+
+
+def initial_editor_lines(order=None, line_rows=None, sibling_orders=None,
+                         header_amount=None, header_unit_price=None):
+    """開單表單明細初始行: 新增嗰陣單價預填表頭金額/單價 (有就用),
+    數量預設 1, 金額即刻 = 數量 x 單價, 唔好初始 HK$0 又填唔入。
+    修改嗰陣跟 collect_order_lines。回 normalized lines。"""
+    order = order or {}
+    if line_rows is not None or sibling_orders is not None:
+        lines, _merged = collect_order_lines(
+            order, line_rows or [], sibling_orders or [])
+        return meaningful_lines(lines) or [normalize_line(
+            {"Description": clean(order.get("Description")) or "其他",
+             "Qty": 1, "Unit Price": num(header_unit_price)
+             or num(header_amount) or num(order.get("Unit Price"))
+             or num(order.get("Amt"))}, 1)]
+    price = (num(header_unit_price) or num(header_amount)
+             or num(order.get("Unit Price")) or num(order.get("Amt")))
+    qty = num(order.get("Qty")) or 1
+    if price and header_amount and not header_unit_price and qty > 1:
+        price = round(num(header_amount) / qty, 2)
+    return [normalize_line(
+        {"Item": clean(order.get("Item")),
+         "Description": clean(order.get("Description")),
+         "Qty": qty, "Unit Price": price,
+         "Amt": round(qty * price, 2) if price else 0}, 1)]
+
+
+def editor_line_amount(qty, unit_price):
+    """表單即時金額: 數量 x 單價, 數量空白當 1。"""
+    return round((num(qty) or 1) * num(unit_price), 2)

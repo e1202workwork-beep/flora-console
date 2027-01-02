@@ -113,8 +113,8 @@ def casket_total(row):
 
 
 def service_line_amount(row):
-    """行金額: 儲存 Amt 非零就係嗰行實際金額 (折扣/調整後),
-    Amt 係 0.00 佔位先用 Qty x Unit Price。"""
+    """行金額: 儲存 Amt 非零係折扣後實際金額; Amt 0/空白先
+    Qty x Unit Price。表單儲存時 Amt 跟數量x單價同步。"""
     amt = _num(_s(row, "Amt", "Amount"))
     if amt:
         return round(amt, 2)
@@ -123,14 +123,16 @@ def service_line_amount(row):
 
 
 def document_total(rows, dept="Sales", order_total=None):
-    """生成文件總額真源: 有訂單總額就跟訂單 (差額出調整行, 唔靜默
-    改數); 冇就明細合計 / 棺材 casket_total。"""
-    if order_total:
-        return round(_num(order_total), 2)
+    """生成文件總額真源 = 所選訂單明細合計 (r28)。
+    表頭 Amt 只係快取, 同明細唔一致嗰陣唔可以用表頭差額加
+    「調整／折扣」幻影行令文件總額同明細對唔上 (HK$3,800 事件)。
+    冇明細行先用 order_total 做後備。"""
     rows = list(rows or [])
-    if dept == "Sales棺材":
-        return round(sum(casket_total(r)[1] for r in rows), 2)
-    return round(sum(service_line_amount(r) for r in rows), 2)
+    if rows:
+        if dept == "Sales棺材":
+            return round(sum(casket_total(r)[1] for r in rows), 2)
+        return round(sum(service_line_amount(r) for r in rows), 2)
+    return round(_num(order_total), 2)
 
 
 _CSS = """
@@ -197,14 +199,8 @@ def service_invoice_html(rows, order_total=None):
             f"<td class='num'>{_money(_num(_s(r, 'Unit Price')))}</td>"
             f"<td class='num'>{html.escape(_s(r, 'Qty') or '1')}</td>"
             f"<td class='num'>{_money(amt)}</td></tr>")
-    _order_total = document_total(rows, "Sales", order_total)
-    if order_total and abs(_order_total - total) >= 0.005:
-        _adj = round(_order_total - total, 2)
-        body_rows.append(
-            f"<tr><td></td><td>調整／折扣</td>"
-            f"<td class='num'></td><td class='num'></td>"
-            f"<td class='num'>{_money(_adj)}</td></tr>")
-        total = _order_total
+    # 總額跟所選明細合計, 唔加調整行 (見 document_total)
+    total = document_total(rows, "Sales", order_total)
     due = _s(first, "Payment due", "Payment Terms", "Due Date")
     body = (
         _customer_head(first, "Date:", _s(first, "Invoice Date"), inv_no)

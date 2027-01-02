@@ -16,6 +16,6 @@ class R21(unittest.TestCase):
   out=L.build_retrieval_fallback("退貨指引",ctx)
   self.assertNotIn("授權",out);self.assertIn("7日",out)
   s=open("app_full.py",encoding="utf-8").read()
-  self.assertIn("2027.01.02-r27",s);self.assertIn("_local_strip",s)
+  self.assertIn("2027.01.03-r28",s);self.assertIn("_local_strip",s)
   self.assertIn("order_matches.map",s);self.assertIn("_shown.map",s)
 if __name__=="__main__":unittest.main()

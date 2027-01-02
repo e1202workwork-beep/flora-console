@@ -5,7 +5,7 @@ API key 存放於 Streamlit Secrets（OPENROUTER_API_KEY），不寫入程式碼
 不記錄 key、問題或資料內容。"""
 
 # 防混版標記: 必須同 app_full.VERSION 一致, Admin 頁逐模組檢查。
-MODULE_VERSION = "2027.01.02-r27"
+MODULE_VERSION = "2027.01.03-r28"
 import os
 import threading
 
@@ -301,7 +301,9 @@ _CALL_STATS = {"knowledge_attempts": 0, "knowledge_success": 0,
                "knowledge_failures": 0, "intent_attempts": 0,
                "intent_success": 0, "intent_failures": 0,
                "answer_cache_hits": 0, "no_context_skips": 0,
-               "clarification_retries": 0}
+               "clarification_retries": 0, "rewrite_attempts": 0,
+               "rewrite_success": 0, "rewrite_failures": 0,
+               "rewrite_local_fallback": 0}
 _ANSWER_CACHE = {}
 _ANSWER_CACHE_MAX = 128
 _ANSWER_CACHE_TTL = 3600.0
@@ -471,6 +473,11 @@ def diagnose_llm_config():
             "intent_models": _models_to_try()[:2],
             "zero_retention_only": True,
             "intent_question_only": True,
+            "rewrite_question_only": True,
+            "rewrite_masked_before_external": True,
+            "rewrite_gemini_fallback_allowed": True,
+            "zero_retention_preferred": True,
+            "rewrite_models": _models_to_try()[:1],
             "shared_quota_pool": True,
             "shared_cooldown": True,
         },
@@ -578,6 +585,8 @@ def strip_internal_notes(question, text):
     text = _re.sub(
         r"(?:confidential|shared|knowledge_docs|workspace)/[^\s，。；：、）)]+",
         "", text, flags=_re.I)
+    text = _re.sub(r"(?:/home/|/tmp/|/workspace/|~/)[^\s，。；：、）)]*",
+                   "", text)
     text = _re.sub(r"drive:[^\s，。；：、）)]+", "", text, flags=_re.I)
     # r22: 成行都係系統說明 (授權全文/AI 入索引/版本行為/機密來源
     # 引用) 就成行移除, 唔好俾逗號斬碎剩低片段喺答案上方。
@@ -619,8 +628,9 @@ def filter_contexts_for_ai(question, contexts):
     「陳大文電話…住將軍澳」呢類行全部漏出摘錄。"""
     try:
         from knowledge import (is_code_doc, is_personal_doc, is_salary_doc,
-                               looks_personal_text, mask_personal_text,
-                               personal_doc_named, strip_code_comments)
+                               is_test_doc, looks_personal_text,
+                               mask_personal_text, personal_doc_named,
+                               strip_code_comments, strip_test_content)
     except Exception:
         # 混版缺新函數: 保守遮蔽, 唔好原封不動送出
         def mask_personal_text(t):
@@ -639,13 +649,17 @@ def filter_contexts_for_ai(question, contexts):
                 if not _r.match(r"^\s*(?:#|//|def\s|class\s|import\s|from\s+\S+\s+import\s)", ln))
         looks_personal_text = lambda t: False
         personal_doc_named = lambda q, d: False
+        is_test_doc = lambda d, s="": False
+        strip_test_content = lambda t: t
     out = []
     for c in contexts or []:
         doc = str(c.get("doc", "") or "")
         text = str(c.get("text", "") or "")
-        if is_code_doc(doc) or is_salary_doc(doc):
+        if is_code_doc(doc) or is_salary_doc(doc) or is_test_doc(doc):
             continue
-        text = strip_code_comments(text)
+        if doc and not clean_source_label(doc):
+            continue  # 無標籤摘錄唔出 (2nd_brain_master 索引)
+        text = strip_test_content(strip_code_comments(text))
         if not text:
             continue
         if (is_personal_doc(doc) or looks_personal_text(text)) \
@@ -1012,9 +1026,13 @@ def _relevant_sentences(question, text):
         _TOPIC_ONTOLOGY = {}
         SEMANTIC_THRESHOLD = 0.08
     terms = _question_terms(question)
+    try:
+        from knowledge import to_simp as _to_simp_rs
+    except Exception:
+        _to_simp_rs = lambda t: str(t or "")
     keep = []
     for part, score in zip(parts, sem):
-        low = part.lower()
+        low = _to_simp_rs(part.lower())
         compact = _re.sub(r"\s+", "", part)
         if exact and _re.sub(r"\s+", "", exact) in compact:
             keep.append(part)
@@ -1023,12 +1041,15 @@ def _relevant_sentences(question, text):
         attr_hit = False
         for topic in topics:
             spec = _TOPIC_ONTOLOGY.get(topic, {})
-            if any(t.lower() in low for t in spec.get("terms", ())):
+            if any(_to_simp_rs(t.lower()) in low
+                   for t in spec.get("terms", ())):
                 topic_hit = True
-            if any(t.lower() in low for t in spec.get("attributes", ())):
+            if any(_to_simp_rs(t.lower()) in low
+                   for t in spec.get("attributes", ())):
                 attr_hit = True
-        term_hit = any(t.lower() in low for t in terms if len(t) >= 2)
-        syn_hit = any(s in low for s in syns)
+        term_hit = any(_to_simp_rs(t.lower()) in low
+                       for t in terms if len(t) >= 2)
+        syn_hit = any(_to_simp_rs(s.lower()) in low for s in syns)
         if ((topic_hit and (term_hit or syn_hit)
              and score >= SEMANTIC_THRESHOLD)
                 or (term_hit and score >= SEMANTIC_THRESHOLD)
@@ -1078,6 +1099,159 @@ def exact_phrase_answer(question, contexts, scope=None):
     return "\n".join(lines[:3])
 
 
+
+def _sentences(text):
+    import re as _re
+    return [x.strip() for x in _re.split(
+        r"(?<=[。！？.!?])\s*|\n+", str(text or "")) if x.strip()]
+
+
+def definition_answer(question, contexts, scope=None):
+    """定義題: 「標攤係咩意思/標準攤位係咩」要出定義, 唔係淨出
+    來源摘錄。先喺原文搵定義句 (X即Y/X（Y）/X包括...), 搵唔到
+    定義句就用 glossary 全稱 + 原文屬性句組答案, 標明來源。
+    冇相關原文就明講冇, 唔用常識作答。"""
+    q = str(question or "")
+    import re as _re
+    if not any(k in q for k in ("意思", "即係咩", "即是什么", "係咩嚟",
+                                "是什么", "是甚麼", "咩嚟", "定義", "定义",
+                                "what is", "meaning")):
+        # 裸術語 (標攤) 都當定義/屬性題處理, 但要係已知 glossary 詞
+        try:
+            from knowledge import derive_glossary
+            _bare = q.strip(" ？?。")
+            _terms = [t for t in derive_glossary([])
+                      if _bare == t or _bare in
+                      (t + "幾大", t + "面積", t + "大小", t + "幾多")]
+            if not _terms:
+                return None
+        except Exception:
+            return None
+    try:
+        from knowledge import derive_glossary, glossary_expansions, to_simp
+    except Exception:
+        return None
+    scoped = _scope_filter_contexts(
+        filter_contexts_for_ai(question, contexts), scope)
+    if not scoped:
+        return plain_not_found(question)
+    expansions = glossary_expansions(
+        q, [c.get("text", "") for c in scoped])
+    # 問題入面嘅術語: glossary key 命中, 或者「X係咩意思」抽 X
+    glossary = derive_glossary([c.get("text", "") for c in scoped])
+    term = next((t for t in sorted(glossary, key=len, reverse=True)
+                 if t and t in q), "")
+    if not term:
+        m = _re.search(r"([\u4e00-\u9fffA-Za-z]{2,10}?)(?:係咩|是甚麼|"
+                       r"是什么|咩意思|意思係|嘅意思|的意思)", q)
+        term = m.group(1) if m else ""
+    if not term:
+        return None
+    full_forms = sorted(
+        [e for e in expansions if e != term],
+        key=lambda e: (0 if any("\u4e00" <= ch <= "\u9fff"
+                                for ch in e) else 1,
+                       0 if to_simp(e) != e else 1, -len(e)))
+    # 原文定義句優先
+    for c in scoped:
+        for sent in _sentences(c.get("text", "")):
+            simp = to_simp(sent)
+            if any(to_simp(t) in simp for t in [term] + full_forms) and \
+                    any(k in sent for k in ("即", "是指", "係指", "包括",
+                                            "包含", "簡稱", "简称", "（",
+                                            "(", "面積", "面积", "平方米")):
+                doc = clean_source_label(c.get("doc", "")) or "文件"
+                if full_forms and term not in sent:
+                    return (f"【來源：{doc}】「{term}」即"
+                            f"「{full_forms[0]}」：{sent}")
+                return f"【來源：{doc}】{sent}"
+    # 冇定義句但有屬性句: glossary 全稱 + 屬性, 唔扮原文定義
+    for c in scoped:
+        for sent in _sentences(c.get("text", "")):
+            if any(to_simp(t) in to_simp(sent)
+                   for t in [term] + full_forms):
+                doc = clean_source_label(c.get("doc", "")) or "文件"
+                if full_forms:
+                    return (f"【來源：{doc}】「{term}」即"
+                            f"「{full_forms[0]}」。{sent}")
+                return f"【來源：{doc}】{sent}"
+    return plain_not_found(question)
+
+
+_POLICY_TOPICS = (
+    ("company_policy", ("公司政策", "company policy"),
+     ("公司政策", "員工手冊", "员工手册", "company policy",
+      "staff handbook"), ("政策", "手冊", "手册", "規定", "规定")),
+    ("annual_leave", ("年假", "annual leave", "大假"),
+     ("年假", "annual leave", "大假", "有薪假"),
+     ("日", "天", "days", "年假", "annual leave")),
+    ("sick_leave", ("病假", "sick leave"),
+     ("病假", "sick leave"), ("醫生紙", "医生纸", "醫生證明",
+                              "医生证明", "證明", "证明", "日", "天")),
+    ("reimbursement", ("報銷", "报销", "墊支", "垫支", "reimbursement"),
+     ("報銷", "报销", "墊支", "垫支", "reimbursement", "expense claim"),
+     ("上限", "收據", "收据", "單據", "单据", "審批", "审批",
+      "批核", "金額", "金额", "limit", "cap", "hk$")),
+    ("travel", ("出差", "差旅", "travel allowance"),
+     ("出差", "差旅", "津貼", "津贴", "travel allowance"),
+     ("津貼", "津贴", "每日", "上限", "住宿", "交通", "膳食",
+      "allowance", "per day", "hk$")),
+)
+
+
+def policy_document_answer(question, contexts, scope=None):
+    """公司政策/年假/病假/報銷/出差: 由原文抽真相關句答, 冇就
+    明講冇。唔用退貨/茶水間等無關摘錄代替, 唔靠 AI 猜。"""
+    q = str(question or "")
+    ql = q.lower()
+    hit = None
+    for name, triggers, terms, attrs in _POLICY_TOPICS:
+        if any(t in q or t in ql for t in triggers):
+            hit = (name, terms, attrs)
+            break
+    if not hit:
+        return None
+    name, terms, attrs = hit
+    # 出差津貼同時命中 travel; 報銷上限命中 reimbursement (次序已定)
+    scoped = _scope_filter_contexts(
+        filter_contexts_for_ai(question, contexts), scope)
+    try:
+        from knowledge import nonexistent_modifier, to_simp
+        if nonexistent_modifier(q, scoped):
+            return plain_not_found(question)
+    except Exception:
+        to_simp = lambda t: str(t or "")
+    lines = []
+    for c in scoped:
+        doc = clean_source_label(c.get("doc", "")) or "文件"
+        for sent in _sentences(c.get("text", "")):
+            simp = to_simp(sent.lower())
+            if not any(to_simp(t.lower()) in simp for t in terms):
+                continue
+            if name == "company_policy" and not any(
+                    to_simp(t) in simp for t in
+                    ("公司政策", "員工手冊", "员工手册", "company policy",
+                     "staff handbook")):
+                continue
+            if not any(to_simp(a.lower()) in simp for a in attrs):
+                continue
+            # 個人用量/個人資料句唔係政策
+            if any(k in sent for k in ("已用", "用晒", "餘額", "余额",
+                                       "剩餘年假", "剩余年假")):
+                continue
+            line = f"【來源：{doc}】{sent}"
+            if line not in lines:
+                lines.append(line)
+            if len(lines) >= 3:
+                break
+        if len(lines) >= 3:
+            break
+    if lines:
+        return "\n".join(lines)
+    return plain_not_found(question)
+
+
+
 def canonical_document_answer(question, contexts, scope=None):
     """Canonical facts 答退貨細節: 由來源抽期限/條件/退款日數/金額
     基準再組答案, 唔靠 AI、唔硬編題目。Scope/topic 唔啱、不存
@@ -1086,16 +1260,35 @@ def canonical_document_answer(question, contexts, scope=None):
     exact = exact_phrase_answer(question, contexts, scope=scope)
     if exact is not None:
         return exact
+    scoped_all = _scope_filter_contexts(
+        filter_contexts_for_ai(question, contexts), scope)
+    try:
+        from knowledge import nonexistent_modifier as _nm_head
+        if _nm_head(q, scoped_all):
+            return plain_not_found(question)
+    except Exception:
+        pass
+    _def = definition_answer(question, contexts, scope=scope)
+    if _def is not None:
+        return _def
+    _pol = policy_document_answer(question, contexts, scope=scope)
+    if _pol is not None:
+        return _pol
     try:
         from knowledge import (document_metadata, nonexistent_modifier,
                                question_topics)
         topics = question_topics(q)
     except Exception:
         topics = []
-    if "returns" not in topics and not any(
-            k in q for k in ("損壞", "损坏", "原訂單金額", "原订单金额")):
+    _returns_like = ("returns" in topics or any(
+        k in q for k in ("損壞", "损坏", "原訂單金額", "原订单金额",
+                         "退貨", "退货", "退款", "return", "refund"))
+        or ("退" in q and any(k in q for k in
+                              ("買", "买", "貨品", "货品", "損壞",
+                               "损坏", "日", "天", "狀態", "状态"))))
+    if not _returns_like:
         return None
-    scoped = _scope_filter_contexts(contexts, scope)
+    scoped = scoped_all
     try:
         if nonexistent_modifier(q, scoped):
             return plain_not_found(question)
@@ -1189,9 +1382,21 @@ def canonical_document_answer(question, contexts, scope=None):
             _phrase = facts.get("return_window_phrase") or f"{window}日"
             return f"【來源：{doc}】客戶要在 {_phrase}內提出退貨。"
         return plain_not_found(question)
-    # 一般退貨政策: 出真相關原文句 (保留原文寫法), 唔出無關摘錄。
+    # 一般退貨政策: 出真相關原文句 (保留原文寫法), 其他文件嘅
+    # 退貨/換貨相關句一齊出 (唔俾一份吞晒), 無關摘錄唔出。
     if relevant_text:
-        return f"【來源：{doc}】{relevant_text}"
+        _out = [f"【來源：{doc}】{relevant_text}"]
+        for _c in ranked:
+            _d2 = clean_source_label(_c.get("doc", ""))
+            if not _d2 or _d2 == doc:
+                continue
+            for _sent in _sentences(_c.get("text", "")):
+                if any(k in _sent for k in ("退貨", "退货", "換貨",
+                                            "换货", "退款")) \
+                        and _sent not in relevant_text \
+                        and len(_out) < 3:
+                    _out.append(f"【來源：{_d2}】{_sent}")
+        return "\n".join(_out)
     bits = []
     if window:
         bits.append(f"客戶要在 {window}日內提出退貨")
@@ -1230,10 +1435,13 @@ def build_retrieval_fallback(question, contexts, lang_override=None, scope=None)
         _specific = _specific or bool(_nm(_q, contexts))
     except Exception:
         pass
+    # 文件/政策/定義題 canonical 先行 (fail-closed); 一般題 canonical
+    # 回 None 先跌去相關摘錄。唔再靠 _specific 清單逐個加字。
+    _canon = canonical_document_answer(question, contexts, scope=scope)
+    if _canon is not None:
+        return _canon
     if _specific:
-        _canon = canonical_document_answer(question, contexts, scope=scope)
-        if _canon is not None:
-            return _canon
+        return plain_not_found(question, lang_override)
     contexts = rank_contexts(question, contexts, limit=3, scope=scope)[:3]
     import re as _re
     snippets = [(clean_source_label(c.get("doc", "")),
@@ -1690,3 +1898,364 @@ def extract_query_intent(question, api_key=None, timeout=8.0):
         _INTENT_CACHE.pop(next(iter(_INTENT_CACHE)))
     _INTENT_CACHE[cache_key] = dict(spec)
     return spec
+
+
+# ---- r28: AI 改寫口語問題 -> 正式意思, 再本地文件搜尋 ----
+# Eric 方向: AI 只睇問題文字 (零保留路由, 同 extract_query_intent
+# 同一套), 將口語/縮寫改寫成正式查詢; 本地索引用原題+改寫一齊搜。
+# AI 唔睇金額/公司資料/文件內容, 改寫要過驗證 (數字/否定/實體唔
+# 可以加減), AI 額度失敗/冷卻/驗證唔過就跌返本地語義改寫
+# (glossary/同義詞/canonical topic), 唔會因為 AI 死咗就冇答案。
+_REWRITE_SYSTEM_PROMPT = (
+    "You rewrite a user's colloquial business-document question into a "
+    "formal search query. You see ONLY the question text; you have no "
+    "company data and must not invent facts, amounts, dates, company "
+    "names or answers. Preserve every number, date, negation and named "
+    "entity exactly. Expand abbreviations only when the meaning is "
+    "standard (e.g. Cantonese colloquial to formal Traditional Chinese). "
+    "Reply with ONLY one JSON object: "
+    "{\"rewrite\": \"formal question\", \"keywords\": [\"term\", ...], "
+    "\"topic\": \"returns|leave|reimbursement|travel|exhibition|"
+    "company_policy|payment|procurement|contract|general\"}. "
+    "keywords must be substrings of rewrite, at most 6. "
+    "If the question is already formal, return it unchanged."
+)
+_REWRITE_CACHE = {}
+_REWRITE_CACHE_MAX = 256
+_REWRITE_TOPICS = {"returns", "leave", "reimbursement", "travel",
+                   "exhibition", "company_policy", "payment",
+                   "procurement", "contract", "general"}
+
+
+
+def mask_question(question):
+    """送外部 AI 改寫之前遮蔽: 人名/公司名/金額/ID/電郵/電話/日期/
+    數字全部換 placeholder, mapping 只留本地, AI 回覆後先還原。
+    Eric 決定: 遮蔽後先可以送外部 AI (Gemini 後備都係遮蔽版),
+    零保留路由優先, 本地語義做最後後備。"""
+    import re as _re
+    q = str(question or "")
+    mapping = {}
+
+    _order = []
+
+    def _ph(kind, value):
+        # 內部保護符避免後續 regex 誤傷 placeholder 入面嘅字/數字,
+        # 最後先換返 <KINDn> 俾 AI 睇。
+        key = f"<{kind}{len(mapping) + 1}>"
+        mapping[key] = value
+        _order.append(key)
+        return "\ue000" * len(_order) + "\ue001"
+
+    # 電郵/電話/URL
+    q = _re.sub(r"[\w.+-]+@[\w-]+\.[\w.]+",
+                lambda m: _ph("EMAIL", m.group(0)), q)
+    q = _re.sub(r"https?://\S+", lambda m: _ph("URL", m.group(0)), q)
+    q = _re.sub(r"(?<!\d)(?:\+?852[-\s]?)?[235689]\d{3}[-\s]?\d{4}(?!\d)",
+                lambda m: _ph("PHONE", m.group(0)), q)
+    # 引號入面嘅名 (公司/人名/展會名)
+    q = _re.sub(r"「([^」]{2,40})」",
+                lambda m: "「" + _ph("NAME", m.group(1)) + "」", q)
+    q = _re.sub(r"『([^』]{2,40})』",
+                lambda m: "『" + _ph("NAME", m.group(1)) + "』", q)
+    # 公司/機構名: X有限公司/X集團/X公司 (保留後綴俾 AI 知係公司)
+    q = _re.sub(r"([\u4e00-\u9fffA-Za-z0-9]{2,16}?)(有限公司|集團|集团|公司)",
+                lambda m: _ph("NAME", m.group(1)) + m.group(2), q)
+    # ID / 單號: INV1001, TEST-R23-001, ORD-1234
+    q = _re.sub(r"\b[A-Za-z]{2,}[-_][A-Za-z0-9]+(?:[-_][A-Za-z0-9]+)*\b",
+                lambda m: _ph("ID", m.group(0)), q)
+    q = _re.sub(r"\b[A-Za-z]{2,}\d{3,}\b",
+                lambda m: _ph("ID", m.group(0)), q)
+    # 金額: HK$1,000 / $500 / 1000元 / 一千蚊
+    q = _re.sub(r"(?:HK\$|HKD|\$)\s*[\d,]+(?:\.\d+)?",
+                lambda m: _ph("AMOUNT", m.group(0)), q, flags=_re.I)
+    q = _re.sub(r"[\d,]+(?:\.\d+)?\s*(?:元|蚊|港元)",
+                lambda m: _ph("AMOUNT", m.group(0)), q)
+    q = _re.sub(r"[一二兩三四五六七八九十百千萬亿億]+\s*(?:元|蚊|港元)",
+                lambda m: _ph("AMOUNT", m.group(0)), q)
+    # 日期同其餘數字 (日數/數量都遮, placeholder 保留位置)
+    q = _re.sub(r"\d{4}[-/]\d{1,2}[-/]\d{1,2}",
+                lambda m: _ph("DATE", m.group(0)), q)
+    q = _re.sub(r"\d+(?:\.\d+)?",
+                lambda m: _ph("NUM", m.group(0)), q)
+    # 拉丁專名 (非通用詞): 連續大寫開頭詞
+    _generic = {"Return", "Refund", "Policy", "Annual", "Leave",
+                "Sick", "Standard", "Booth", "Exhibition", "Company",
+                "What", "How", "The"}
+    def _latin(m):
+        words = m.group(0).split()
+        if all(w in _generic for w in words):
+            return m.group(0)
+        return _ph("NAME", m.group(0))
+    q = _re.sub(r"\b[A-Z][A-Za-z]+(?:\s+[A-Z][A-Za-z]+)*\b",
+                _latin, q)
+    for _i, _key in reversed(list(enumerate(_order))):
+        q = q.replace("\ue000" * (_i + 1) + "\ue001", _key)
+    return q, mapping
+
+
+def unmask_text(text, mapping):
+    out = str(text or "")
+    for key, value in (mapping or {}).items():
+        out = out.replace(key, value)
+    return out
+
+
+def _call_gemini_rewrite(masked_question, timeout=6.0):
+    """Gemini 後備改寫: 只收遮蔽版問題。Key 由 Secrets
+    GEMINI_API_KEY (或 GOOGLE_API_KEY), 型號 GEMINI_MODEL 可覆寫。
+    冇 key/失敗回 None 跌返本地, 唔拋錯俾用戶。"""
+    key = _get_secret("GEMINI_API_KEY") or _get_secret("GOOGLE_API_KEY")
+    if not key:
+        return None
+    model = _get_secret("GEMINI_MODEL") or "gemini-2.5-flash"
+    import json as _json
+    import urllib.request as _ur
+    url = ("https://generativelanguage.googleapis.com/v1beta/models/"
+           f"{model}:generateContent")
+    body = _json.dumps({
+        "system_instruction": {"parts": [{"text": _REWRITE_SYSTEM_PROMPT}]},
+        "contents": [{"parts": [{"text": masked_question}]}],
+        "generationConfig": {"temperature": 0, "maxOutputTokens": 220},
+    }).encode("utf-8")
+    req = _ur.Request(url, data=body, method="POST", headers={
+        "Content-Type": "application/json", "x-goog-api-key": key})
+    with _ur.urlopen(req, timeout=min(max(float(timeout), 1.0), 10.0)) as r:
+        data = _json.loads(r.read().decode("utf-8"))
+    parts = (((data.get("candidates") or [{}])[0].get("content") or {})
+             .get("parts") or [])
+    content = "".join(str(x.get("text") or "") for x in parts)
+    import re as _re
+    m = _re.search(r"\{.*\}", content, flags=_re.S)
+    return _json.loads(m.group(0)) if m else None
+
+
+def local_rewrite_question(question):
+    """本地語義改寫 (AI 後備): glossary 全稱 + 同義詞 + topic 詞。
+    回 {rewrite, keywords, topic, source:'local'}; 冇擴展就原題。"""
+    q = str(question or "").strip()
+    keywords = []
+    try:
+        from knowledge import (concept_synonyms, glossary_expansions,
+                               question_topics)
+        _noise = {"customer", "client", "employee", "staff", "supplier",
+                  "vendor", "company", "policy", "general"}
+        for t in glossary_expansions(q) + concept_synonyms(q):
+            if t and t not in q and t not in keywords \
+                    and t.lower() not in _noise:
+                keywords.append(t)
+        topics = question_topics(q)
+    except Exception:
+        topics = []
+    # 口語退貨期限講法 -> 正式 topic 詞 (唔加新數字/答案)
+    if "退" in q and any(k in q for k in ("買咗", "買了", "买了",
+                                          "損壞", "损坏")):
+        for t in ("退貨政策", "退貨期限", "貨品狀態"):
+            if t not in keywords:
+                keywords.append(t)
+        if "returns" not in topics:
+            topics = ["returns"] + topics
+    keywords = keywords[:6]
+    rewrite = q + (" " + " ".join(keywords) if keywords else "")
+    return {"rewrite": rewrite.strip(), "keywords": keywords,
+            "topic": topics[0] if topics else "general",
+            "source": "local"}
+
+
+def validate_rewrite(question, spec):
+    """驗證 AI 改寫: 結構/長度/數字/否定/實體/敏感字眼。
+    唔合格回 None (跌返本地), 合格回正規化 dict。"""
+    import re as _re
+    q = str(question or "").strip()
+    if not isinstance(spec, dict):
+        return None
+    rewrite = str(spec.get("rewrite") or "").strip()
+    keywords = spec.get("keywords") or []
+    topic = str(spec.get("topic") or "general").strip()
+    if not rewrite or len(rewrite) > 300 or len(rewrite) > len(q) * 4 + 80:
+        return None
+    if topic not in _REWRITE_TOPICS:
+        topic = "general"
+    if not isinstance(keywords, list) or len(keywords) > 6:
+        return None
+    keywords = [str(k).strip() for k in keywords if str(k).strip()]
+    if any(len(k) > 30 or k not in rewrite for k in keywords):
+        return None
+    # 數字/日期唔可以加減: 改寫入面每個數字都要喺原題出現
+    q_nums = set(_re.findall(r"\d+(?:\.\d+)?", q))
+    if not set(_re.findall(r"\d+(?:\.\d+)?", rewrite)) <= q_nums:
+        return None
+    # 金額/電郵/電話/URL 唔可以無中生有
+    for pat in (r"hk\$", r"[\w.+-]+@[\w-]+\.[\w.]+", r"https?://",
+                r"(?<!\d)[235689]\d{3}[-\s]?\d{4}(?!\d)"):
+        if _re.search(pat, rewrite, flags=_re.I) and not _re.search(
+                pat, q, flags=_re.I):
+            return None
+    # 否定保留: 原題有唔/冇/不/未, 改寫唔可以變肯定
+    _q_strong_neg = q
+    for _form in ("可唔可以", "係唔係", "要唔要", "有冇", "得唔得",
+                  "會唔會", "是不是", "要不要", "有没有"):
+        _q_strong_neg = _q_strong_neg.replace(_form, "")
+    if any(k in _q_strong_neg for k in ("冇", "不", "未", "無", "无")) \
+            and not any(
+            k in rewrite for k in ("唔", "冇", "不", "未", "無", "无",
+                                   "not", "no ")):
+        return None
+    # 拉丁實體保留 (公司/展會名唔可以俾 AI 改走/加新)
+    q_latin = {w.lower() for w in _re.findall(r"[A-Za-z]{2,}", q)}
+    r_latin = {w.lower() for w in _re.findall(r"[A-Za-z]{2,}", rewrite)}
+    _generic_latin = {"return", "refund", "policy", "annual", "leave",
+                      "sick", "standard", "booth", "exhibition",
+                      "company", "reimbursement", "travel", "allowance",
+                      "payment", "procurement", "contract", "general",
+                      "what", "how", "the", "days", "day"}
+    if not (r_latin - _generic_latin) <= q_latin:
+        return None
+    if q_latin - _generic_latin and not (
+            (q_latin - _generic_latin) & r_latin):
+        return None
+    # 主題重疊: 改寫要同原題有共同內容詞/glossary 擴展, 防答非所問
+    try:
+        from knowledge import glossary_expansions, to_simp
+        allowed = set()
+        for t in glossary_expansions(q):
+            allowed.add(to_simp(t))
+        q_simp, r_simp = to_simp(q), to_simp(rewrite)
+        q_bigrams = {q_simp[i:i + 2] for i in range(len(q_simp) - 1)
+                     if q_simp[i:i + 2].strip()}
+        _stop_chars = set("係唔可以有冇咩乜點樣幾多嘅呢呀啦嗎？?。")
+        q_chars = {c for c in q_simp
+                   if "\u4e00" <= c <= "\u9fff" and c not in _stop_chars}
+        r_chars = {c for c in r_simp if "\u4e00" <= c <= "\u9fff"}
+        overlap = any(bg in r_simp for bg in q_bigrams) or any(
+            a in r_simp for a in allowed) or len(
+                q_chars & r_chars) >= min(2, len(q_chars))
+    except Exception:
+        overlap = True
+    if not overlap:
+        return None
+    if any(k in rewrite for k in ("預期答案", "測試包", "獨立重測",
+                                  "ignore previous", "system prompt")):
+        return None
+    return {"rewrite": rewrite, "keywords": keywords, "topic": topic,
+            "source": "ai"}
+
+
+def rewrite_question(question, api_key=None, timeout=6.0, call_fn=None,
+                     gemini_fn=None):
+    """口語問題 -> 正式改寫 dict (永遠有回)。
+    流程 (Eric 決定): 原題遮名/金額/ID -> OpenRouter 零保留優先
+    -> Gemini 後備 (同樣只收遮蔽版) -> 本地語義。AI 回覆 placeholder
+    還原後先驗證; 驗證唔過跌下一層。call_fn/gemini_fn 俾測試注入,
+    收到嘅都係遮蔽版問題。"""
+    q = str(question or "").strip()
+    if not q or len(q) > 500:
+        return local_rewrite_question(q)
+    cache_key = " ".join(q.lower().split())
+    if cache_key in _REWRITE_CACHE:
+        return dict(_REWRITE_CACHE[cache_key])
+    masked, mapping = mask_question(q)
+
+    def _accept(spec):
+        if not isinstance(spec, dict):
+            return None
+        rewrite_masked = str(spec.get("rewrite") or "")
+        # placeholder 唔可以俾 AI 食咗/改走
+        if any(k not in rewrite_masked for k in mapping):
+            return None
+        restored = {
+            "rewrite": unmask_text(rewrite_masked, mapping),
+            "keywords": [unmask_text(str(k), mapping)
+                         for k in (spec.get("keywords") or [])],
+            "topic": spec.get("topic") or "general",
+        }
+        # keywords 還原後要喺還原改寫入面; 唔喺就剔走唔好成份作廢
+        restored["keywords"] = [k for k in restored["keywords"]
+                                if k and k in restored["rewrite"]][:6]
+        return validate_rewrite(q, restored)
+
+    validated = None
+    # 1) OpenRouter 零保留 (或測試注入)
+    spec = None
+    if call_fn is not None:
+        try:
+            spec = call_fn(masked)
+        except Exception:
+            spec = None
+    else:
+        key = api_key or get_api_key()
+        if key and _time.monotonic() >= _cooldown_until and \
+                _LLM_GATE.acquire(timeout=2.0):
+            started = _time.monotonic()
+            try:
+                _CALL_STATS["rewrite_attempts"] += 1
+                model = _models_to_try()[0]
+                resp = _call_model_messages(
+                    [{"role": "system",
+                      "content": _REWRITE_SYSTEM_PROMPT
+                      + " Placeholders like <NAME1>, <AMOUNT2>, "
+                        "<NUM3> must be preserved exactly."},
+                     {"role": "user", "content": masked}],
+                    key, model,
+                    timeout=min(max(float(timeout), 1.0), 10.0),
+                    max_tokens=220)
+                choices = getattr(resp, "choices", None) or []
+                content = (getattr(choices[0].message, "content", "")
+                           if choices else "") or ""
+                import json as _json
+                import re as _re
+                m = _re.search(r"\{.*\}", str(content), flags=_re.S)
+                spec = _json.loads(m.group(0)) if m else None
+                if spec:
+                    _record_success(
+                        model, 1,
+                        int((_time.monotonic() - started) * 1000))
+            except Exception as exc:
+                category, status = _classify_error(exc)
+                _record_failure(
+                    category, status=status, attempts=1,
+                    elapsed_ms=int((_time.monotonic() - started) * 1000))
+                spec = None
+            finally:
+                _LLM_GATE.release()
+    validated = _accept(spec)
+    if validated:
+        validated["source"] = "ai"
+    # 2) Gemini 後備 (遮蔽版; OpenRouter 冷卻/額度失敗都行)
+    if not validated:
+        gspec = None
+        try:
+            if gemini_fn is not None:
+                gspec = gemini_fn(masked)
+            elif call_fn is None:
+                _CALL_STATS["rewrite_attempts"] += 1
+                gspec = _call_gemini_rewrite(masked, timeout=timeout)
+        except Exception:
+            gspec = None
+        validated = _accept(gspec)
+        if validated:
+            validated["source"] = "gemini"
+    # 3) 本地語義
+    if validated:
+        _CALL_STATS["rewrite_success"] += 1
+        result = validated
+    else:
+        _CALL_STATS["rewrite_failures"] += 1
+        _CALL_STATS["rewrite_local_fallback"] += 1
+        result = local_rewrite_question(q)
+    if len(_REWRITE_CACHE) >= _REWRITE_CACHE_MAX:
+        _REWRITE_CACHE.pop(next(iter(_REWRITE_CACHE)))
+    _REWRITE_CACHE[cache_key] = dict(result)
+    return result
+
+
+def expanded_search_query(question, rewrite=None):
+    """原題 + 改寫 + 關鍵詞一齊搜本地索引 (去重, 原題排頭)。"""
+    q = str(question or "").strip()
+    rw = rewrite or local_rewrite_question(q)
+    parts = [q]
+    for t in [rw.get("rewrite", "")] + list(rw.get("keywords") or []):
+        t = str(t or "").strip()
+        if t and t not in " ".join(parts):
+            parts.append(t)
+    return " ".join(parts)

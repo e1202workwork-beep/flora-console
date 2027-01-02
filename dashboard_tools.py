@@ -11,7 +11,7 @@ KPI 卡、近12月趨勢、應收賬齡、Top 客戶、逾期清單、支出分�
 唔好列表/報表出 0 但剩餘金額又有數。
 """
 
-MODULE_VERSION = "2027.01.02-r27"
+MODULE_VERSION = "2027.01.03-r28"
 REPORT_BASIS = ("口徑：開單按發票日期計發票總額；已收款按每筆收款日期；"
                 "支出按 Finance 報表日期；收款率係累計已收÷累計開單；"
                 "逾期係未付清且過付款到期日（冇到期日按開單＋30日）。")
@@ -309,9 +309,23 @@ def build_dashboard(tables, today=None):
 
 
 _DEMO_MARK = re.compile(r"DEMO[-_]|示範|demo\d*@example\.com|\bdemo\b", re.I)
+_TEST_MARK = re.compile(r"^(TEST|DEMO)[-_]", re.I)
+_PLACEHOLDER = {"不存在有限公司", "不存在公司", "假公司", "測試公司"}
+
+def is_test_row(row):
+    """TEST 合成行 (清理/排除用): 單號/客戶/名稱欄 TEST- 開頭。"""
+    for col in ("Invoice No.", "INV NO.", "單號", "Customer", "客戶",
+                "客戶名稱", "供應商", "申請編號", "員工姓名"):
+        v = _s((row or {}).get(col))
+        if v and (_TEST_MARK.match(v) or v in _PLACEHOLDER):
+            return True
+    return False
+
 def is_demo_row(row):
-    """DEMO/示範行: 單號 DEMO-、示範字眼、示範電郵。"""
-    return any(_DEMO_MARK.search(_s(v)) for v in (row or {}).values())
+    """DEMO/示範/TEST 合成行: 預設唔計入總覽/查詢總額。
+    明確開 toggle/問 TEST 先顯示, 清理先搵得返。"""
+    return is_test_row(row) or any(
+        _DEMO_MARK.search(_s(v)) for v in (row or {}).values())
 
 def filter_demo_tables(tables, include_demo=False):
     """總覽預設剔走 DEMO/示範行, 開 toggle 先計; 回 (tables, 剔走行數)。"""
@@ -328,7 +342,8 @@ def filter_demo_tables(tables, include_demo=False):
 
 
 def wants_demo_query(question):
-    return bool(re.search(r"\bDEMO\b|示範|示范", str(question or ""), re.I))
+    return bool(re.search(r"\b(DEMO|TEST)\b|示範|示范",
+                          str(question or ""), re.I))
 
 
 def filter_demo_records(tables, include_demo=False):
