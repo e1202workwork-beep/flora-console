@@ -5,7 +5,7 @@ API key 存放於 Streamlit Secrets（OPENROUTER_API_KEY），不寫入程式碼
 不記錄 key、問題或資料內容。"""
 
 # 防混版標記: 必須同 app_full.VERSION 一致, Admin 頁逐模組檢查。
-MODULE_VERSION = "2027.01.02-r14"
+MODULE_VERSION = "2027.01.02-r15"
 import os
 import threading
 
@@ -779,8 +779,9 @@ def build_retrieval_fallback(question, contexts, lang_override=None):
     # 只出相關段落 (個人資料已遮蔽/剔走), 摘錄圍繞相關詞;
     # 冇相關段落就一句明講冇, 唔好拎唔相關原文充數。
     contexts = rank_contexts(question, contexts, limit=3)
-    snippets = [(str(c.get("doc", "")).strip(),
-                 _excerpt_window(question, c.get("text", "")))
+    import re as _re
+    snippets = [(str(c.get("doc", "")).strip().replace("\\", "/").rsplit("/", 1)[-1],
+                 _re.sub(r"(?:[A-Za-z]:\\[^\s，。；：、]+|/(?:home|workspace|tmp|var|opt|Users)/[^\s，。；：、]+|(?:knowledge_docs|workspace)/[^\s，。；：、]+)", "", _excerpt_window(question, c.get("text", ""))))
                 for c in contexts if str(c.get("text", "")).strip()]
     # 摘錄去重: 同一段經搜尋 chunk/細檔全文/摘要/索引入嚟,
     # 摘出嚟會一模一樣或者互為子集/高度重疊, 出一次就夠,

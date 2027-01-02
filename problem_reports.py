@@ -31,7 +31,9 @@ def normalize_rows(rows):
         row = {c: str((r or {}).get(c, "") or "") for c in COLUMNS}
         if row["狀態"] not in STATUSES:
             row["狀態"] = "待處理"
-        if any(row[c].strip() for c in COLUMNS):
+        # 空白問題報告唔計: 只有時間/狀態/頁面等預設欄、描述空白
+        # 嘅 worksheet 空行唔係真報告, 唔入清單唔入待處理數。
+        if row["問題描述"].strip().lower() not in ("", "nan", "none", "null"):
             out.append(row)
     return out
 

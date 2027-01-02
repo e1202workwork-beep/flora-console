@@ -306,8 +306,8 @@ class UiTextTest(unittest.TestCase):
         self.assertIn("唔會自動重跑上一題", self.src)
 
     def test_elapsed_and_cache_caption(self):
-        self.assertIn("快取命中", self.src)
-        self.assertIn("耗時", self.src)
+        self.assertNotIn("_admin_notes", self.src)
+        self.assertNotIn("耗時 {_ai_ms}", self.src)
 
     def test_demo_save_bumps_version(self):
         self.assertIn("_bump_ws_version(name)", self.src)

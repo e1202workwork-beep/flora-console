@@ -20,8 +20,8 @@ import streamlit as st
 import importlib as _importlib
 
 # 版本標記: 每次推送必須更新 (Admin 頁顯示, 對照部署係咪新版)。
-VERSION = "2027.01.02-r14"
-DEPLOY_MARKER = "2027-01-02 r14: 待確認空白行唔計、答案上方無內部提示、審計自動備份"
+VERSION = "2027.01.02-r15"
+DEPLOY_MARKER = "2027-01-02 r15: 政策後備無內部備註診斷、空白問題報告唔計"
 
 _IMP_DEGRADED = []  # ["mod.name", ...] 混版缺模組/函式清單, Admin banner 顯示
 def _imp(mod, name, fallback):
@@ -461,7 +461,7 @@ def _local_retrieval_fallback(question, contexts, lang_override=None):
     _seen_texts = set()
     for c in contexts or []:
         text = str((c or {}).get("text") or "").strip()
-        doc = str((c or {}).get("doc") or "來源").strip()
+        doc = str((c or {}).get("doc") or "來源").strip().replace("\\", "/").rsplit("/", 1)[-1]
         if not text or any(k in doc.lower() for k in _personal_doc):
             continue
         if _terms and not any(t in (doc + " " + text).lower()
@@ -481,6 +481,7 @@ def _local_retrieval_fallback(question, contexts, lang_override=None):
         if _value_pat and not _re.search(
                 _value_pat, doc + " " + text, flags=_re.I):
             continue
+        text = _re.sub(r"(?:[A-Za-z]:\\[^\s，。；：、]+|/(?:home|workspace|tmp|var|opt|Users)/[^\s，。；：、]+|(?:knowledge_docs|workspace)/[^\s，。；：、]+)", "", text)
         # 逐句遮蔽: 個人句剔走, 電郵/電話/身份證/銀行戶口遮蔽
         _kept = []
         for _seg in _re.findall(r"[^。；;，,]+[。；;，,]?", text):
@@ -2440,12 +2441,6 @@ if _show(1):
                 if _agg_ans:
                     st.markdown("**回答**")
                     st.markdown(_agg_ans)
-                    if _is_admin:
-                        st.caption(f"耗時 {_agg_ms} ms · "
-                                   + ("快取命中" if _agg_hit and not _agg_ai
-                                      else "快取未命中（AI理解意圖，固定規則計算）"
-                                      if _agg_ai
-                                      else "快取未命中（即時計算）"))
                     if st.session_state.get("_last_logged_query") != q_input:
                         st.session_state["_last_logged_query"] = q_input
                         _log_action("查詢", q_input)
@@ -2864,39 +2859,12 @@ if _show(1):
                     answer, err = _ans, _err
                 else:
                     answer, err = cache[_ai_key]
-                # 內部備註 (耗時/診斷) 唔好喺答案上方出街: 先收起,
-                # 答案出完先喺下面俾管理員睇; 非管理員永遠唔顯示。
-                _admin_notes = []
-                if _is_admin:
-                    _admin_notes.append(f"耗時 {_ai_ms} ms · "
-                               + ("快取命中" if _ai_hit
-                                  else "快取未命中（即時生成/檢索）"))
-                if _is_admin and is_retrieval_fallback(answer):
-                    _diag = diagnose_llm_config()
-                    _lf = _diag.get("last_failure") or {}
-                    _admin_notes.append(
-                        "管理員診斷：key "
-                        + ("已設定" if _diag["key_configured"] else "未設定")
-                        + ("（格式正常）" if _diag["key_format_ok"]
-                           else "（格式異常，檢查係咪貼錯 key）"
-                           if _diag["key_configured"] else "")
-                        + f"；模型 {', '.join(_diag['models'])}"
-                        + f"；零保留路由 {_diag['provider_prefs']}"
-                        + (f"；上次失敗 {_lf.get('category')}"
-                           f"（model={_lf.get('model')}, "
-                           f"status={_lf.get('status')}, "
-                           f"attempts={_lf.get('attempts')}, "
-                           f"{_lf.get('elapsed_ms')}ms）" if _lf else "")
-                        + (f"；冷卻中 {_diag['cooldown_remaining_s']}s"
-                           if _diag["cooldown_remaining_s"] else ""))
                 if err or not str(answer or "").strip():
                     # AI 失敗/回空白: 出檢索片段+出處, 唔留白唔淨係警告句
                     answer = _local_retrieval_fallback(q, contexts)
                     err = None
                     _streamed = False
-                _answer_label.markdown(
-                    "**來源原文摘錄**" if is_retrieval_fallback(answer)
-                    else T("ai_answer"))
+                _answer_label.markdown(T("ai_answer"))
                 if err:
                     st.warning(err)
                 else:
@@ -2933,8 +2901,6 @@ if _show(1):
                         if not _streamed:
                             st.markdown(strip_clarification_marker(answer))
                         show_cited_page_images(answer, results, search_q)
-                        for _note in _admin_notes:
-                            st.caption(_note)
                         # 「答錯咗」回饋: 入問題報告, 之後入測試集做回歸
                         if not _demo_mode() and st.button(
                                 "答錯咗，報告俾管理員跟進",
