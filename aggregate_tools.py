@@ -11,7 +11,7 @@
 """
 
 # 防混版標記: 必須同 app_full.VERSION 一致, Admin 頁逐模組檢查。
-MODULE_VERSION = "2027.01.02-r24"
+MODULE_VERSION = "2027.01.02-r25"
 import math
 import re
 import re as _re
@@ -245,7 +245,11 @@ def _colloquial_kind(s):
     if _has(s, ("逾期事項", "過期事項", "逾期工作", "逾期任務",
                 "有咩逾期事項", "邊啲事項逾期")):
         return "overdue_tasks"
-    if _has(s, ("有咩要我批", "有咩要批", "等我批", "要我批核",
+    if s.strip(" ？?。") in ("overdue", "past due") or _has(s, ("overdue清單", "overdue訂單", "overdue單")):
+        return "overdue_orders"
+    if _has(s, ("上個月入咗", "上個月入左", "上月入咗", "上個月收咗", "上個月收到幾多")):
+        return "last_month_received"
+    if _has(s, ("有咩要我批", "有咩要批", "等我批", "要我批核", "待批核有幾多", "待批准有幾多",
                 "申請待批准", "待批准申請", "待批申請", "有咩申請等批",
                 "邊啲申請待批", "待批核申請")):
         return "pending_approval"
@@ -624,7 +628,7 @@ _KNOWLEDGE_TOPICS = (
     # 查詢框曾經提示嘅例子 (退貨指引/項目進度) 同政策主題:
     # 裸打呢啲字之前當客戶名答「搵唔到客戶紀錄」截走文件檢索。
     # 有數字意圖字 (訂單/總額/幾多張) 嗰陣 override 照行數字引擎。
-    "退貨", "項目進度", "進度", "指引",
+    "退貨", "退款", "損壞", "原訂單金額", "項目進度", "進度", "指引",
     "order process", "project status", "return policy",
     "returns policy", "refund policy",
 )
@@ -688,8 +692,10 @@ def _entity(s):
             s, ("總收入", "收入總額", "總銷售", "銷售總額", "總額")) \
             and not _has(s, ("其他產品", "棺材")):
         return "product"
-    if _has(s, ("最細", "最舊", "最早期")) and _has(
+    if _has(s, ("最細", "最舊", "最早期", "最新", "最大單", "最大一張單", "邊張單最大")) and _has(
             s, ("單", "訂單", "invoice", "發票")):
+        return "orders"
+    if _has(s, ("總共有幾多張訂單", "訂單總數", "幾多張訂單")):
         return "orders"
     # 今年生意/生意幾多: 開單+已收+未付一齊答 (YTD 口徑標明)
     if _has(s, ("生意幾多", "生意額", "做咗幾多生意", "做左幾多生意",
@@ -1015,6 +1021,9 @@ def _resolve_customer(s, tables):
     """
     index = _customer_index(tables)
     if not index:
+        cand = _candidate_mention(s)
+        if cand and cand not in _GENERIC_MENTION:
+            return "notfound", cand
         return "none", None
     # 「示範公司」係通用講法, 唔係一間公司嘅名: 列晒示範開頭嘅客戶
     # 俾用戶揀, 唔假設係邊一間 (就算得一間都要確認)。
@@ -1657,7 +1666,7 @@ def _single_order_answer(q, tables, period, today, recent=False):
         return block
     if not items:
         return (f"{_period_label(period)}{who + ' ' if who else ''}"
-                "訂單：HK$0.00（訂單表入面冇紀錄）。（直接計算，唔經 AI。）")
+                "訂單共 0 張，金額 HK$0.00（訂單表入面冇紀錄，判斷唔到邊張）。")
     pass  # payment_tools 頂層防禦 import
     rmap = receipts_by_invoice(tables.get("收款紀錄") or [])
     def _line(it):
@@ -1879,6 +1888,8 @@ def _orders_answer(q, tables, period, today):
         return "\n".join(lines)
     mode = _order_mode(s)
     metric = _metric(s)
+    if _has(s, ("幾多張訂單", "訂單總數", "總共有幾多張")):
+        metric = "count"
     group = _group_by(s)
     # 今年生意: YTD (1月1日至今日), 開單/已收/未付標明, 唔用上年代替
     if _has(s, ("今年生意", "本年生意")) and not _has(
@@ -1984,7 +1995,7 @@ def _orders_answer_mode(q, tables, mode, period, today, metric, group):
              "overdue": "未付而且過咗付款到期日（冇到期日紀錄按開單後 30 日計）"}[mode]
     note = "棺材單冇付款日期紀錄嗰陣按發票日期計。" if fallback else ""
     if not items:
-        return f"{head}：{_fmt(_cur or 'HKD', 0)}（訂單表入面冇紀錄）。（{basis}，直接計算唔經 AI。{note}）"
+        return f"{head}共 0 張，金額 {_fmt(_cur or 'HKD', 0)}（訂單表入面冇紀錄）。（{basis}。{note}）"
     _wants_list = _has(s, ("邊間", "邊個", "邊啲", "邊張", "邊單", "邊幾",
                            "邊位", "列出", "list", "哪家", "哪些", "哪個",
                            "which", "who", "有邊"))
@@ -2715,6 +2726,10 @@ def _colloquial_answer(kind, q, tables, period, today):
             else "amount"
         return _customer_ranking_answer(q, tables, period, today, _kind,
                                         rank=_rank_n(_norm(q)))
+    if kind == "overdue_orders":
+        return _orders_answer_mode(q + "邊啲單", tables, "overdue", period, today, "total", None)
+    if kind == "last_month_received":
+        return _orders_answer_mode(q, tables, "received", period, today, "total", None)
     if kind == "outstanding_total":
         return _orders_answer_mode(q, tables, "outstanding", period, today,
                                    "total", None)
@@ -2735,7 +2750,15 @@ def _colloquial_answer(kind, q, tables, period, today):
                 continue
             _st = _s(_first(_r, ("流程狀態", "狀態")))
             _boss = _s(_first(_r, ("老闆批核", "老闆Approval",
-                                   "部門Head批核", "Head批核")))
+                                   "部門Head批核", "Head批核",
+                                   "老闆付款批核")))
+            try:
+                from workflow_tools import inbound_status as _inbound_status
+                _derived = _inbound_status(_r)
+                if _derived.startswith("待") and "批核" in _derived:
+                    _st = _derived
+            except Exception:
+                pass
             if _has(_st, ("已完成", "已拒絕", "已取消")):
                 continue
             if _has(_st, ("已批核", "已批准")) and not _has(
@@ -2995,7 +3018,7 @@ def _answer_query_impl(q, tables, today=None, allowed_depts=None):
             keep=lambda r: _s(r.get("狀態")) in ("待確認", "")
             and any(_s(r.get(c)) for c in ("客戶", "單號", "金額", "日期")))
         if not items:
-            return "待確認收款：HK$0（冇待確認紀錄）。（直接計算，唔經 AI。）"
+            return "待確認收款共 0 筆，金額 HK$0.00（冇待確認紀錄）。"
         return f"待確認收款共 {_summarize(items, metric, '筆')}。（直接計算，唔經 AI。）"
     if entity == "payable":
         items = []
@@ -3063,6 +3086,13 @@ def _answer_query_impl(q, tables, today=None, allowed_depts=None):
                     return True
                 if _has(_st, ("待付款", "待收貨", "待出貨", "備貨")):
                     return False
+                try:
+                    from workflow_tools import inbound_status as _ibs
+                    _der = _ibs(r)
+                    if _der.startswith("待") and "批核" in _der:
+                        return True
+                except Exception:
+                    pass
                 if _boss in ("已批核", "已批准"):
                     return False
                 return (not _st and not _boss) or _has(

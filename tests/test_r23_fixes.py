@@ -48,7 +48,7 @@ class R23(unittest.TestCase):
 
     def test_app_docstrings_removed_and_version(self):
         s = open("app_full.py", encoding="utf-8").read()
-        self.assertIn("2027.01.02-r24", s)
+        self.assertIn("2027.01.02-r25", s)
         self.assertNotIn("已授權 Confidential 文件嘅相關段落來源", s)
         self.assertNotIn("完整 Streamlit 控制台", s)
         self.assertIn("is_code_doc", s)

@@ -325,7 +325,7 @@ def _parse_date(value):
     text = _s({"v": value}, "v")
     if not text:
         return ""
-    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d", "%Y/%m/%d", "%d/%m/%Y"):
+    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d", "%Y/%m/%d", "%m/%d/%Y", "%d/%m/%Y"):
         try:
             return _dt.datetime.strptime(text[:19], fmt)
         except ValueError:
@@ -400,7 +400,7 @@ def _fill_casket_sheet(ws, row, customer):
             if isinstance(_cell.value, str) and "{{" in _cell.value and "}}" in _cell.value:
                 _cell.value = ""
     ws["M20"] = "=K20*L20"
-    ws["M40"] = "=SUM(M20:M39)"
+    ws["M40"] = unit * qty
     return unit * qty
 
 

@@ -5,7 +5,7 @@ Confidential 內容有獨立 level 欄位, 搜尋前先按權限過濾, 未解�
 """
 
 # 防混版標記: 必須同 app_full.VERSION 一致, Admin 頁逐模組檢查。
-MODULE_VERSION = "2027.01.02-r24"
+MODULE_VERSION = "2027.01.02-r25"
 import os
 import re
 import sqlite3
@@ -1016,7 +1016,7 @@ def list_knowledge_entries(db_path=DB_PATH, allowed_levels=("Shared",),
                               privileged=privileged):
             continue
         category = cats.get(doc) or classify_doc(doc)
-        if scope and scope != "以上全部" and category != scope:
+        if scope and scope != "以上全部" and (category != scope or classify_doc(doc) not in (scope, "其他")):
             continue
         out.append({"doc": doc, "entity": entity_base_name(doc),
                     "category": category, "level": level,
@@ -1312,7 +1312,8 @@ def search(query, allowed_levels=("Shared",), top_n=5, db_path=DB_PATH,
         except sqlite3.Error:
             _cat = {}
         rows = [r for r in rows
-                if (_cat.get(r[0]) or classify_doc(r[0])) == scope]
+                if (_cat.get(r[0]) or classify_doc(r[0])) == scope
+                and classify_doc(r[0]) in (scope, "其他")]
     _clean_rows = []
     for _r in rows:
         if is_code_doc(_r[0]):

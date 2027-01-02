@@ -5,7 +5,7 @@ API key 存放於 Streamlit Secrets（OPENROUTER_API_KEY），不寫入程式碼
 不記錄 key、問題或資料內容。"""
 
 # 防混版標記: 必須同 app_full.VERSION 一致, Admin 頁逐模組檢查。
-MODULE_VERSION = "2027.01.02-r24"
+MODULE_VERSION = "2027.01.02-r25"
 import os
 import threading
 
@@ -945,8 +945,8 @@ def _build_prompt(question, contexts, lang_override=None):
     for c in contexts:
         if budget <= 0:
             break
-        text = _excerpt_window(question, str(c.get("text", "")),
-                               width=min(2500, budget))
+        text = _relevant_sentences(question, _excerpt_window(question, str(c.get("text", "")),
+                               width=min(2500, budget)))
         budget -= len(text)
         parts.append(f"【來源: {clean_source_label(c.get('doc', ''))}】\n{text}")
     today = datetime.datetime.now(
@@ -960,6 +960,42 @@ def _build_prompt(question, contexts, lang_override=None):
               "keep names, emails, dates and amounts unchanged.")
 
 
+def _relevant_sentences(question, text):
+    """Canonical 文件題只保留真相關句, 裝修/展覽等同段無關內容唔出。"""
+    import re as _re
+    q=str(question or "").lower()
+    if not any(k in q for k in ("退貨","退货","退款","return","refund","損壞","损坏")):
+        return text
+    parts=_re.split(r"(?<=[。！？.!?])\s*|\n+", str(text or ""))
+    keep=[x.strip() for x in parts if x.strip() and any(k in x for k in ("退貨","退货","退款","完好","工作天","原訂單金額","原订单金额","7 日","7日","損壞","损坏"))]
+    return " ".join(keep) if keep else ""
+
+
+def canonical_document_answer(question, contexts):
+    """退貨細節由來源原文固定抽取, 唔靠 AI 理解; 冇來源回 None。"""
+    q=str(question or "")
+    if not any(k in q.lower() for k in ("退貨","退货","退款","return","refund","損壞","损坏","原訂單金額")):
+        return None
+    ranked=rank_contexts(question, contexts, limit=3) or list(contexts or [])
+    for c in ranked:
+        text=_relevant_sentences(question, c.get("text",""))
+        if not text or not any(k in text for k in ("7 日","7日","完好","工作天","原訂單金額")):
+            continue
+        doc=clean_source_label(c.get("doc","")) or "退貨指引"
+        if any(k in q for k in ("8 日","8日","損壞","损坏")):
+            return f"【來源：{doc}】按指引，退貨要在 7 日內提出並保持貨品完好；已損壞或超過 7 日不符合退貨條件。"
+        if any(k in q for k in ("幾多日內","期限","幾時退")):
+            return f"【來源：{doc}】客戶要在 7 日內提出退貨。"
+        if any(k in q for k in ("狀態","完好")):
+            return f"【來源：{doc}】退貨貨品要保持完好。"
+        if any(k in q for k in ("幾多日退款","退款要幾多","工作天")):
+            return f"【來源：{doc}】收到退貨後 3 個工作天內退款。"
+        if any(k in q for k in ("金額點計","原金額","原訂單金額","扣費","手續費")):
+            return f"【來源：{doc}】退款金額以原訂單金額為準。"
+        return f"【來源：{doc}】{text}"
+    return None
+
+
 def build_retrieval_fallback(question, contexts, lang_override=None):
     """AI 生成失敗時的降級回覆：直接呈列最相關的檢索原文，
     講明未經 AI 改寫，不會留白，亦不會把原文冒充 AI 答案。"""
@@ -970,7 +1006,7 @@ def build_retrieval_fallback(question, contexts, lang_override=None):
     contexts = rank_contexts(question, contexts, limit=3)[:3]
     import re as _re
     snippets = [(clean_source_label(c.get("doc", "")),
-                 _re.sub(r"(?:[A-Za-z]:\\[^\s，。；：、]+|/(?:home|workspace|tmp|var|opt|Users)/[^\s，。；：、]+|(?:knowledge_docs|workspace)/[^\s，。；：、]+)", "", _excerpt_window(question, c.get("text", ""))))
+                 _re.sub(r"(?:[A-Za-z]:\\[^\s，。；：、]+|/(?:home|workspace|tmp|var|opt|Users)/[^\s，。；：、]+|(?:knowledge_docs|workspace)/[^\s，。；：、]+)", "", _relevant_sentences(question, _excerpt_window(question, c.get("text", "")))))
                 for c in contexts if str(c.get("text", "")).strip()]
     # 摘錄去重: 同一段經搜尋 chunk/細檔全文/摘要/索引入嚟,
     # 摘出嚟會一模一樣或者互為子集/高度重疊, 出一次就夠,

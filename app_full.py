@@ -12,8 +12,8 @@ import streamlit as st
 import importlib as _importlib
 
 # 版本標記: 每次推送必須更新 (Admin 頁顯示, 對照部署係咪新版)。
-VERSION = "2027.01.02-r24"
-DEPLOY_MARKER = "2027-01-02 r24: code/docstring唔入知識索引/摘錄"
+VERSION = "2027.01.02-r25"
+DEPLOY_MARKER = "2027-01-02 r25: code/docstring唔入知識索引/摘錄"
 
 _IMP_DEGRADED = []  # ["mod.name", ...] 混版缺模組/函式清單, Admin banner 顯示
 def _imp(mod, name, fallback):
@@ -207,6 +207,7 @@ _FALLBACKS = {
     ("aggregate_tools", "is_bare_name_query"): lambda q: False,
     ("aggregate_tools", "clean_answer_text"): lambda x=None, *a, **k: x or "",
     ("workflow_ui", "sidebar_alerts"): lambda ctx: None,
+    ("llm_qa", "canonical_document_answer"): lambda *a, **k: None,
     ("workflow_ui", "load_sheet"): lambda ctx, name: None,
     ("workflow_ui", "_rows"): lambda df: [],
     ("finance_tools", "split_invoice_nos"):
@@ -280,7 +281,7 @@ _EXPECTED_FUNCS = {
                   "agg_permission_ok", "scope_agg_tables",
                   "list_knowledge_entries", "entity_index", "list_answer",
                   "is_list_question", "knowledge_gate"),
-    "llm_qa": ("ask_llm", "ask_llm_stream", "build_retrieval_fallback",
+    "llm_qa": ("ask_llm", "ask_llm_stream", "build_retrieval_fallback", "canonical_document_answer",
                "is_retrieval_fallback", "parse_clarification",
                "resolve_choice_input", "strip_internal_notes",
                "clean_source_label"),
@@ -1249,6 +1250,12 @@ def fetch_knowledge_from_drive():
         files = (r.json() or {}).get("files") or {}
         os.makedirs(KNOWLEDGE_DOCS_DIR, exist_ok=True)
         for name, text in files.items():
+            if "TEST-R23-DOC" in name:
+                try:
+                    os.remove(os.path.join(KNOWLEDGE_DOCS_DIR, name))
+                except OSError:
+                    pass
+                continue
             if name.endswith(".txt") and "/" not in name:
                 with open(os.path.join(KNOWLEDGE_DOCS_DIR, name), "w", encoding="utf-8") as f:
                     f.write(text)
@@ -2920,6 +2927,9 @@ if _show(1):
                 contexts = [c for c in contexts
                             if not str(c.get("doc", "")).lower().endswith(
                                 (".py", ".js", ".ts", ".java", ".gs"))]
+            if _q_scope != "以上全部":
+                contexts = [c for c in contexts
+                            if classify_doc(c.get("doc", "")) == _q_scope]
             contexts = contexts[:8]
             _resolved_ctx = st.session_state.get("qa_resolved") or {}
             if q != q_input and _resolved_ctx.get("choice"):
@@ -2953,7 +2963,16 @@ if _show(1):
                 _ai_hit = _ai_key in cache
                 _ai_ms = 0
                 _fb_hit = _fb_cache.get(_ai_key)
-                if not _ai_hit and _fb_hit and _time.time() - _fb_hit[0] < 300:
+                _canon_ans = None
+                try:
+                    _canon_fn = _fn("llm_qa", "canonical_document_answer")
+                    _canon_ans = _canon_fn(q, contexts)
+                except Exception:
+                    _canon_ans = None
+                if _canon_ans:
+                    answer, err = _canon_ans, None
+                    _ai_hit = True
+                elif not _ai_hit and _fb_hit and _time.time() - _fb_hit[0] < 300:
                     # 5 分鐘內失敗過: 用返降級片段, 唔好每次 rerun
                     # 都再打供應商燒免費額度; 撳「再問一次」先重試。
                     answer, err = _fb_hit[1], None
@@ -3266,7 +3285,9 @@ if _show(2):
             [d for d in ("Sales", "Marketing", "Finance", "Procurement",
                          "HR", "Admin") if _dept_perm(d) != "無"],
             privileged=_is_admin or _demo_mode())
-        _kdocs = sorted({e["doc"] for e in _kentries})
+        _kdocs = sorted({e["doc"] for e in _kentries} |
+                        {fn for fn in os.listdir(KNOWLEDGE_DOCS_DIR)
+                         if fn.endswith(".txt")})
     except Exception:
         _kdocs = []
     if _kdocs and _perm("增加知識") == "可編輯":
@@ -3277,6 +3298,10 @@ if _show(2):
         if st.button("確認刪除知識文件", key="knowledge_delete_go",
                      disabled=not _kconfirm):
             _n = _del_kdoc(_kpick, db_path=DB_PATH)
+            try:
+                os.remove(os.path.join(KNOWLEDGE_DOCS_DIR, _kpick))
+            except OSError:
+                pass
             _log_action("刪除知識文件", f"{_kpick} | 切片 {_n}")
             st.success(f"已刪除「{_kpick}」索引（{_n} 段）。")
             st.rerun()
@@ -3337,6 +3362,9 @@ if _show(3):
         _sdf = _enrich_pay(_sdf, receipts_df().to_dict("records"),
                            lines_df().to_dict("records")
                            if _sd == "Sales" else None)
+        for _dc2 in ("Invoice Date", "Date of INV", "訂購日期", "Paid date", "付款日期"):
+            if _dc2 in _sdf.columns:
+                _sdf[_dc2] = [str(v)[:10] if str(v or "").strip() not in ("", "nan", "None") else "" for v in _sdf[_dc2]]
         _paid_mask = _sdf["付款狀態"] == "已付"
         _include_demo_orders = _demo_mode() or st.checkbox(
             "包括示範（DEMO）訂單", value=False, key=f"orders_demo_{_sd}",

@@ -9,7 +9,7 @@ import datetime
 import importlib as _importlib
 
 # 防混版標記: 必須同 app_full.VERSION 一致, Admin 頁逐模組檢查。
-MODULE_VERSION = "2027.01.02-r24"
+MODULE_VERSION = "2027.01.02-r25"
 DEGRADED = []  # 缺模組/函式清單; 頁面頂部顯示警告, 唔靜默降級
 
 def _imp(mod, name, fallback):
@@ -1051,6 +1051,16 @@ def sidebar_alerts(ctx):
         email = ctx["email"]() or ""
     except Exception:
         email = ""
+    try:
+        _demo_ctx = ctx.get("demo")
+        _is_demo = _demo_ctx() if callable(_demo_ctx) else bool(_demo_ctx)
+    except Exception:
+        _is_demo = False
+    if not _is_demo:
+        from dashboard_tools import is_demo_row as _is_demo_row
+        inbound = [r for r in inbound if not _is_demo_row(r)]
+        onboard = [r for r in onboard if not _is_demo_row(r)]
+        contracts = [r for r in contracts if not _is_demo_row(r)]
     groups = build_alerts(inbound, onboard, contracts, _my_depts(ctx),
                           admin=ctx["admin"], email=email)
     from org_tools import apply_labels_text as _alt

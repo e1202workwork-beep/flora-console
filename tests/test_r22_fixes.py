@@ -39,7 +39,7 @@ class R22(unittest.TestCase):
 
     def test_app_render_guards(self):
         s = open("app_full.py", encoding="utf-8").read()
-        self.assertIn("2027.01.02-r24", s)
+        self.assertIn("2027.01.02-r25", s)
         self.assertIn("_clean_stream", s)
         self.assertIn("無標籤摘錄唔出", s)
         self.assertIn("答案上方無標籤摘錄/meta 行唔出", s)

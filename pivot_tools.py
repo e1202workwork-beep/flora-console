@@ -334,8 +334,8 @@ def enrich_payment(df, receipts_rows=None, line_rows=None):
     for _amt_col in ("Amt", "總額(自動)", "總額（自動）"):
         if _amt_col in out.columns:
             out[_amt_col] = [
-                v if num(v) else (f"{s['display_amount']:,.2f}"
-                                  if s["display_amount"] else v)
+                v if num(v) else (f"{(s['display_amount'] or s['amount']):,.2f}"
+                                  if (s["display_amount"] or s["amount"]) else v)
                 for v, s in zip(out[_amt_col], states)]
     # 舊狀態欄唔再信舊值: 一律覆寫做推導付款狀態, 全 app 一致唔重複唔矛盾
     for _legacy in ("Status", "Paid", "狀態"):
