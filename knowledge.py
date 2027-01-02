@@ -5,7 +5,7 @@ Confidential 內容有獨立 level 欄位, 搜尋前先按權限過濾, 未解�
 """
 
 # 防混版標記: 必須同 app_full.VERSION 一致, Admin 頁逐模組檢查。
-MODULE_VERSION = "2027.01.02-r19"
+MODULE_VERSION = "2027.01.02-r20"
 import os
 import re
 import sqlite3
@@ -833,18 +833,11 @@ def index_text(doc_name, text, level="Shared", source="manual", db_path=DB_PATH,
                category=None):
     """level: Shared 或 Confidential。category 唔俾就按檔名/來源推斷。"""
     conn = init_db(db_path)
-    # 同名文件喺唔同授權 folder/level 要各自入索引, 唔可以互相覆蓋:
-    # 只刪同一 level 嘅舊段落, 全文尾段都要入到索引。
-    conn.execute("DELETE FROM chunks WHERE doc_name=? AND level=?",
-                 (doc_name, level))
-    conn.execute("DELETE FROM chunks_fast WHERE doc_name=? AND level=?",
-                 (doc_name, level))
-    _existing = conn.execute(
-        "SELECT level FROM docs WHERE doc_name=?", (doc_name,)).fetchone()
-    if not _existing or _existing[0] == level:
-        conn.execute("INSERT OR REPLACE INTO docs VALUES (?,?,?,?)",
-                     (doc_name, level, source,
-                      category or classify_doc(doc_name, source)))
+    conn.execute("DELETE FROM chunks WHERE doc_name=?", (doc_name,))
+    conn.execute("DELETE FROM chunks_fast WHERE doc_name=?", (doc_name,))
+    conn.execute("INSERT OR REPLACE INTO docs VALUES (?,?,?,?)",
+                 (doc_name, level, source,
+                  category or classify_doc(doc_name, source)))
     for chunk in chunk_text(text):
         conn.execute("INSERT INTO chunks(doc_name, level, chunk_text, summary) VALUES (?,?,?,?)",
                      (doc_name, level, chunk, make_summary(chunk)))
