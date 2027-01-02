@@ -20,8 +20,8 @@ import streamlit as st
 import importlib as _importlib
 
 # 版本標記: 每次推送必須更新 (Admin 頁顯示, 對照部署係咪新版)。
-VERSION = "2027.01.02-r12"
-DEPLOY_MARKER = "2027-01-02 r12: 子頁導航、供應商表單、診斷權限、答案標籤、示範隔離"
+VERSION = "2027.01.02-r13"
+DEPLOY_MARKER = "2027-01-02 r13: 總覽DEMO開關、答案上方無內部備註、診斷管理員、審計Drive備份、供應商刪除欄"
 
 _IMP_DEGRADED = []  # ["mod.name", ...] 混版缺模組/函式清單, Admin banner 顯示
 def _imp(mod, name, fallback):
@@ -991,12 +991,47 @@ def _current_email():
     return st.session_state.get("email") or "未登入"
 
 
-def _log_action(action, detail="", email=None):
-    """記錄邊個做咗咩。寫入伺服器檔案, Admin 喺 Admin 設定頁睇返全部人。
-    Streamlit restart/redeploy 會清空, 未駁 Drive 永久保存。"""
+_AUDIT_FLUSH = {"at": 0.0, "pending": 0}
+def _flush_audit_to_drive(force=False):
+    """操作紀錄備份去公司 Drive「操作紀錄」工作頁: 讀現有 CSV
+    合併本機紀錄去重再寫返, restart/redeploy 後仍喺 Drive。
+    節流: 最多每 60 秒或累積 20 筆先 flush, 唔好每下操作都打
+    Apps Script 拖慢畫面; Admin 開操作紀錄頁會 force flush。
+    失敗唔影響操作本身, 本機檔仍係暫存尾段。回 True=已備份。"""
     try:
-        return append_record(ACTION_LOG_PATH,
+        if _demo_mode():
+            return False
+    except Exception:
+        pass
+    now = _time.time()
+    if not force and _AUDIT_FLUSH["pending"] < 20 \
+            and now - _AUDIT_FLUSH["at"] < 60:
+        return False
+    try:
+        from action_log import merge_records, records_from_csv, records_to_csv
+        _dr = _drive_worksheet("get_worksheet", "操作紀錄")
+        if _dr is None:
+            return False
+        _merged = merge_records(records_from_csv(_dr.get("csv") or ""),
+                                read_records(ACTION_LOG_PATH, limit=0))
+        _sv = _drive_worksheet("save_worksheet", "操作紀錄",
+                               records_to_csv(_merged))
+        if _sv and _sv.get("ok"):
+            _AUDIT_FLUSH.update(at=now, pending=0)
+            return True
+    except Exception:
+        pass
+    return False
+
+
+def _log_action(action, detail="", email=None):
+    """記錄邊個做咗咩: 本機即寫 + 定期備份 Drive 永久保存。"""
+    try:
+        _rec = append_record(ACTION_LOG_PATH,
                              make_record(email or _current_email(), action, detail))
+        _AUDIT_FLUSH["pending"] += 1
+        _flush_audit_to_drive()
+        return _rec
     except Exception:
         return None
 
@@ -2781,9 +2816,6 @@ if _show(1):
                         _ans = build_retrieval_fallback(
                             q, contexts, lang_override=LANGUAGES.get(_lang))
                         _err = None
-                        if _is_admin:
-                            st.caption("未設定 API key。去 Streamlit Settings > Secrets "
-                                       "加 OPENROUTER_API_KEY, 就可以用 AI 答。")
                     else:
                         # 串流: 逐段出字, 唔使等成段答案生成先見到嘢
                         try:
@@ -2832,14 +2864,17 @@ if _show(1):
                     answer, err = _ans, _err
                 else:
                     answer, err = cache[_ai_key]
+                # 內部備註 (耗時/診斷) 唔好喺答案上方出街: 先收起,
+                # 答案出完先喺下面俾管理員睇; 非管理員永遠唔顯示。
+                _admin_notes = []
                 if _is_admin:
-                    st.caption(f"耗時 {_ai_ms} ms · "
+                    _admin_notes.append(f"耗時 {_ai_ms} ms · "
                                + ("快取命中" if _ai_hit
                                   else "快取未命中（即時生成/檢索）"))
                 if _is_admin and is_retrieval_fallback(answer):
                     _diag = diagnose_llm_config()
                     _lf = _diag.get("last_failure") or {}
-                    st.caption(
+                    _admin_notes.append(
                         "管理員診斷：key "
                         + ("已設定" if _diag["key_configured"] else "未設定")
                         + ("（格式正常）" if _diag["key_format_ok"]
@@ -2898,6 +2933,8 @@ if _show(1):
                         if not _streamed:
                             st.markdown(strip_clarification_marker(answer))
                         show_cited_page_images(answer, results, search_q)
+                        for _note in _admin_notes:
+                            st.caption(_note)
                         # 「答錯咗」回饋: 入問題報告, 之後入測試集做回歸
                         if not _demo_mode() and st.button(
                                 "答錯咗，報告俾管理員跟進",
@@ -3723,7 +3760,12 @@ if _show(7):
                             _log_action(f"{_d} 新增欄位", _new_col.strip())
                         st.rerun()
                 _rm1, _rm2 = st.columns([3, 1])
-                _rm_col = _rm1.selectbox(_tr("刪除欄位"), [c for c in st.session_state[_key].columns if c not in MANAGED_COLS] or ["（冇）"], key=f"rmcol_{_d}", format_func=_col_label)
+                # 刪除欄下拉只列畫面見到嘅欄: 供應商表隱藏咗嘅出貨
+                # 欄位唔好喺下拉出現俾人誤刪/混淆。
+                _rm_opts = [c for c in st.session_state[_key].columns
+                            if c not in MANAGED_COLS
+                            and (_d != "Procurement" or c in _cols)]
+                _rm_col = _rm1.selectbox(_tr("刪除欄位"), _rm_opts or ["（冇）"], key=f"rmcol_{_d}", format_func=_col_label)
                 _rm2.markdown("　")
                 if _rm2.button(_tr("刪除欄"), key=f"rmbtn_{_d}", use_container_width=True) and _rm_col in st.session_state[_key].columns:
                     st.session_state[_key] = st.session_state[_key].drop(columns=[_rm_col])
@@ -5304,16 +5346,32 @@ if _show(6):
                       if _is_admin or _demo_mode() or _dept_perm(_PV_TDEPT[t]) != "無"]
         # 預設儀表板: 市面 SME ERP/會計常用 widget, 真數據直接計
         from dashboard_tools import build_dashboard as _build_dash
+        from dashboard_tools import filter_demo_tables as _filter_demo
+        _include_demo = st.toggle(
+            "包括示範（DEMO）數據", value=_demo_mode(),
+            key="dash_include_demo",
+            help="預設剔走 DEMO／示範行，總覽只計真數據；開先一齊計。")
         _dash_tables = {t: load_dept_df(t) for t in _pv_tables
                         if t != "全部訂單"}  # 合併表只俾樞紐，唔係真 worksheet
+        _dash_tables, _demo_excluded = _filter_demo(
+            _dash_tables, include_demo=_include_demo)
+        if _demo_excluded:
+            st.caption(f"已剔走 {_demo_excluded} 行示範（DEMO）數據，"
+                       "下面數字只計真數據；開上面開關先包括。")
+        elif _include_demo:
+            st.caption("而家包括示範（DEMO）數據。")
         _dash = _build_dash(_dash_tables, _date_cls.today())
         st.caption(f"訂單 {_dash['order_count']} 張｜客戶 {_dash['customer_count']} 個｜"
                    f"平均訂單 HK${_dash['avg_order']:,.0f}")
         # 張數口徑拆開講明: 銷售 + 棺材 = 總數，唔好同產品透視對唔上
         _comb_dash = _pv_combined(_dash_tables.get("Sales"),
                                   _dash_tables.get("Sales棺材"),
-                                  receipts_df().to_dict("records"),
-                                  lines_df().to_dict("records"))
+                                  _filter_demo({"_": receipts_df()},
+                                               _include_demo)[0]["_"]
+                                  .to_dict("records"),
+                                  _filter_demo({"_": lines_df()},
+                                               _include_demo)[0]["_"]
+                                  .to_dict("records"))
         if len(_comb_dash):
             _src_counts = _comb_dash["來源表"].value_counts().to_dict()
             st.caption("訂單口徑：銷售訂單 "
@@ -5418,7 +5476,12 @@ if _show(6):
                     _df = _pv_pay(_df, receipts_df().to_dict("records"),
                                   lines_df().to_dict("records")
                                   if _table == "Sales" else None)
-            st.caption(_pv_basis(_table, len(_df)))
+            _df, _pv_demo_n = _filter_demo({"_": _df},
+                                           include_demo=_include_demo)
+            _df = _df["_"]
+            st.caption(_pv_basis(_table, len(_df))
+                       + (f"（已剔走 {_pv_demo_n} 行示範數據）"
+                          if _pv_demo_n else ""))
             _cols = [c for c in _df.columns if c not in ("Transaction ID", "Attachment")]
             _numcols = _pv_numcols(_df)
             def _idx(opts, val, default=0):
@@ -5527,14 +5590,27 @@ if _show(5):
                      use_container_width=True)
         st.markdown("### 🧾 操作紀錄")
         st.caption("記錄每位用戶的登入、查詢、上載、修改、儲存及下載。只有管理員可檢視。"
-                   "紀錄暫存喺伺服器，app restart / redeploy 之後會清空，未駁 Drive 永久保存。")
+                   "紀錄會備份去公司 Drive「操作紀錄」工作頁永久保存，"
+                   "app restart / redeploy 唔會清空 Drive 嗰份；"
+                   "未備份嘅最新尾段先至只喺伺服器暫存。")
+        _flush_audit_to_drive(force=True)
         # 操作紀錄按檔案 mtime 快取, 唔好每次 rerun 讀晒成個 log 檔
         try:
             _log_sig = (os.path.getmtime(ACTION_LOG_PATH), os.path.getsize(ACTION_LOG_PATH))
         except Exception:
             _log_sig = None
         if st.session_state.get("_log_cache_sig") != _log_sig:
-            st.session_state["_log_cache"] = read_records(ACTION_LOG_PATH, limit=2000)
+            try:
+                from action_log import merge_records as _merge_logs
+                from action_log import records_from_csv as _logs_csv
+                _dr_logs = _drive_worksheet("get_worksheet", "操作紀錄")
+                _drive_logs = _logs_csv((_dr_logs or {}).get("csv") or "")
+            except Exception:
+                _drive_logs = []
+            _merged_logs = _merge_logs(
+                _drive_logs, read_records(ACTION_LOG_PATH, limit=0))
+            st.session_state["_log_cache"] = list(
+                reversed(_merged_logs))[:2000]
             st.session_state["_log_cache_sig"] = _log_sig
         _all_logs = st.session_state.get("_log_cache", [])
         _log_emails = sorted({r["email"] for r in _all_logs})

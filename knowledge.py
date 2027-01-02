@@ -5,7 +5,7 @@ Confidential 內容有獨立 level 欄位, 搜尋前先按權限過濾, 未解�
 """
 
 # 防混版標記: 必須同 app_full.VERSION 一致, Admin 頁逐模組檢查。
-MODULE_VERSION = "2027.01.02-r12"
+MODULE_VERSION = "2027.01.02-r13"
 import os
 import re
 import sqlite3

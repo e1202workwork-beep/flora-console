@@ -10,11 +10,11 @@ class R12(unittest.TestCase):
   self.assertIn('_sort_cols = _show_cols if _d == "Procurement"',self.s)
  def test_diagnostics_admin(self):
   self.assertIn('if _is_admin:\n                        st.caption(f"耗時 {_agg_ms}',self.s)
-  self.assertIn('if _is_admin:\n                    st.caption(f"耗時 {_ai_ms}',self.s)
+  self.assertIn('_admin_notes.append(f"耗時 {_ai_ms}',self.s)
   self.assertIn('if _is_admin and is_retrieval_fallback(answer)',self.s)
  def test_label_and_demo(self):
   self.assertIn('"**來源原文摘錄**" if is_retrieval_fallback(answer)',self.s)
   self.assertIn('示範唔讀真公司部門改名/設定',self.s)
   self.assertIn('st.session_state["company_package"] = _pkg_norm(None)',self.s)
-  self.assertIn('2027.01.02-r12',self.s)
+  self.assertIn('2027.01.02-r13',self.s)
 if __name__=='__main__':unittest.main()

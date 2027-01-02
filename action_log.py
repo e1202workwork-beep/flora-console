@@ -1,10 +1,12 @@
 """每個人嘅操作紀錄 (邊個 email、幾時、做咗咩)。
 
-紀錄寫入伺服器上嘅 action.log.jsonl (一行一筆 JSON)。
-注意: Streamlit Cloud 檔案系統係暫存, app restart / redeploy 之後會清空,
-唔係永久保存。要永久保存要再駁 Google Drive (經 Apps Script)。
+紀錄先寫伺服器 action.log.jsonl, 再定期合併備份去公司 Drive
+「操作紀錄」工作頁 (app 層 _flush_audit_to_drive); Drive 嗰份
+restart/redeploy 唔會清空。未 flush 嘅尾段仍只喺伺服器暫存。
 紀錄檔唔可以入 GitHub (.gitignore 已加 action.log.jsonl)。
 """
+import csv
+import io
 import json
 import os
 import re
@@ -83,3 +85,29 @@ def count_cell_changes(old_rows, new_rows):
             if old_v != new_v:
                 changes += 1
     return changes
+
+
+FIELDS = ("time", "email", "action", "detail")
+def _key(r):
+    return tuple(str(r.get(f,"")) for f in FIELDS)
+def merge_records(*groups):
+    """合併多份紀錄去重, 按時間舊->新。"""
+    seen, out = set(), []
+    for g in groups:
+        for r in g or []:
+            if not isinstance(r, dict) or not r.get("action"):
+                continue
+            rec={f:str(r.get(f,"")) for f in FIELDS}
+            if _key(rec) in seen: continue
+            seen.add(_key(rec)); out.append(rec)
+    return sorted(out, key=lambda r:(r["time"],r["email"],r["action"],r["detail"]))
+def records_to_csv(records):
+    buf=io.StringIO(); w=csv.DictWriter(buf, fieldnames=list(FIELDS)); w.writeheader()
+    for r in merge_records(records): w.writerow(r)
+    return buf.getvalue()
+def records_from_csv(text):
+    if not str(text or "").strip(): return []
+    try:
+        return merge_records(list(csv.DictReader(io.StringIO(text))))
+    except Exception:
+        return []

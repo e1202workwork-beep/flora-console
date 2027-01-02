@@ -11,6 +11,7 @@ KPI 卡、近12月趨勢、應收賬齡、Top 客戶、逾期清單、支出分�
 唔好列表/報表出 0 但剩餘金額又有數。
 """
 
+MODULE_VERSION = "2027.01.02-r13"
 REPORT_BASIS = ("口徑：開單按發票日期計發票總額；已收款按每筆收款日期；"
                 "支出按 Finance 報表日期；收款率係累計已收÷累計開單；"
                 "逾期係未付清且過付款到期日（冇到期日按開單＋30日）。")
@@ -292,3 +293,22 @@ def build_dashboard(tables, today=None):
             "alerts": alerts, "recent": recent, "payables": payables,
             "order_count": len(orders), "customer_count": len(cust),
             "avg_order": (total_invoiced / len(orders) if orders else 0)}
+
+
+_DEMO_MARK = re.compile(r"DEMO[-_]|示範|demo\d*@example\.com|\bdemo\b", re.I)
+def is_demo_row(row):
+    """DEMO/示範行: 單號 DEMO-、示範字眼、示範電郵。"""
+    return any(_DEMO_MARK.search(_s(v)) for v in (row or {}).values())
+
+def filter_demo_tables(tables, include_demo=False):
+    """總覽預設剔走 DEMO/示範行, 開 toggle 先計; 回 (tables, 剔走行數)。"""
+    if include_demo:
+        return dict(tables or {}), 0
+    out, excluded = {}, 0
+    for name, df in (tables or {}).items():
+        if df is None or not len(df):
+            out[name]=df; continue
+        keep=[not is_demo_row(r) for r in df.to_dict("records")]
+        excluded += keep.count(False)
+        out[name]=df[keep].reset_index(drop=True) if hasattr(df,"iloc") else df
+    return out, excluded
