@@ -20,7 +20,7 @@ import streamlit as st
 import importlib as _importlib
 
 # 版本標記: 每次推送必須更新 (Admin 頁顯示, 對照部署係咪新版)。
-VERSION = "2027.01.02-r7"
+VERSION = "2027.01.02-r8"
 DEPLOY_MARKER = "2027-01-01 r6: cookie bridge 改內置 html，移除 component 黃色警告"
 
 _IMP_DEGRADED = []  # ["mod.name", ...] 混版缺模組/函式清單, Admin banner 顯示
@@ -492,6 +492,7 @@ csv_download_bytes = _imp("csv_safety", "csv_download_bytes",
 unguard_df = _imp("csv_safety", "unguard_df", _stub_identity)
 cookie_from_request = _imp("browser_session", "cookie_from_request", _stub_none)
 render_cookie_bridge = _imp("browser_session", "render_cookie_bridge", _stub_none)
+render_bridge_v2 = _imp("browser_session", "render_bridge_v2", _stub_none)
 _table_column_config = _imp("table_display", "column_config", lambda *a, **k: {})
 display_df = _imp("table_display", "display_df", _stub_identity)
 ensure_columns = _imp("table_display", "ensure_columns", _stub_identity)
@@ -844,14 +845,25 @@ if "session_token" not in st.session_state:
 st.session_state.pop("pending_cookie_action", None)
 _sess_chk = (check_session(st.session_state.session_token)
              if st.session_state.get("session_token") else {"ok": False})
+import time as _time_mod
 if _sess_chk.get("ok"):
     st.session_state.email = _sess_chk["email"]
-    render_cookie_bridge("set", st.session_state.session_token,
-                         max_age=max(1, _sess_chk.get("seconds_left", 0)))
+    _exp = int(_time_mod.time()) + max(1, _sess_chk.get("seconds_left", 0))
+    # exp 要穩定唔好每 rerun 變 (變會令 component 不停 render):
+    _exp = st.session_state.setdefault("_sess_exp", _exp)
+    if render_bridge_v2("set", st.session_state.session_token, _exp) is None:
+        render_cookie_bridge("set", st.session_state.session_token,
+                             max_age=max(1, _sess_chk.get("seconds_left", 0)))
 elif st.session_state.get("blocked_cookie_token"):
-    render_cookie_bridge("clear")
+    st.session_state.pop("_sess_exp", None)
+    if render_bridge_v2("clear") is None:
+        render_cookie_bridge("clear")
 elif not st.session_state.get("session_token"):
-    _cookie_val = cookie_from_request()
+    st.session_state.pop("_sess_exp", None)
+    # r8: Cloud proxy 過濾 websocket cookie, st.context 讀唔到;
+    # v2 component 喺 app page 讀 cookie/localStorage 回傳。
+    # 首次 render 回 None (未返), component 返值觸發 rerun 先有 token。
+    _cookie_val = render_bridge_v2("read") or cookie_from_request()
     if _cookie_val:
         _chk = check_session(_cookie_val)
         if _chk.get("ok"):
@@ -859,10 +871,9 @@ elif not st.session_state.get("session_token"):
             st.session_state.email = _chk["email"]
             st.rerun()
         elif not st.session_state.get("_cleared_bad_cookie"):
-            # 過期/已撤銷/舊簽名嘅 cookie: 清走一次, 唔好每 refresh
-            # 都試。只清一次, 免得清走另一 tab 啱啱登入嘅新 cookie。
             st.session_state["_cleared_bad_cookie"] = True
-            render_cookie_bridge("clear")
+            if render_bridge_v2("clear") is None:
+                render_cookie_bridge("clear")
 
 
 ACTION_LOG_PATH = os.path.join(BASE, "action.log.jsonl")
@@ -2234,7 +2245,7 @@ if _show(1):
                              tuple(sorted(_DEPT_LABELS.items())))
                 _hits_before = agg_cache_stats().get("hit", 0)
                 _t0 = _time.perf_counter()
-                _agg_ans = answer_query_cached(q_input, _agg_data, _agg_vkey)
+                _agg_ans = answer_query_cached(q_input, _agg_data, _agg_vkey, allowed_depts=(["Sales","Marketing","Finance","Procurement","HR","Admin"] if _privileged else _real_depts))
                 _agg_hit = agg_cache_stats().get("hit", 0) > _hits_before
                 _agg_ai = False
                 if not _agg_ans:
@@ -2247,9 +2258,10 @@ if _show(1):
                         _agg_ans = _fallback(
                             q_input, _agg_data,
                             extract_fn=lambda _q: None,
-                            on_ai_failure="none")
+                            on_ai_failure="none",
+                            allowed_depts=(["Sales","Marketing","Finance","Procurement","HR","Admin"] if _privileged else _real_depts))
                     else:
-                        _agg_ans = _fallback(q_input, _agg_data)
+                        _agg_ans = _fallback(q_input, _agg_data, allowed_depts=(["Sales","Marketing","Finance","Procurement","HR","Admin"] if _privileged else _real_depts))
                     _agg_ai = bool(_agg_ans)
                 _agg_ms = int((_time.perf_counter() - _t0) * 1000)
                 _log_action("查詢計時", f"數字 {_agg_ms}ms")

@@ -5,7 +5,7 @@ API key 存放於 Streamlit Secrets（OPENROUTER_API_KEY），不寫入程式碼
 不記錄 key、問題或資料內容。"""
 
 # 防混版標記: 必須同 app_full.VERSION 一致, Admin 頁逐模組檢查。
-MODULE_VERSION = "2027.01.02-r7"
+MODULE_VERSION = "2027.01.02-r8"
 import os
 import threading
 
@@ -594,7 +594,9 @@ def rank_contexts(question, contexts, limit=8):
             continue
         seen.add(key)
         rel = _context_relevance(question, c)
-        if enum or rel > 0:
+        # r8: 單個常見二字詞命中唔算相關 (無意義問題會撈到無關段);
+        # 要 >=2 分 (檔名命中/兩個詞/同義詞組合) 先入片段。
+        if enum or rel >= 2.0:
             scored.append((-rel, i, c))
     scored.sort(key=lambda x: (x[0], x[1]))
     return [c for _r, _i, c in scored[:limit]]

@@ -20,7 +20,7 @@ OTP 登入, 唔會鎖死用戶, 唔出任何技術警告。
 import json
 from urllib.parse import unquote
 
-MODULE_VERSION = "2027.01.02-r7"
+MODULE_VERSION = "2027.01.02-r8"
 COOKIE_NAME = "alldesk_session"
 COOKIE_NAME_PARTITIONED = "alldesk_session_p"
 COOKIE_NAMES = (COOKIE_NAME, COOKIE_NAME_PARTITIONED)
@@ -99,3 +99,53 @@ def render_cookie_bridge(action="read", token=None, max_age=3600):
     except Exception:
         pass
     return None
+
+
+# ---- r8: v2 inline component bridge ----
+# Root cause r7: Streamlit Cloud proxy filters cookies from websocket
+# handshake, so st.context.cookies never sees app-set cookie (official
+# forum). components.html JS also runs in isolated iframe. V2 inline JS
+# runs in app page DOM, can read/write document.cookie+localStorage and
+# return value via setStateValue. No token in URL.
+_BRIDGE_JS = """
+export default function(component) {
+  const {data, setStateValue} = component;
+  const names = ["alldesk_session", "alldesk_session_p"];
+  function readCookie(n){var ps=document.cookie?document.cookie.split(";"):[];
+    for(var i=0;i<ps.length;i++){var p=ps[i].trim();
+      if(p.indexOf(n+"=")===0){try{return decodeURIComponent(p.substring(n.length+1));}catch(e){return p.substring(n.length+1);}}}return "";}
+  function write(v, age){
+    var secure = location.protocol==="https:" || location.hostname==="localhost";
+    var base="="+encodeURIComponent(v)+"; path=/; max-age="+age+(age===0?"; expires=Thu, 01 Jan 1970 00:00:00 GMT":"");
+    try{document.cookie="alldesk_session"+base+"; SameSite=Lax"+(secure?"; Secure":"");}catch(e){}
+    if(secure){try{document.cookie="alldesk_session_p"+base+"; SameSite=None; Secure; Partitioned";}catch(e){}}
+    try{if(v&&age>0){localStorage.setItem("alldesk_session",v);}else{localStorage.removeItem("alldesk_session");}}catch(e){}
+  }
+  var action=(data&&data.action)||"read", token=(data&&data.token)||"", exp=(data&&data.exp)||0;
+  if(action==="set"&&token){write(token, Math.max(1, Math.floor(exp-Date.now()/1000)));}
+  else if(action==="clear"){write("",0);}
+  var val=readCookie("alldesk_session")||readCookie("alldesk_session_p");
+  if(!val){try{val=localStorage.getItem("alldesk_session")||"";}catch(e){}}
+  setStateValue("token", val||"");
+}
+"""
+_bridge_component = None
+
+def render_bridge_v2(action="read", token=None, exp=0):
+    """Mount v2 bridge; returns cookie token string, '' if none, None if
+    component not yet returned / v2 unavailable (caller falls back)."""
+    global _bridge_component
+    try:
+        import streamlit as st
+        if _bridge_component is None:
+            _bridge_component = st.components.v2.component(
+                "alldesk_session_bridge", js=_BRIDGE_JS,
+                html="<span style='display:none'></span>")
+        result = _bridge_component(
+            key="alldesk_session_bridge",
+            data={"action": action, "token": token or "", "exp": int(exp or 0)},
+            on_token_change=lambda: None)
+        val = getattr(result, "token", None)
+        return val
+    except Exception:
+        return None

@@ -11,7 +11,7 @@
 """
 
 # 防混版標記: 必須同 app_full.VERSION 一致, Admin 頁逐模組檢查。
-MODULE_VERSION = "2027.01.02-r7"
+MODULE_VERSION = "2027.01.02-r8"
 import math
 import re
 import re as _re
@@ -2697,7 +2697,7 @@ def _summary_answer(q, tables, period, today, cashflow_only=False):
     return "\n".join(lines)
 
 
-def answer_query(q, tables, today=None):
+def answer_query(q, tables, today=None, allowed_depts=None):
     """tables: {表名: list[dict]}。答唔到/唔係數字問題回 None。"""
     today = today or date.today()
     tables = tables or {}
@@ -2730,10 +2730,18 @@ def answer_query(q, tables, today=None):
             tb in tables for tb in ("CRM", "Sales", "Sales棺材")):
         _missing = []  # 有邊張表就按邊張去重計, 答案標明來源
     if _missing:
+        # r8: 表未載入唔等於冇權限。allowed_depts=None (舊呼叫/測試)
+        # 按已載入表推斷權限; app 傳真權限, admin 傳全部部門。
+        # 缺表部門真係冇權先拒絕, 有權但未載入回 None 交檢索講冇資料。
         _depts = sorted({TABLE_DEPT.get(tb, tb) for tb in _missing})
-        return (f"你冇權限查閱呢條問題涉及嘅部門資料"
-                f"（{'、'.join(_depts)}），所以唔會提供數字或文件內容。"
-                "如需查閱，請聯絡管理員開通權限。")
+        _allowed = (set(allowed_depts) if allowed_depts is not None
+                    else {TABLE_DEPT.get(tb, tb) for tb in tables
+                      if tb not in ("收款紀錄", "CRM", "訂單明細")})
+        if any(d not in _allowed for d in _depts):
+            return (f"你冇權限查閱呢條問題涉及嘅部門資料"
+                    f"（{'、'.join(_depts)}），所以唔會提供數字或文件內容。"
+                    "如需查閱，請聯絡管理員開通權限。")
+        return None
     period = parse_period(q, today)
     if period == ("invalid",):
         return "日期無效：冇呢個日期，請檢查年月日再問。"
@@ -3261,7 +3269,7 @@ def _canonical_question(clean):
     return ""
 
 
-def answer_structured_query(spec, tables, today=None):
+def answer_structured_query(spec, tables, today=None, allowed_depts=None):
     """驗證 + 固定規則執行。unknown 回 None (交文件查詢);
     驗證唔過/實體唔肯定回澄清或明講搵唔到, 永遠唔答全體頂替。"""
     clean, err = validate_structured_query(spec, tables, today=today)
@@ -3272,7 +3280,7 @@ def answer_structured_query(spec, tables, today=None):
     q = _canonical_question(clean)
     if not q:
         return _CLARIFY_DEGRADE
-    ans = answer_query(q, tables, today=today)
+    ans = answer_query(q, tables, today=today, allowed_depts=allowed_depts)
     return ans if ans else _CLARIFY_DEGRADE
 
 
@@ -3316,7 +3324,7 @@ def salary_refusal(q, allowed_depts=None, privileged=False):
 
 
 def answer_query_with_ai_fallback(q, tables, today=None, extract_fn=None,
-                                  on_ai_failure="clarify"):
+                                  on_ai_failure="clarify", allowed_depts=None):
     """路二管線: 規則先答 (毫秒/零成本); 認唔出先叫 AI 抽意圖。
 
     extract_fn(question)->dict|None, 預設 llm_qa.extract_query_intent
@@ -3327,7 +3335,7 @@ def answer_query_with_ai_fallback(q, tables, today=None, extract_fn=None,
     _sens = sensitive_refusal(q)
     if _sens:
         return _sens
-    ans = answer_query(q, tables, today=today)
+    ans = answer_query(q, tables, today=today, allowed_depts=allowed_depts)
     if ans:
         return ans
     if not looks_like_numeric_query(q):
@@ -3340,7 +3348,7 @@ def answer_query_with_ai_fallback(q, tables, today=None, extract_fn=None,
         spec = None
     if not spec:
         return _CLARIFY_DEGRADE if on_ai_failure == "clarify" else None
-    ans = answer_structured_query(spec, tables, today=today)
+    ans = answer_structured_query(spec, tables, today=today, allowed_depts=allowed_depts)
     if ans is None:
         # AI 講 unknown 但問題似數字/業務題: 降級澄清, 唔好跌去
         # 文件檢索估一個數字出嚟 (答錯好過唔答)。
@@ -3364,18 +3372,18 @@ _AGG_CACHE_MAX = 512
 _AGG_CACHE_STATS = {"hit": 0, "miss": 0}
 
 
-def answer_query_cached(q, tables, version_key, today=None):
+def answer_query_cached(q, tables, version_key, today=None, allowed_depts=None):
     """answer_query 快取版。version_key 必須能代表 tables 內容版本
     (例如 tuple(sorted(表版本.items())) + 範圍); 版本唔同就重計。"""
     today = today or date.today()
-    key = (_norm(q), version_key, today.isoformat())
+    key = (_norm(q), version_key, today.isoformat(), tuple(sorted(allowed_depts)) if allowed_depts is not None else None)
     with _AGG_CACHE_LOCK:
         if key in _AGG_CACHE:
             _AGG_CACHE.move_to_end(key)
             _AGG_CACHE_STATS["hit"] += 1
             return _AGG_CACHE[key]
         _AGG_CACHE_STATS["miss"] += 1
-    ans = answer_query(q, tables, today=today)
+    ans = answer_query(q, tables, today=today, allowed_depts=allowed_depts)
     with _AGG_CACHE_LOCK:
         _AGG_CACHE[key] = ans
         _AGG_CACHE.move_to_end(key)
