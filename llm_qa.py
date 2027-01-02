@@ -5,7 +5,7 @@ API key 存放於 Streamlit Secrets（OPENROUTER_API_KEY），不寫入程式碼
 不記錄 key、問題或資料內容。"""
 
 # 防混版標記: 必須同 app_full.VERSION 一致, Admin 頁逐模組檢查。
-MODULE_VERSION = "2027.01.02-r20"
+MODULE_VERSION = "2027.01.02-r21"
 import os
 import threading
 
@@ -549,9 +549,14 @@ def strip_internal_notes(question, text):
     # r20: 內部指示句本身係要移除嘅內容, 唔係執行指示。就算冇
     # WhatsApp/folder 字眼, 呢類「成段睇先俾意見/淨靠關鍵字段落」
     # 指示備註都唔可以喺查詢結果出現。
+    # r21: 授權 Confidential/WhatsApp 說明行成行移除, 冇替代文字。
+    # 就算俾逗號/括號斬碎、冇句號、或者只剩片段都唔出。
     text = _re.sub(
         r"[^。；;\n]*(?:對話要(?:睇晒)?成段睇先俾(?:到)?意見|"
-        r"唔可以淨靠關鍵字段落|授權[^。；;\n]*全文[^。；;\n]*俾\s*AI)"
+        r"唔可以淨靠關鍵字段落|授權[^。；;\n]*全文[^。；;\n]*俾\s*AI|"
+        r"授權[^。；;\n]*(?:folder|confidential|whatsapp)|"
+        r"(?:folder|confidential|whatsapp)[^。；;\n]*授權|"
+        r"16000\s*字截斷|同時入索引|分段俾\s*AI)"
         r"[^。；;\n]*[。；;]?", "", text, flags=_re.I)
     # 引用標籤先淨化文件名, 唔好成個引用俾 banned 字眼拖走
     def _cite(m):

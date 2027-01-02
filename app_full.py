@@ -20,8 +20,8 @@ import streamlit as st
 import importlib as _importlib
 
 # 版本標記: 每次推送必須更新 (Admin 頁顯示, 對照部署係咪新版)。
-VERSION = "2027.01.02-r20"
-DEPLOY_MARKER = "2027-01-02 r20: 還原r18查詢行為, 渲染移除內部指示句"
+VERSION = "2027.01.02-r21"
+DEPLOY_MARKER = "2027-01-02 r21: 查詢結果移除授權說明行"
 
 _IMP_DEGRADED = []  # ["mod.name", ...] 混版缺模組/函式清單, Admin banner 顯示
 def _imp(mod, name, fallback):
@@ -454,17 +454,25 @@ def _clean_source_label(value):
 def _clean_query_render(text):
     """r18: 所有查詢結果渲染前最後過濾 (連快取舊答案),
     內部資料夾/WhatsApp/文字來源一律唔出。"""
+    import re as _re
+    # r21: app 層先獨立移除授權說明行 (唔靠 llm_qa 版本, 防混版漏出),
+    # 之後先交 llm_qa 過濾, 最後再行一次本地過濾。冇替代文字。
+    def _local_strip(_t):
+        return _re.sub(
+            r"[^。；;\n]*(?:對話要(?:睇晒)?成段睇先俾(?:到)?意見|"
+            r"唔可以淨靠關鍵字段落|授權[^。；;\n]*全文[^。；;\n]*俾\s*AI|"
+            r"授權[^。；;\n]*(?:folder|confidential|whatsapp)|"
+            r"(?:folder|confidential|whatsapp)[^。；;\n]*授權|"
+            r"16000\s*字截斷|同時入索引|分段俾\s*AI)"
+            r"[^。；;\n]*[。；;]?", "", str(_t or ""), flags=_re.I)
+    text = _local_strip(text)
     _fn = globals().get("strip_internal_notes")
     if _fn is not None:
         try:
-            return _fn("", str(text or ""))
+            text = _fn("", text)
         except Exception:
             pass
-    import re as _re
-    text = _re.sub(
-        r"[^。；;\n]*(?:對話要(?:睇晒)?成段睇先俾(?:到)?意見|"
-        r"唔可以淨靠關鍵字段落|授權[^。；;\n]*全文[^。；;\n]*俾\s*AI)"
-        r"[^。；;\n]*[。；;]?", "", str(text or ""), flags=_re.I)
+    text = _local_strip(text)
     out = []
     for line in str(text or "").splitlines():
         segs = _re.findall(r"[^。；;，,\n]+[。；;，,]?", line)
@@ -2588,7 +2596,10 @@ if _show(1):
         order_matches = search_orders_for_query(search_q) if _show(3) else pd.DataFrame()
         if not order_matches.empty:
             st.markdown("**訂單資料**")
-            display_df(st, order_matches, use_container_width=True)
+            display_df(st, order_matches.map(
+                lambda _v: _clean_query_render(_v)
+                if isinstance(_v, str) else _v),
+                use_container_width=True)
             for _, row in order_matches.iterrows():
                 ctx = row_to_context(row)
                 # 查詢頁唔出客戶電郵 (零容忍), 就算訂單表有都唔顯示
@@ -2632,8 +2643,11 @@ if _show(1):
                  "銀行戶口", "银行户口", "住址", "出生",
                  "whatsapp", "folder", "資料夾", "文件夾",
                  "文字來源", "訊息來源", "內部備註"))]
-            display_df(st, _m.drop(columns=_drop) if _drop else _m,
-                       use_container_width=True)
+            _shown = _m.drop(columns=_drop) if _drop else _m
+            display_df(st, _shown.map(
+                lambda _v: _clean_query_render(_v)
+                if isinstance(_v, str) else _v),
+                use_container_width=True)
         if not results and order_matches.empty and not _ws_hits:
             if _q_scope != "以上全部":
                 st.info(f"「{_scope_labels.get(_q_scope, _q_scope)}」範圍冇搵到"
