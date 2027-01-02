@@ -11,7 +11,7 @@
 """
 
 # 防混版標記: 必須同 app_full.VERSION 一致, Admin 頁逐模組檢查。
-MODULE_VERSION = "2027.01.02-r9"
+MODULE_VERSION = "2027.01.02-r10"
 import math
 import re
 import re as _re
@@ -162,7 +162,9 @@ _BARE_STOP = ("展覽", "展會", "交圖", "攤位", "合約", "合同", "訂�
               "top", "largest", "biggest", "summary", "summarize",
               "sales", "order", "invoice", "最近", "最大", "最高",
               "一張", "邊張", "邊個", "賣", "政策", "假期",
-              "policy", "邊間", "總額", "合共", "一共", "總共", "狀態",
+              "指引", "進度", "流程", "退貨", "項目",
+              "policy", "process", "project", "status", "returns",
+              "邊間", "總額", "合共", "一共", "總共", "狀態",
               "地址", "付款方式", "搞掂", "幾多張", "最慢", "拖", "爭",
               "生意", "使錢", "買過", "第二")
 
@@ -597,6 +599,12 @@ _KNOWLEDGE_TOPICS = (
     "公司地址", "本公司", "我哋公司喺邊", "我哋公司係邊",
     "付款方式", "合約條款", "政策係點", "指引係點", "流程係點",
     "點樣申請", "點申請", "申請程序",
+    # 查詢框曾經提示嘅例子 (退貨指引/項目進度) 同政策主題:
+    # 裸打呢啲字之前當客戶名答「搵唔到客戶紀錄」截走文件檢索。
+    # 有數字意圖字 (訂單/總額/幾多張) 嗰陣 override 照行數字引擎。
+    "退貨", "項目進度", "進度", "指引",
+    "order process", "project status", "return policy",
+    "returns policy", "refund policy",
 )
 # 明確數字表意圖: 有呢啲先至唔俾知識題守衛擋 (報銷總額/待批核幾多張)
 _KNOWLEDGE_NUMERIC_OVERRIDE = (

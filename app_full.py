@@ -20,8 +20,8 @@ import streamlit as st
 import importlib as _importlib
 
 # 版本標記: 每次推送必須更新 (Admin 頁顯示, 對照部署係咪新版)。
-VERSION = "2027.01.02-r9"
-DEPLOY_MARKER = "2027-01-01 r6: cookie bridge 改內置 html，移除 component 黃色警告"
+VERSION = "2027.01.02-r10"
+DEPLOY_MARKER = "2027-01-02 r10: 查詢/知識檢索同流程修復（採購批核、部分付款同步、快取失效）"
 
 _IMP_DEGRADED = []  # ["mod.name", ...] 混版缺模組/函式清單, Admin banner 顯示
 def _imp(mod, name, fallback):
@@ -84,6 +84,23 @@ def _fb_line(order):
             "Qty": _fb_num((order or {}).get("Qty")) or 1,
             "Unit Price": _fb_num((order or {}).get("Unit Price")) or amt,
             "Amt": amt}
+
+def _is_file_uploader_key(key):
+    """file_uploader 嘅 widget key: 值唔可以經 session_state assign
+    （StreamlitValueAssignmentNotAllowedError），切頁 snapshot 唔可以
+    存/還原。空 uploader 值係 None（單檔）/ []（多檔），啱啱係
+    snapshot 會存嘅簡單型別，唔剔走就會還原嗰陣爆——銷售訂單頁
+    upload_Sales / sales_att_up_* / tpl_* / ptpl_* 全部中。
+    upload_seen_/ptpl_bytes_/att_seen_ 係普通狀態，唔係 widget，保留。"""
+    k = str(key or "")
+    if k in ("ua_import_file", "org_pdf_up"):
+        return True
+    if k.startswith(("upload_seen_", "ptpl_bytes_", "att_seen_",
+                     "att_uploaded_")):
+        return False
+    return k.startswith(("upload_", "bank_top_", "attup_",
+                         "sales_att_up_", "tpl_", "ptpl_",
+                         "wf_up_", "wf_att_up_"))
 
 # 關鍵模組缺失時嘅安全後備: 唔刪單、唔覆寫金額、權限 fail-closed。
 _FALLBACKS = {
@@ -442,6 +459,7 @@ def _local_retrieval_fallback(question, contexts, lang_override=None):
     parts = ["AI 暫時未能作答，以下係檢索到嘅相關原文片段（附出處），"
              "請先參考；稍後可撳「再問一次」。"]
     seen = 0
+    _seen_texts = set()
     for c in contexts or []:
         text = str((c or {}).get("text") or "").strip()
         doc = str((c or {}).get("doc") or "來源").strip()
@@ -482,6 +500,12 @@ def _local_retrieval_fallback(question, contexts, lang_override=None):
         text = "".join(_kept).strip()
         if not text:
             continue
+        # 同一段原文以唔同 doc 名重複入嚟只出一次
+        _norm_text = _re.sub(r"[\s\W_]+", "", text.lower(),
+                             flags=_re.UNICODE)
+        if _norm_text in _seen_texts:
+            continue
+        _seen_texts.add(_norm_text)
         parts.append(f"**{doc}**\n\n{text[:800]}")
         seen += 1
         if seen >= 3:
@@ -2101,6 +2125,13 @@ _all_labels = {1: T("tab1"), 2: T("tab2"), 3: T("tab3"), 4: T("tab4"), 5: T("tab
 for _k, _v in (st.session_state.get("_widget_snapshot") or {}).items():
     # 按鈕/download/form-submit 嘅值 (bool) 唔可以 assign 入 session_state,
     # 還原咗會喺建立按鈕嗰陣爆 StreamlitValueAssignmentNotAllowedError。
+    # file_uploader 一樣唔俾 assign（空值 None/[] 都唔得）: 跳過還原，
+    # 舊 snapshot/session 已經塞咗空值入去就清走自癒，唔好每 rerun 爆。
+    if _is_file_uploader_key(_k):
+        if st.session_state.get(_k) is None or \
+                st.session_state.get(_k) == []:
+            st.session_state.pop(_k, None)
+        continue
     if isinstance(_v, bool) or str(_k).endswith("__clear"):
         continue
     if _k not in st.session_state:
@@ -3081,7 +3112,11 @@ if _show(3):
                 return False
             return _paid_date not in ("", "None", "nan")
         from pivot_tools import enrich_payment as _enrich_pay
-        _sdf = _enrich_pay(_sdf, receipts_df().to_dict("records"))
+        # 傳訂單明細: Amt 空白跟明細合計補總額，狀態以成張 invoice 計，
+        # 列表同下面詳情/明細合計同一口徑（唔好部分付款但總額空白）。
+        _sdf = _enrich_pay(_sdf, receipts_df().to_dict("records"),
+                           lines_df().to_dict("records")
+                           if _sd == "Sales" else None)
         _paid_mask = _sdf["付款狀態"] == "已付"
         _f1, _f2, _f3, _f4 = st.columns(4)
         _pf = _f1.selectbox("篩選付款狀態", ["全部", "已付", "部分付款", "未付"], key=f"payfilter_{_sd}")
@@ -3162,7 +3197,24 @@ if _show(3):
                 _pstate = _fn("payment_tools", "payment_state")
                 _rmap_fn = _fn("payment_tools", "receipts_by_invoice")
                 _rdf = receipts_df()
-                _stt = _pstate(_sdf.loc[_edit_idx].to_dict(), _rmap_fn(_rdf.to_dict("records")))
+                # 詳情金額用列表 enrich 計好嘅成張 invoice 總額
+                # （多行/明細合計），唔好淨用呢行 Amt，唔係列表
+                # 部分付款、詳情又出已付/總額空白。
+                _detail_row = _sdf.loc[_edit_idx].to_dict()
+                if _safe_num(_detail_row.get("訂單總額")):
+                    _detail_row = {**_detail_row,
+                                   "Amt": _detail_row["訂單總額"]}
+                # 累計已收喺列表只寫 invoice 第一行，撳第二行詳情
+                # 都要出成張單累計（有收款明細嗰陣 payment_state
+                # 以明細為準，呢個快取值唔會重複計）。
+                _group_cum = [_safe_num(r.get("累計已收"))
+                              for r in _sdf.to_dict("records")
+                              if _inv_no and str(r.get("Invoice No.")
+                                                 or r.get("INV NO.")
+                                                 or "").strip() == _inv_no]
+                if _group_cum and max(_group_cum):
+                    _detail_row["Paid Amount"] = f"{max(_group_cum):,.2f}"
+                _stt = _pstate(_detail_row, _rmap_fn(_rdf.to_dict("records")))
                 _m1, _m2, _m3, _m4 = st.columns(4)
                 _m1.metric("訂單金額", f"{_stt['amount']:,.2f}")
                 _m2.metric("累計已收", f"{_stt['paid']:,.2f}")
@@ -3759,14 +3811,23 @@ if _show(7):
                 st.session_state[_key] = _df_c
             if _d in ("Sales", "Sales棺材") and len(st.session_state[_key]):
                 from pivot_tools import enrich_payment as _enrich_wb
-                _enriched = _enrich_wb(st.session_state[_key],
-                                       receipts_df().to_dict("records"))
-                for _sc in ("Status", "Paid"):
-                    if _sc in st.session_state[_key].columns:
-                        st.session_state[_key][_sc] = _enriched["付款狀態"].values
+                # 傳訂單明細 + 狀態/已付金額/日期/Amt 一齊抄返列表:
+                # 以成張 invoice 計部分付款，Amt 空白跟明細合計補，
+                # 唔好列表狀態部分付款但已付金額/總額空白、詳情又另一套。
+                _enriched = _enrich_wb(
+                    st.session_state[_key],
+                    receipts_df().to_dict("records"),
+                    lines_df().to_dict("records") if _d == "Sales" else None)
+                for _sc in ("Status", "Paid", "狀態", "Paid Amount",
+                            "付款金額", "已收金額", "Paid date", "付款日期",
+                            "Amt", "總額(自動)", "總額（自動）"):
+                    if _sc in st.session_state[_key].columns \
+                            and _sc in _enriched.columns:
+                        st.session_state[_key][_sc] = _enriched[_sc].values
                 # 只保留一個付款狀態: 虛擬欄唔入儲存表, 舊欄顯示名已改付款狀態
                 st.session_state[_key] = st.session_state[_key].drop(
-                    columns=[c for c in ("付款狀態", "累計已收", "剩餘金額")
+                    columns=[c for c in ("付款狀態", "累計已收", "剩餘金額",
+                                         "訂單總額")
                              if c in st.session_state[_key].columns])
             _all_cols = list(st.session_state[_key].columns)
             if _d == "CRM":
@@ -4320,12 +4381,63 @@ if _show(7):
                                         disabled=True)
                                     continue
                             if _d in ("Sales", "Sales棺材") and _c in ("Status", "Paid"):
-                                # 付款狀態由收款累計推導, 只讀顯示一個, 唔俾人手改到不一致
+                                # 付款狀態由收款累計推導, 只讀顯示一個, 唔俾人手改到不一致。
+                                # 金額用成張 invoice 總額（多行加總/明細合計），
+                                # 唔好淨用呢行 Amt: 列表部分付款、表單出已付。
                                 _ps_form = _fn("payment_tools", "payment_state")
                                 _rm_form = _fn("payment_tools", "receipts_by_invoice")
+                                _form_row = (_edited.iloc[int(_row_idx)].to_dict()
+                                             if len(_edited) and _vmode == "修改"
+                                             else {})
+                                if _form_row:
+                                    _inv_f = str(_form_row.get("Invoice No.")
+                                                 or _form_row.get("INV NO.")
+                                                 or "").strip()
+                                    _sibs = [r for r in _edited.to_dict("records")
+                                             if _inv_f and str(
+                                                 r.get("Invoice No.")
+                                                 or r.get("INV NO.")
+                                                 or "").strip() == _inv_f] \
+                                        or [_form_row]
+                                    _oa_form = _fn("payment_tools",
+                                                   "order_amount")
+                                    _group_amt = sum(_oa_form(r) for r in _sibs)
+                                    if _d == "Sales":
+                                        _lr_form = lines_df().to_dict("records")
+                                        _txs_f = {str(r.get(TX_ID) or "").strip()
+                                                  for r in _sibs} - {""}
+                                        _blank_f = _fn("order_lines",
+                                                       "is_blank_line")
+                                        if any(isinstance(l, dict)
+                                               and not _blank_f(l) and (
+                                                   (_inv_f and str(
+                                                       l.get("Invoice No.")
+                                                       or "").strip() == _inv_f)
+                                                   or str(l.get(
+                                                       "訂單Transaction ID")
+                                                       or "").strip() in _txs_f)
+                                               for l in _lr_form):
+                                            _group_amt = _fn(
+                                                "order_lines", "lines_total")(
+                                                _fn("order_lines",
+                                                    "collect_order_lines")(
+                                                    _form_row, _lr_form,
+                                                    _sibs)[0])
+                                    _cum_f = max(
+                                        [_safe_num(r.get("Paid Amount"))
+                                         or _safe_num(r.get("付款金額"))
+                                         or _safe_num(r.get("已收金額"))
+                                         for r in _sibs] or [0])
+                                    _form_row = {
+                                        **_form_row,
+                                        "Amt": _group_amt
+                                               or _form_row.get("Amt", ""),
+                                        "Paid Amount": (
+                                            f"{_cum_f:,.2f}" if _cum_f
+                                            else _form_row.get(
+                                                "Paid Amount", ""))}
                                 _derived = _ps_form(
-                                    _edited.iloc[int(_row_idx)].to_dict()
-                                    if len(_edited) and _vmode == "修改" else {},
+                                    _form_row,
                                     _rm_form(receipts_df().to_dict("records")))["status"] \
                                     if _vmode == "修改" else "未付"
                                 _vals[_c] = _derived
@@ -4525,11 +4637,15 @@ if _show(7):
                     _group = _edited.iloc[[int(_doc_row) - 1]]
                 _rows = _group.to_dict("records")
                 if _d == "Sales":
-                    _lmap3 = _fn("order_lines", "lines_by_tx")
-                    _ol3 = _fn("order_lines", "order_lines")
+                    # 成張 invoice 明細 collect 一次先展開，唔好逐行
+                    # expand: 明細掛喺第一行、其他行又合成一行，
+                    # 其他行會重複計入總額（invoice/template 總數錯）。
+                    # collect 同詳情表單同一口徑（明細表/同單號其他行）。
+                    _collect3 = _fn("order_lines", "collect_order_lines")
                     _expand3 = _fn("order_lines", "expand_order_rows")
-                    _lmap = _lmap3(lines_df().to_dict("records"))
-                    _rows = [r for _o in _rows for r in _expand3(_o, _ol3(_o, _lmap))]
+                    _doc_lines, _doc_merged = _collect3(
+                        _sel.to_dict(), lines_df().to_dict("records"), _rows)
+                    _rows = _expand3(_sel.to_dict(), _doc_lines)
                 st.caption(f"此訂單共 {len(_rows)} 行明細（與 {_inv_key} 自動合併）"
                            if _inv_val else "未填單號，只使用已選擇的一行")
                 if _d == "Sales棺材":
@@ -5151,7 +5267,8 @@ if _show(6):
         # 張數口徑拆開講明: 銷售 + 棺材 = 總數，唔好同產品透視對唔上
         _comb_dash = _pv_combined(_dash_tables.get("Sales"),
                                   _dash_tables.get("Sales棺材"),
-                                  receipts_df().to_dict("records"))
+                                  receipts_df().to_dict("records"),
+                                  lines_df().to_dict("records"))
         if len(_comb_dash):
             _src_counts = _comb_dash["來源表"].value_counts().to_dict()
             st.caption("訂單口徑：銷售訂單 "
@@ -5247,12 +5364,15 @@ if _show(6):
                 # 銷售＋棺材統一口徑，產品透視唔再漏棺材嗰幾張
                 _df = _pv_enrich(_pv_combined(
                     load_dept_df("Sales"), load_dept_df("Sales棺材"),
-                    receipts_df().to_dict("records")))
+                    receipts_df().to_dict("records"),
+                    lines_df().to_dict("records")))
             else:
                 _df = _pv_enrich(load_dept_df(_table))
                 if _table in ("Sales", "Sales棺材"):
                     from pivot_tools import enrich_payment as _pv_pay
-                    _df = _pv_pay(_df, receipts_df().to_dict("records"))
+                    _df = _pv_pay(_df, receipts_df().to_dict("records"),
+                                  lines_df().to_dict("records")
+                                  if _table == "Sales" else None)
             st.caption(_pv_basis(_table, len(_df)))
             _cols = [c for c in _df.columns if c not in ("Transaction ID", "Attachment")]
             _numcols = _pv_numcols(_df)
@@ -6233,6 +6353,10 @@ try:
                 "_conf_indexed", "seeded_knowledge", "demo_store"):
             continue
         if _k.startswith(("dept_", "att_cache_", "attachments_", "drive_loaded_")):
+            continue
+        # file_uploader 值唔俾 assign 還原（空值 None/[] 都爆
+        # StreamlitValueAssignmentNotAllowedError），唔好 snapshot。
+        if _is_file_uploader_key(_k):
             continue
         # bool 多數係按鈕值, assign 返入 session_state 會爆
         # StreamlitValueAssignmentNotAllowedError, 唔好 snapshot。

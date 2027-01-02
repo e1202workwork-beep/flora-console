@@ -71,6 +71,22 @@ class ProcurementTableTest(unittest.TestCase):
         self.assertIsNone(event)
         self.assertTrue(callable(st.multiselect_calls[0][2]))
 
+    def test_demo_supplier_table_columns_match_canonical(self):
+        # 示範供應商/入貨表欄位要同 workflow_tools.INBOUND_COLS 完全一致
+        # (連次序), 唔准缺批核理由/批核人欄令 demo 同正式表唔同 schema。
+        import csv
+        import io
+
+        import demo_data
+        from workflow_tools import INBOUND_COLS
+        rows = list(csv.reader(io.StringIO(
+            demo_data.DEMO_WORKSHEETS["Procurement入貨"])))
+        self.assertEqual(rows[0],
+                         ["No.", "Transaction ID"] + INBOUND_COLS
+                         + ["Attachment"])
+        for row in rows[1:]:
+            self.assertEqual(len(row), len(rows[0]))
+
     def test_show_table_with_label_fn_still_uses_it(self):
         st = _FakeSt()
         df = pd.DataFrame([{"Amt": "5"}])

@@ -49,7 +49,7 @@ class VersionMarkerTest(unittest.TestCase):
         # 同 app VERSION 一致, 唔准得個別模組標記。
         import importlib
         v = _app_version()
-        self.assertEqual(v, "2027.01.02-r9")
+        self.assertEqual(v, "2027.01.02-r10")
         for name in ("order_lines", "payment_tools", "finance_tools",
                      "aggregate_tools", "workflow_tools", "workflow_ui",
                      "approval_tools", "access_settings", "company_config",
@@ -57,6 +57,20 @@ class VersionMarkerTest(unittest.TestCase):
                      "llm_qa"):
             mod = importlib.import_module(name)
             self.assertEqual(getattr(mod, "MODULE_VERSION", None), v, name)
+
+    def test_deploy_markers_sync_with_version(self):
+        # 部署標記要跟 VERSION 同一版, 唔准停喺舊 r6/r4 令人誤判未部署。
+        tree = ast.parse(APP_SRC)
+        marker = next(n.value.value for n in tree.body
+                      if isinstance(n, ast.Assign)
+                      and getattr(n.targets[0], "id", "") == "DEPLOY_MARKER")
+        self.assertIn("2027-01-02 r10", marker)
+        self.assertNotIn("r6", marker)
+        with open(os.path.join(ROOT, "requirements.txt"),
+                  encoding="utf-8") as f:
+            req = f.read()
+        self.assertIn("# r10 redeploy marker 2027-01-02", req)
+        self.assertNotIn("r4 redeploy marker", req)
 
     def test_query_pipeline_path2_wiring(self):
         # 路二: 敏感/薪金拒絕喺檢索同 AI 之前; 表按權限載入

@@ -5,7 +5,7 @@ API key 存放於 Streamlit Secrets（OPENROUTER_API_KEY），不寫入程式碼
 不記錄 key、問題或資料內容。"""
 
 # 防混版標記: 必須同 app_full.VERSION 一致, Admin 頁逐模組檢查。
-MODULE_VERSION = "2027.01.02-r9"
+MODULE_VERSION = "2027.01.02-r10"
 import os
 import threading
 
@@ -526,7 +526,8 @@ def filter_contexts_for_ai(question, contexts):
 _RELEVANCE_STOP = {"文件", "資料", "內容", "政策", "公司", "問題", "相關",
                    "有咩", "點樣", "係邊", "邊度", "幾多", "幾耐", "幾時",
                    "the", "and", "for", "what", "when", "where", "how",
-                   "is", "are", "does", "please", "list", "all"}
+                   "is", "are", "does", "please", "list", "all",
+                   "policy", "guideline", "guidelines", "company"}
 
 
 def _question_terms(question):
@@ -546,6 +547,15 @@ def _question_terms(question):
                   "查下", "俾我睇", "話我知", "要唔要", "可唔可以",
                   "係唔係", "有冇", "點樣", "幾時", "幾多", "係邊",
                   "喺邊", "點"):
+        q = q.replace(_stop, " ")
+    # 政策問句外殼唔係主題: 「公司退貨政策是什麼/乜嘢係退貨政策/
+    # 假期政策係點」主題只係退貨/假期。之前成串做 term 再拆 junk
+    # bigram (司退/貨政/策是), 覆蓋率俾外殼稀釋, 政策段落喺手冊
+    # 入面 (檔名冇主題詞) 就俾相關性閘擋走, 關鍵字查到、問句查唔到。
+    # 通用詞成詞剔走先拆字, 同 knowledge.search 嘅 _GENERIC 一致。
+    for _stop in ("是什麼", "是甚麼", "乜嘢係", "咩係", "講下", "講吓",
+                  "本公司", "我哋公司", "公司嘅", "公司", "政策", "指引",
+                  "規定", "內容", "文件", "資料", "條款"):
         q = q.replace(_stop, " ")
     terms = []
     for run in _re.findall(r"[\u4e00-\u9fff]{2,}", q):
@@ -585,8 +595,14 @@ def _value_hit(question, doc, text):
     if pat is None:
         if "退款" in q:
             pat = r"退回|全額|全额|工作天|七日|7日|refund"
-        elif "年假" in q or "大假" in q:
-            pat = r"\d+\s*(?:日|天|days)|annual leave|大假|年假"
+        elif "退貨" in q or "退货" in q or "return" in q.lower():
+            # 「退貨表格放喺茶水間」唔係退貨政策: 要有期限/運費/
+            # 退款安排呢類答案屬性先入圍。
+            pat = (r"未開封|未开封|三十日|30日|七日|7日|運費|运费|"
+                   r"全額|全额|退回|工作天|收據|收据|returns|refund")
+        elif "年假" in q or "大假" in q or "假期" in q:
+            pat = (r"\d+\s*(?:日|天|days)|annual leave|sick leave|"
+                   r"大假|年假|病假")
         elif "報銷" in q or "墊支" in q:
             pat = patterns["process"]
     if pat is None:
@@ -616,7 +632,11 @@ def _context_relevance(question, context):
         if t in text_s:
             score += 1.0
     for s in syns:
-        if s in text_s or s in doc_s:
+        # 同義詞同原詞一樣分檔名/內文計 (各半權): 英文問 returns、
+        # 中文文件檔名+內文都有退貨, 只計一次得 0.5 入唔到圍。
+        if s in doc_s:
+            score += 0.5
+        if s in text_s:
             score += 0.5
     # 淨係提過主題詞、冇答案屬性嘅段落封頂喺入圍門檻之下
     # (茶水間通告唔入公司地址/退款摘錄)。
@@ -636,8 +656,12 @@ def rank_contexts(question, contexts, limit=8):
         bool(_direct_intent(question) == "list")
     seen, scored = set(), []
     for i, c in enumerate(contexts or []):
-        key = (str(c.get("doc", "")), str(c.get("text", ""))[:200])
-        if key in seen:
+        # 同一段原文經搜尋/細檔/索引以唔同 doc 名入嚟都係重複,
+        # 唔可以靠 doc 名唔同就出兩次 (AI 失敗摘錄重複嘅主因)。
+        import re as _re2
+        key = _re2.sub(r"[\s\W_]+", "",
+                       str(c.get("text", "")).lower(), flags=_re2.UNICODE)
+        if key and key in seen:
             continue
         seen.add(key)
         rel = _context_relevance(question, c)
@@ -657,7 +681,15 @@ def rank_contexts(question, contexts, limit=8):
             syn_hit = False
         ratio = hits / len(terms) if terms else 1.0
         keep = enum or (rel >= 2.0 and ratio >= 0.5) or (
-            syn_hit and rel >= 1.0
+            # 同義詞命中 (returns->退貨/annual leave->年假) + 答案屬性:
+            # 單一同義詞喺內文得 0.5 分都要入圍, 唔係跨語言問法永遠冇答案。
+            syn_hit and rel >= 0.5
+            and _value_hit(question, str(c.get("doc", "")),
+                           str(c.get("text", "")))) or (
+            # 單一主題詞 (退貨/假期) 喺內文命中 + 有答案屬性:
+            # 政策段落喺手冊入面檔名冇主題詞, rel 得 1.0,
+            # 之前成段俾擋走。淨提主題冇屬性 (茶水間表格) 唔入。
+            bool(terms) and rel >= 1.0 and ratio >= 1.0
             and _value_hit(question, str(c.get("doc", "")),
                            str(c.get("text", ""))))
         if keep:
@@ -748,6 +780,35 @@ def build_retrieval_fallback(question, contexts, lang_override=None):
     snippets = [(str(c.get("doc", "")).strip(),
                  _excerpt_window(question, c.get("text", "")))
                 for c in contexts if str(c.get("text", "")).strip()]
+    # 摘錄去重: 同一段經搜尋 chunk/細檔全文/摘要/索引入嚟,
+    # 摘出嚟會一模一樣或者互為子集/高度重疊, 出一次就夠,
+    # 保留較長嗰份 (資料較完整)。唔同內容唔受影響。
+    import re as _re3
+    from difflib import SequenceMatcher as _SM
+
+    def _norm_excerpt(t):
+        return _re3.sub(r"[\s\W_]+", "", str(t).lower(),
+                        flags=_re3.UNICODE)
+
+    deduped = []
+    for doc, excerpt in snippets:
+        n = _norm_excerpt(excerpt)
+        dup_at = None
+        for j, (_d, _e) in enumerate(deduped):
+            m = _norm_excerpt(_e)
+            if not n or not m:
+                continue
+            if n == m or (min(len(n), len(m)) >= 40
+                          and (n in m or m in n)) or (
+                    min(len(n), len(m)) >= 40
+                    and _SM(None, n, m).ratio() >= 0.85):
+                dup_at = j
+                break
+        if dup_at is None:
+            deduped.append((doc, excerpt))
+        elif len(excerpt) > len(deduped[dup_at][1]):
+            deduped[dup_at] = (doc, excerpt)
+    snippets = deduped
     if not snippets:
         return plain_not_found(question, lang_override)
     if english:

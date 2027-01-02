@@ -199,23 +199,143 @@ def order_metrics(sales_df, casket_df, today):
             "received_3m": received_3m}
 
 
-def enrich_payment(df, receipts_rows=None):
-    """訂單表加虛擬欄: 累計已收/剩餘金額/付款狀態 (partial 自動計)。"""
+def _invoice_group_states(records, rmap, line_rows=None):
+    """逐行回傳以成張 invoice 為單位嘅付款狀態（唔係逐行 Amt）。
+
+    同一 Invoice No. 多行（舊做法一行一項）: 訂單總額 = 明細合計
+    （有訂單明細嗰陣，跟詳情 collect_order_lines 同一口徑）或各行
+    Amt 加總；累計收款係成張單嘅數，唔可以逐行同嗰行 Amt 比——
+    唔係第二行會誤出「已付」、剩餘計少、列表同詳情唔一致。
+    表頭 Amt 空白但有明細: 總額跟明細合計，唔好出空白/剩餘 0
+    但狀態「部分付款」。
+    累計已收/剩餘金額只寫 invoice 第一行（同 Paid Amount 累計
+    只寫第一行一致），逐行重複寫樞紐加總會重複計。
+    """
+    from payment_tools import clean, num as _pnum, order_amount, payment_state
+    records = list(records or [])
+    groups, order = {}, []
+    for i, r in enumerate(records):
+        inv = clean(r.get("Invoice No.")) or clean(r.get("INV NO."))
+        key = ("inv", inv) if inv else ("row", i)
+        if key not in groups:
+            groups[key] = []
+            order.append(key)
+        groups[key].append(i)
+    # 明細真源檢查: 有真明細（唔係空白佔位）先用 collect 合計做總額，
+    # 冇明細就用各行 Amt 加總（表頭 Amt 可能係總額快取，唔好俾
+    # 第一行數量×單價遮住）。
+    collect = lines_total = is_blank = None
+    if line_rows is not None:
+        try:
+            from order_lines import (collect_order_lines as collect,
+                                     is_blank_line as is_blank,
+                                     lines_total)
+        except Exception:
+            collect = lines_total = is_blank = None
+    states = [None] * len(records)
+    for key in order:
+        idxs = groups[key]
+        rows = [records[i] for i in idxs]
+        inv = key[1] if key[0] == "inv" else ""
+        row_amts = [order_amount(r) for r in rows]
+        amount = round(sum(row_amts), 2)
+        if collect is not None:
+            txs = {clean(r.get("Transaction ID")) for r in rows} - {""}
+            has_lines = any(
+                isinstance(l, dict) and not is_blank(l) and (
+                    (inv and clean(l.get("Invoice No.")) == inv)
+                    or clean(l.get("訂單Transaction ID")) in txs)
+                for l in (line_rows or []))
+            if has_lines:
+                lines, _merged = collect(rows[0], line_rows, rows)
+                amount = lines_total(lines)
+        receipts = list((rmap or {}).get(inv) or []) if inv else []
+        explicit = [round(_pnum(r.get("Paid Amount"))
+                          or _pnum(r.get("付款金額"))
+                          or _pnum(r.get("已收金額")), 2) for r in rows]
+        own_dates = [(clean(r.get("Paid date"))
+                      or clean(r.get("付款日期")))[:10] for r in rows]
+        if receipts:
+            stt = payment_state({**rows[0], "Amt": amount,
+                                 "Invoice No.": inv}, rmap)
+            paid, latest = stt["paid"], stt["latest_date"]
+            paid_txt = [f"{paid:,.2f}" if paid and j == 0 else ""
+                        for j in range(len(rows))]
+        elif max(explicit or [0]) > 0:
+            # 累計快取只寫一行（sync_order_payment 慣例）: 取最大嗰筆
+            # 做成張單累計，唔逐行加總重複計；各行原填值保留顯示。
+            paid = max(explicit)
+            latest = max([d for d, e in zip(own_dates, explicit) if e]
+                         or [""])
+            paid_txt = [f"{e:,.2f}" if e else "" for e in explicit]
+        else:
+            paid_rows = [j for j, r in enumerate(rows)
+                         if (clean(r.get("Status")) or clean(r.get("Paid"))
+                             or clean(r.get("狀態")))
+                         in ("已付", "已付款", "Paid", "paid", "Y", "y")]
+            if paid_rows:
+                paid = amount if len(paid_rows) == len(rows) else round(
+                    sum(row_amts[j] for j in paid_rows), 2)
+                latest = max([own_dates[j] for j in paid_rows] or [""])
+                paid_txt = [f"{row_amts[j]:,.2f}"
+                            if j in paid_rows and row_amts[j] else ""
+                            for j in range(len(rows))]
+            else:
+                paid, latest = 0.0, ""
+                paid_txt = [""] * len(rows)
+        if amount and paid >= amount - 0.005:
+            status = "已付"
+        elif paid > 0:
+            status = "部分付款"
+        else:
+            status = "未付"
+        remaining = round(max(amount - paid, 0.0), 2) if amount else 0.0
+        # Amt 空白回填: 數量×單價有數用嗰個；單行表頭用訂單總額；
+        # 多行得一行空白就用總額減其他行（嗰行應佔金額）。
+        blank = [j for j, a in enumerate(row_amts) if not a]
+        for j, i in enumerate(idxs):
+            fill = row_amts[j]
+            if not fill and amount:
+                if len(rows) == 1:
+                    fill = amount
+                elif len(blank) == 1:
+                    fill = round(amount - sum(row_amts), 2)
+                    fill = fill if fill > 0 else 0.0
+            states[i] = {
+                "amount": amount, "paid": paid, "remaining": remaining,
+                "status": status, "latest_date": latest,
+                "row_amount": row_amts[j], "display_amount": fill,
+                "paid_txt": paid_txt[j],
+                "date_txt": latest or own_dates[j],
+                "first": j == 0,
+            }
+    return states
+
+
+def enrich_payment(df, receipts_rows=None, line_rows=None):
+    """訂單表加虛擬欄: 訂單總額/累計已收/剩餘金額/付款狀態。
+
+    狀態以成張 invoice 計（見 _invoice_group_states），列表同
+    詳情同一口徑；line_rows 傳訂單明細嗰陣 Amt 空白都補到總額。
+    """
     if df is None or not len(df):
         return df
-    from payment_tools import payment_state, receipts_by_invoice
+    from payment_tools import receipts_by_invoice
     rmap = receipts_by_invoice(receipts_rows or [])
     out = df.copy()
-    states = [payment_state(r, rmap) for r in out.to_dict("records")]
-    out["累計已收"] = [s["paid"] for s in states]
-    out["剩餘金額"] = [s["remaining"] for s in states]
+    states = _invoice_group_states(out.to_dict("records"), rmap, line_rows)
+    out["訂單總額"] = [s["amount"] for s in states]
+    out["累計已收"] = [s["paid"] if s["first"] else 0.0 for s in states]
+    out["剩餘金額"] = [s["remaining"] if s["first"] else 0.0
+                       for s in states]
     out["付款狀態"] = [s["status"] for s in states]
-    # 列表金額唔好出 0: 表頭 Amt/總額空白或 0 但數量×單價有數，
-    # 顯示回填推導金額（真源明細/數量單價唔郁）。
+    # 列表金額唔好出空白/0: Amt/總額空白回填推導金額（明細合計/
+    # 數量×單價），有數嘅原值唔郁。
     for _amt_col in ("Amt", "總額(自動)", "總額（自動）"):
         if _amt_col in out.columns:
             out[_amt_col] = [
-                v if num(v) else (f"{s['amount']:,.2f}" if s["amount"] else v)
+                v if num(v) else (f"{s['display_amount']:,.2f}"
+                                  if s["display_amount"] else v)
                 for v, s in zip(out[_amt_col], states)]
     # 舊狀態欄唔再信舊值: 一律覆寫做推導付款狀態, 全 app 一致唔重複唔矛盾
     for _legacy in ("Status", "Paid", "狀態"):
@@ -223,27 +343,12 @@ def enrich_payment(df, receipts_rows=None):
             out[_legacy] = out["付款狀態"]
     # 已付金額/日期一齊同步推導值: 唔好狀態寫「部分付款」但
     # Paid Amount 出 0/舊數、Paid date 空白（r6 實測不一致）。
-    # 同一 invoice 多行 + 有收款明細: 累計只寫第一行（同
-    # sync_order_payment 一致），唔逐行重複計；日期每行都寫最新。
-    _seen_inv = set()
-    _paid_txt, _paid_date = [], []
-    for _r, _s in zip(out.to_dict("records"), states):
-        _inv = str(_r.get("Invoice No.") or _r.get("INV NO.")
-                            or "").strip()
-        _has_receipts = bool((rmap or {}).get(_inv)) if _inv else False
-        if _has_receipts and _inv in _seen_inv:
-            _paid_txt.append("")
-        else:
-            _paid_txt.append(f"{_s['paid']:,.2f}" if _s["paid"] else "")
-            if _has_receipts:
-                _seen_inv.add(_inv)
-        _paid_date.append(_s["latest_date"])
     for _amt_col in ("Paid Amount", "付款金額", "已收金額"):
         if _amt_col in out.columns:
-            out[_amt_col] = _paid_txt
+            out[_amt_col] = [s["paid_txt"] for s in states]
     for _date_col in ("Paid date", "付款日期"):
         if _date_col in out.columns:
-            out[_date_col] = _paid_date
+            out[_date_col] = [s["date_txt"] for s in states]
     return out
 
 
@@ -261,24 +366,27 @@ def pivot_basis(table, row_count=None):
     return f"口徑：{scope}{n}。"
 
 
-def combined_orders(sales_df, casket_df, receipts_rows=None):
+def combined_orders(sales_df, casket_df, receipts_rows=None,
+                    line_rows=None):
     """銷售＋棺材統一成一張訂單表俾樞紐用: 同一口徑計產品/客戶/
-    狀態，唔會漏棺材嗰幾張。金額 Amt/總額空白用數量×單價補。"""
+    狀態，唔會漏棺材嗰幾張。金額 Amt/總額空白用明細合計/數量×單價補；
+    狀態/累計/剩餘以成張 invoice 計，同列表 enrich_payment 一致，
+    累計/剩餘只寫第一行，樞紐加總唔重複計。"""
     import pandas as pd
-    from payment_tools import (due_date_text, order_amount, payment_state,
-                               receipts_by_invoice)
+    from payment_tools import due_date_text, receipts_by_invoice
     rmap = receipts_by_invoice(receipts_rows or [])
     rows = []
     for source, df in (("銷售訂單", sales_df), ("棺材訂單", casket_df)):
         if df is None or not len(df):
             continue
-        for r in df.to_dict("records"):
+        records = df.to_dict("records")
+        states = _invoice_group_states(
+            records, rmap, line_rows if source == "銷售訂單" else None)
+        for r, stt in zip(records, states):
             inv = _s(r.get("Invoice No.")) or _s(r.get("INV NO."))
-            amt = order_amount(r)
+            amt = stt["display_amount"]
             if not inv and not amt:
                 continue  # 空白行唔計張數
-            stt = payment_state({**r, "Amt": amt,
-                                 "Invoice No.": inv}, rmap)
             rows.append({
                 "來源表": source,
                 "客戶": _s(r.get("Customer")) or _s(r.get("客戶")),
@@ -291,8 +399,8 @@ def combined_orders(sales_df, casket_df, receipts_rows=None):
                               or _s(r.get("款式")) or _s(r.get("項目名稱"))),
                 "金額": amt,
                 "貨幣": _s(r.get("Currency")) or "HKD",
-                "累計已收": stt["paid"],
-                "剩餘金額": stt["remaining"],
+                "累計已收": stt["paid"] if stt["first"] else 0.0,
+                "剩餘金額": stt["remaining"] if stt["first"] else 0.0,
                 "付款狀態": stt["status"],
                 "付款到期日": due_date_text(r),
             })

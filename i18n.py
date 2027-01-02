@@ -40,11 +40,13 @@ STRINGS = {
               "日本語": "ログイン - Email + 6桁コード", "한국어": "로그인 - Email + 6자리 코드"},
     "admin": {"繁體中文": "Admin 設定", "简体中文": "Admin 设置", "English": "Admin Settings",
               "日本語": "Admin 設定", "한국어": "Admin 설정"},
-    "question": {"繁體中文": "輸入問題, 例如: 訂單流程、退貨指引、項目進度",
-                 "简体中文": "输入问题, 例如: 订单流程、退货指引、项目进度",
-                 "English": "Enter a question, e.g. order process, returns, project status",
-                 "日本語": "質問を入力、例: 注文フロー、返品、プロジェクト進捗",
-                 "한국어": "질문을 입력하세요, 예: 주문 절차, 반품, 프로젝트 현황"},
+    # 唔再提示例子問題: 提示咗就等於承諾查到, 但每個公司知識庫
+    # 內容唔同 (示範模式亦唔查真知識庫), 例子查唔到即係壞體驗。
+    "question": {"繁體中文": "輸入問題",
+                 "简体中文": "输入问题",
+                 "English": "Enter a question",
+                 "日本語": "質問を入力",
+                 "한국어": "질문을 입력하세요"},
     "quick_results": {"繁體中文": "**🔍 快速搜索結果**，再等等 AI 回覆更多",
                       "简体中文": "**🔍 快速搜索结果**，再等等 AI 回复更多",
                       "English": "**🔍 Quick search results** — wait for the fuller AI answer",

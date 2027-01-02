@@ -5,7 +5,7 @@ Confidential 內容有獨立 level 欄位, 搜尋前先按權限過濾, 未解�
 """
 
 # 防混版標記: 必須同 app_full.VERSION 一致, Admin 頁逐模組檢查。
-MODULE_VERSION = "2027.01.02-r9"
+MODULE_VERSION = "2027.01.02-r10"
 import os
 import re
 import sqlite3
@@ -371,7 +371,11 @@ def is_exhibition_question(question):
 _CONCEPTS = [
     ("年假", "annual leave", "大假", "有薪假", "幾多日假"),
     ("病假", "sick leave", "病假紙", "醫生紙", "醫生證明"),
-    ("假期", "leave", "holiday"), ("產假", "maternity leave"),
+    # 假期政策問句要召回年假/病假段落 (手冊入面未必寫「假期」二字)
+    ("假期", "leave", "holiday", "年假", "病假", "大假"),
+    ("產假", "maternity leave"),
+    ("項目", "project"), ("進度", "progress", "status"),
+    ("訂單", "order"),
     ("退款", "refund"), ("退貨", "returns", "return policy"),
     ("換貨", "exchange"), ("保養", "warranty"), ("維修", "repair"),
     ("報銷", "reimbursement", "expense claim", "墊支", "實報實銷",
@@ -1059,7 +1063,12 @@ def search(query, allowed_levels=("Shared",), top_n=5, db_path=DB_PATH,
             _match_terms = []
             for _t in (query_chars + simp_terms + extra_terms +
                        [w for e in extra_terms for w in e.split()] +
-                       [w for t in simp_terms for w in re.findall(r"[a-z0-9]+", t.lower())]):
+                       [w for t in simp_terms for w in re.findall(r"[a-z0-9]+", t.lower())] +
+                       # 英文問中文文件: 同義詞係中文詞 (returns->退货),
+                       # FTS simp_text 逐字空格, 成詞 MATCH 唔中, 要拆單字
+                       # 做候選 (計分仍然成詞計, 唔會放寬相關性)。
+                       [c for t in simp_terms + extra_terms
+                        for c in t if "\u4e00" <= c <= "\u9fff"]):
                 _t = str(_t).strip().lower()
                 if _t and _t not in _match_terms:
                     _match_terms.append(_t)
