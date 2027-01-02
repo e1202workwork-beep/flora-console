@@ -10,7 +10,7 @@ import math
 import re
 
 # 防混版標記: 必須同 app_full.VERSION 一致, Admin 頁逐模組檢查。
-MODULE_VERSION = "2027.01.02-r25"
+MODULE_VERSION = "2027.01.02-r26"
 from collections import defaultdict
 
 LINE_TABLE = "訂單明細"
@@ -281,6 +281,16 @@ def delete_order_audit(dept, order, deleted_lines):
     if not amt and deleted_lines:
         amt = lines_total(meaningful_lines(deleted_lines))
     cur = clean(order.get("Currency")) or "HKD"
+    _meaningful = meaningful_lines(deleted_lines or [])
+    _count = len(_meaningful) if _meaningful else len(deleted_lines or [])
     return (f"{dept} 刪除訂單 {inv}｜客戶 {cust}｜{cur} {fmt(amt)}"
-            f"｜明細 {len(deleted_lines or [])} 行"
+            f"｜明細 {_count} 行"
             f"｜Transaction ID {clean(order.get('Transaction ID'))}")
+
+
+def delete_line_count(order, line_rows=None, sibling_orders=None):
+    """刪除確認明細行數真源: 同表單載入 collect_order_lines 一致
+    (TX 明細/同 Invoice 明細/同單多行/舊單合成一行), 空白行唔計。"""
+    lines, _merged = collect_order_lines(order, line_rows or [],
+                                         sibling_orders or [])
+    return len(meaningful_lines(lines))

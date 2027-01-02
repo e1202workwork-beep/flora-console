@@ -116,7 +116,13 @@ class R24Knowledge(unittest.TestCase):
                   "有冇文件提過原訂單金額"):
             docs = [c["doc"] for c in rank_contexts(q, self.ctx)]
             self.assertEqual(docs, ["退貨指引"], q)
-            self.assertIn("7 日", build_retrieval_fallback(q, self.ctx), q)
+            # r26: 細節題只答問嗰項 (唔再每題都塞 7 日),
+            # 答案要含該題 canonical fact。
+            _fb = build_retrieval_fallback(q, self.ctx)
+            self.assertTrue(any(k in _fb for k in
+                                ("7 日", "7日", "完好", "3 個工作天",
+                                 "3個工作天", "原訂單金額", "唔可以",
+                                 "唔符合")), (q, _fb))
 
     def test_search_numeric_detail(self):
         for q in ("有冇文件提過7日", "有冇文件提過3個工作天",

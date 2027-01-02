@@ -12,8 +12,8 @@ import streamlit as st
 import importlib as _importlib
 
 # 版本標記: 每次推送必須更新 (Admin 頁顯示, 對照部署係咪新版)。
-VERSION = "2027.01.02-r25"
-DEPLOY_MARKER = "2027-01-02 r25: code/docstring唔入知識索引/摘錄"
+VERSION = "2027.01.02-r26"
+DEPLOY_MARKER = "2027-01-02 r26: structured metadata/semantic/permission/pending真源"
 
 _IMP_DEGRADED = []  # ["mod.name", ...] 混版缺模組/函式清單, Admin banner 顯示
 def _imp(mod, name, fallback):
@@ -265,7 +265,8 @@ _EXPECTED_FUNCS = {
                     "legacy_line", "order_lines", "lines_by_tx",
                     "expand_order_rows", "is_blank_line", "normalize_line",
                     "lines_total", "apply_lines_to_order", "meaningful_lines",
-                    "line_rows_for_table", "product_sales"),
+                    "line_rows_for_table", "product_sales",
+                    "delete_line_count"),
     "workflow_ui": ("render_inbound", "render_outbound", "render_onboard",
                     "render_contracts", "render_payables", "sidebar_alerts",
                     "load_sheet", "_rows"),
@@ -274,13 +275,15 @@ _EXPECTED_FUNCS = {
                        "build_alerts", "payable_rows"),
     "approval_tools": ("REQUEST_TYPES", "flow_html", "flow_text", "rules_for",
                        "eligible_approvers", "suggest_approver",
-                       "default_simulation_applicant", "simulation_notice"),
+                       "default_simulation_applicant", "simulation_notice",
+                       "pending_approvals", "validate_rejection"),
     "knowledge": ("search", "scope_options", "permission_refusal",
                   "sensitive_refusal", "entity_candidates", "needs_two_stage",
                   "is_exhibition_question", "doc_visible_to",
                   "agg_permission_ok", "scope_agg_tables",
                   "list_knowledge_entries", "entity_index", "list_answer",
-                  "is_list_question", "knowledge_gate"),
+                  "is_list_question", "knowledge_gate", "doc_permitted",
+                  "document_metadata", "semantic_scores"),
     "llm_qa": ("ask_llm", "ask_llm_stream", "build_retrieval_fallback", "canonical_document_answer",
                "is_retrieval_fallback", "parse_clarification",
                "resolve_choice_input", "strip_internal_notes",
@@ -391,6 +394,49 @@ def _self_heal_modules():
     _state.healed = _healed
     return _healed
 _HEALED_MODULES = _self_heal_modules()
+def _version_gate_mismatches():
+    """關鍵模組版本/函式同 app VERSION 唔一致清單 (stale module)。"""
+    bad = []
+    for _n in _CRITICAL_MODULES:
+        _m = _sys.modules.get(_n)
+        if _m is None:
+            try:
+                _m = _importlib.import_module(_n)
+            except Exception:
+                bad.append(_n)
+                continue
+        if str(getattr(_m, "MODULE_VERSION", "")) != VERSION or any(
+                not hasattr(_m, _f) for _f in _EXPECTED_FUNCS.get(_n, ())):
+            bad.append(_n)
+    return bad
+def _force_reload_modules(names):
+    """版本唔一致: 清 Streamlit cache + 由磁碟強制 reload, 唔用舊模組。"""
+    try:
+        st.cache_data.clear()
+    except Exception:
+        pass
+    try:
+        st.cache_resource.clear()
+    except Exception:
+        pass
+    _importlib.invalidate_caches()
+    for _n in names:
+        _old = _sys.modules.get(_n)
+        try:
+            _sys.modules.pop(_n, None)
+            _new = _importlib.import_module(_n)
+            try:
+                _new._ALLDESK_LOADED_MTIME = os.path.getmtime(_n + ".py")
+            except OSError:
+                pass
+            _MOD_CACHE.pop(_n, None)
+        except Exception:
+            if _old is not None:
+                _sys.modules[_n] = _old
+_VERSION_GATE_BLOCKED = _version_gate_mismatches()
+if _VERSION_GATE_BLOCKED:
+    _force_reload_modules(_VERSION_GATE_BLOCKED)
+    _VERSION_GATE_BLOCKED = _version_gate_mismatches()
 for _cm in _CRITICAL_MODULES:
     _m0 = _mod(_cm)
     if _m0 is not None:
@@ -1763,7 +1809,9 @@ def confidential_contexts():
             _parts = [text[i:i + 12000]
                       for i in range(0, len(text), 12000)] or [""]
             for _part in _parts:
-                contexts.append({"doc": label, "text": _part})
+                contexts.append({"doc": label, "text": _part,
+                                 "folder": folder, "source": folder,
+                                 "level": folder})
     return contexts
 
 
@@ -2336,6 +2384,13 @@ _active_page = st.radio("頁面", _visible, horizontal=True, key="active_page",
 import contextlib as _ctx
 t1 = t2 = t3 = t4 = t5 = t6 = t7 = _ctx.nullcontext()
 _show = lambda n: n == _active_page
+if _VERSION_GATE_BLOCKED:
+    # Stale module gate: 強制 reload 後版本仍唔一致就停用成個 app,
+    # 唔俾新主腳本配舊模組降級行 (數據/權限唔可以估)。
+    st.error("⚠ 系統版本不一致（" + "、".join(_VERSION_GATE_BLOCKED)
+             + "），已清除快取並重新載入模組仍未一致，暫時停用以保護數據。"
+             "請等部署完成後重新整理；如持續出現請通知管理員。")
+    st.stop()
 if _IMP_DEGRADED:
     # 缺函式唔靜默降級: 每頁頂部出警告; 管理員睇到邊啲模組/函式缺。
     if _is_admin:
@@ -2351,12 +2406,16 @@ if _show(1):
     st.subheader(T("search"))
     # 查閱索引範圍: 查詢之前先揀範圍, 只查嗰個範圍, 快啲準啲。
     # 只顯示有權限部門, 冇權限唔出現唔洩露; 展覽會/其他係文件分類。
+    # Scope 只跟部門權限: 查詢訂單/做賬頁面權限唔借入 Sales/Finance
+    # 範圍 (冇 Finance 部門權限就冇 Finance 選項同數據)。
     _scope_depts = [d for d in ("Sales", "Marketing", "Finance",
                                 "Procurement", "HR", "Admin")
-                    if _is_admin or _demo_mode() or _dept_perm(d) != "無"
-                    or (d == "Sales" and _perm("查詢訂單") != "無")
-                    or (d == "Finance" and _perm("做賬") != "無")]
-    _scope_opts = scope_options(_scope_depts)
+                    if _dept_perm(d) != "無"]
+    try:
+        _scope_opts = scope_options(
+            _scope_depts, privileged=(_is_admin or _demo_mode()))
+    except TypeError:
+        _scope_opts = scope_options(_scope_depts)
     if st.session_state.get("query_scope") not in _scope_opts:
         st.session_state["query_scope"] = "以上全部"
     _scope_labels = {d: _dl(d, T(k)) for d, k in
@@ -2530,7 +2589,10 @@ if _show(1):
                     from dashboard_tools import (filter_demo_records as _fdr,
                                                  wants_demo_query as _wdq)
                     _wants_demo = _wdq(q_input)
-                    if not _demo_mode() and not _wants_demo:
+                    _pending_q = any(k in q_input for k in (
+                        "有咩要我批", "有咩要批", "等我批", "待批准",
+                        "待批核"))
+                    if not _demo_mode() and not _wants_demo and not _pending_q:
                         _agg_data, _demo_excluded_q = _fdr(_agg_data)
                 except Exception:
                     pass
@@ -2628,35 +2690,50 @@ if _show(1):
         from concurrent.futures import ThreadPoolExecutor as _TPE
         with _TPE(max_workers=2) as _ex:
             _f_idx = _ex.submit(search_index_entries, search_q)
-            _f_res = _ex.submit(search, search_q,
-                                tuple(allowed_levels()), 20, DB_PATH,
-                                _scope_docs,
-                                None if _q_scope == "以上全部" else _q_scope)
+            _f_res = _ex.submit(
+                lambda: search(
+                    search_q, tuple(allowed_levels()), 20, DB_PATH,
+                    _scope_docs,
+                    None if _q_scope == "以上全部" else _q_scope,
+                    allowed_depts=_real_depts,
+                    privileged=_privileged,
+                    granted_folders=granted_folders()))
             index_hits = _f_idx.result()
             if _q_scope != "以上全部":
+                from knowledge import doc_in_scope as _doc_in_scope
                 index_hits = [h for h in index_hits
-                              if classify_doc(
-                                  (h["entry"].splitlines() or [""])[0])
-                              == _q_scope]
+                              if _doc_in_scope(
+                                  (h["entry"].splitlines() or [""])[0],
+                                  _q_scope, h.get("entry", ""))]
                 conf_contexts = [c for c in conf_contexts
-                                 if classify_doc(c.get("doc", ""))
-                                 == _q_scope]
+                                 if _doc_in_scope(
+                                     c.get("doc", ""), _q_scope,
+                                     c.get("text", ""),
+                                     source=c.get("folder", ""))]
             _parallel_results = _f_res.result()
         # 顯示頭 5 個, 但送去 AI 嗰陣送頭 10 個 — 答案有時喺第 8、9 段,
         # 淨係送頭 5 段 AI 就會話搵唔到 (例如「幾時交圖」嘅日期喺第 8 段)
         results = _parallel_results
         # 薪金/出糧文件只俾 Finance: 全部範圍都要過濾, 唔入顯示、
         # 唔入候選選擇、唔送 AI。索引條目同 Confidential 段落一樣。
+        from knowledge import doc_permitted as _doc_permitted
         results = [r for r in results
-                   if doc_visible_to(r.get("doc", ""), _real_depts,
-                                     privileged=_privileged)]
+                   if _doc_permitted(r.get("doc", ""), _real_depts,
+                                     privileged=_privileged,
+                                     text=r.get("text", ""),
+                                     source=r.get("level", ""),
+                                     granted_folders=granted_folders())]
         index_hits = [h for h in index_hits
-                      if doc_visible_to(
+                      if _doc_permitted(
                           (h["entry"].splitlines() or [""])[0],
-                          _real_depts, privileged=_privileged)]
+                          _real_depts, privileged=_privileged,
+                          text=h.get("entry", ""))]
         conf_contexts = [c for c in conf_contexts
-                         if doc_visible_to(c.get("doc", ""), _real_depts,
-                                           privileged=_privileged)]
+                         if _doc_permitted(c.get("doc", ""), _real_depts,
+                                           privileged=_privileged,
+                                           text=c.get("text", ""),
+                                           source=c.get("folder", ""),
+                                           granted_folders=granted_folders())]
         try:
             from perf_tools import record as _perf_rec2
             _perf_rec2("search", ms=(_time.perf_counter()-_t_q0)*1000)
@@ -2928,8 +3005,12 @@ if _show(1):
                             if not str(c.get("doc", "")).lower().endswith(
                                 (".py", ".js", ".ts", ".java", ".gs"))]
             if _q_scope != "以上全部":
+                from knowledge import doc_in_scope as _doc_in_scope2
                 contexts = [c for c in contexts
-                            if classify_doc(c.get("doc", "")) == _q_scope]
+                            if _doc_in_scope2(
+                                c.get("doc", ""), _q_scope,
+                                c.get("text", ""),
+                                source=c.get("folder") or c.get("level", ""))]
             contexts = contexts[:8]
             _resolved_ctx = st.session_state.get("qa_resolved") or {}
             if q != q_input and _resolved_ctx.get("choice"):
@@ -2966,7 +3047,7 @@ if _show(1):
                 _canon_ans = None
                 try:
                     _canon_fn = _fn("llm_qa", "canonical_document_answer")
-                    _canon_ans = _canon_fn(q, contexts)
+                    _canon_ans = _canon_fn(q, contexts, scope=_q_scope)
                 except Exception:
                     _canon_ans = None
                 if _canon_ans:
@@ -2982,7 +3063,8 @@ if _show(1):
                     if not get_api_key():
                         # 冇 key 都要俾檢索原文片段, 唔好淨係一句設定提示。
                         _ans = build_retrieval_fallback(
-                            q, contexts, lang_override=LANGUAGES.get(_lang))
+                            q, contexts, lang_override=LANGUAGES.get(_lang),
+                            scope=_q_scope)
                         _err = None
                     else:
                         # 串流: 逐段出字, 唔使等成段答案生成先見到嘢
@@ -3963,6 +4045,12 @@ if _show(7):
                 _rm1, _rm2 = st.columns([3, 1])
                 # 刪除欄下拉只列畫面見到嘅欄: 供應商表隱藏咗嘅出貨
                 # 欄位唔好喺下拉出現俾人誤刪/混淆。
+                if _d == "Procurement":
+                    _sup_map0 = {"Supplier":"供應商","供應商名稱":"供應商","Item":"項目","項目名稱":"項目","Quote":"報價","報價金額":"報價","PO No.":"採購單","採購單編號":"採購單","收貨":"收貨狀態","Delivery Date":"交貨日期","Payment Status":"付款狀態"}
+                    _sdf0 = st.session_state[_key].rename(columns={k:v for k,v in _sup_map0.items() if k in st.session_state[_key].columns and v not in st.session_state[_key].columns})
+                    for _c0 in _cols:
+                        if _c0 not in _sdf0.columns: _sdf0[_c0] = ""
+                    st.session_state[_key] = ensure_workbench(_sdf0)
                 _rm_opts = [c for c in st.session_state[_key].columns
                             if c not in MANAGED_COLS
                             and (_d != "Procurement" or c in _cols)]
@@ -4396,15 +4484,18 @@ if _show(7):
                     st.session_state.pop(f"pending_delete_{_d}", None)
                 else:
                     _del_row = st.session_state[_key].iloc[_del_match[0]].to_dict()
-                    _del_lines_n = 0
+                    _del_lines = []
                     if _d == "Sales":
-                        _del_lines_n = len([r for r in lines_df().to_dict("records")
-                                            if str(r.get("訂單Transaction ID") or "").strip()
-                                            == str(_pending_tx).strip()])
+                        _collect_del = _fn("order_lines",
+                                           "collect_order_lines")
+                        _del_lines, _merged_del = _collect_del(
+                            _del_row, lines_df().to_dict("records"),
+                            st.session_state[_key].to_dict("records"))
+                    _del_lines_n = len(_del_lines)
                     _del_label = "訂單" if _d in ("Sales", "Sales棺材") else "一行"
                     st.warning(
                         f"確認刪除呢張{_del_label}？"
-                        + _del_audit(_d, _del_row, [{}] * _del_lines_n)
+                        + _del_audit(_d, _del_row, _del_lines)
                         + "。刪除後表頭同明細一齊刪，唔可以復原。")
                     _dc1, _dc2, _dc3 = st.columns([2, 1, 1])
                     _del_confirm = _dc1.checkbox(
@@ -5002,8 +5093,22 @@ if _show(7):
                         for _rr in _rows:
                             _rr["中轉站地址"] = f"{_st_name} {_sr.get('地址','')}".strip()
                             _rr["中轉站開放時間"] = _sr.get("開放時間", "")
+                _order_doc_total = 0
+                try:
+                    _oa = _fn("payment_tools", "order_amount")
+                    if _d == "Sales" and _doc_merged:
+                        _order_doc_total = sum(
+                            _oa(_r) for _r in _group.to_dict("records"))
+                    elif _d == "Sales":
+                        _order_doc_total = _oa(_sel.to_dict())
+                    else:
+                        _order_doc_total = sum(
+                            _oa(_r) for _r in _rows)
+                except Exception:
+                    _order_doc_total = 0
                 if _d == "Sales":
-                    _inv_html, _total = service_invoice_html(_rows)
+                    _inv_html, _total = service_invoice_html(
+                        _rows, order_total=_order_doc_total or None)
                     _del_html = service_delivery_html(_rows)
                 else:
                     _inv_html, _total = casket_invoice_html(_rows)
@@ -5050,7 +5155,7 @@ if _show(7):
                                 _customer = _cr
                                 break
                     try:
-                        _xl_bytes, _tpl_total = fill_invoice_template(_tpl_bytes, _rows, _customer, _d)
+                        _xl_bytes, _tpl_total = fill_invoice_template(_tpl_bytes, _rows, _customer, _d, order_total=_order_doc_total or None)
                         _pdf_bytes = workbook_to_pdf(_xl_bytes)
                         _dc1.download_button("下載 Invoice (Excel)", data=_xl_bytes,
                                              file_name=f"invoice_{_inv_val or int(_doc_row)}.xlsx",
@@ -5076,7 +5181,7 @@ if _show(7):
                 _ptpl_bytes = st.session_state.get(f"ptpl_bytes_{_d}") or b""
                 if _ptpl_bytes:
                     try:
-                        _pxl, _ = fill_invoice_template(_ptpl_bytes, _rows, _customer if _tpl_bytes else {}, _d)
+                        _pxl, _ = fill_invoice_template(_ptpl_bytes, _rows, _customer if _tpl_bytes else {}, _d, order_total=_order_doc_total or None)
                         _dc3.download_button("下載生產訂單 (Excel)", data=_pxl, file_name=f"production_{_inv_val or int(_doc_row)}.xlsx", mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", key=f"dlpxl_{_d}")
                         st.download_button("下載生產訂單 (PDF)", data=workbook_to_pdf(_pxl), file_name=f"production_{_inv_val or int(_doc_row)}.pdf", mime="application/pdf", key=f"dlppdf_{_d}")
                     except Exception as _pe:

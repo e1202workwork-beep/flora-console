@@ -16,7 +16,7 @@ class R20(unittest.TestCase):
   for f in ("app_full.py","llm_qa.py","knowledge.py"):
    s=open(f,encoding="utf-8").read();self.assertNotIn("authorized_full",s,f)
   s=open("app_full.py",encoding="utf-8").read()
-  self.assertIn("min(len(text), 120000)",s);self.assertIn("2027.01.02-r25",s)
+  self.assertIn("min(len(text), 120000)",s);self.assertIn("2027.01.02-r26",s)
   self.assertTrue(os.path.exists("render.yaml"))
   self.assertIn("Render",open("DEPLOY.md",encoding="utf-8").read())
 if __name__=="__main__":unittest.main()

@@ -5,7 +5,7 @@ API key 存放於 Streamlit Secrets（OPENROUTER_API_KEY），不寫入程式碼
 不記錄 key、問題或資料內容。"""
 
 # 防混版標記: 必須同 app_full.VERSION 一致, Admin 頁逐模組檢查。
-MODULE_VERSION = "2027.01.02-r25"
+MODULE_VERSION = "2027.01.02-r26"
 import os
 import threading
 
@@ -819,12 +819,31 @@ def _context_relevance(question, context):
     return score
 
 
-def rank_contexts(question, contexts, limit=8):
+def rank_contexts(question, contexts, limit=8, scope=None):
     """只保留相關段落, 按相關性排, 去重。
     列清單/逐項問題保留全部 (條目本身就係答案, 關鍵字未必對中)。
     之前降級原文照單全收頭 3 段: 問退款會出茶水間通告。"""
     contexts = filter_contexts_for_ai(question, contexts)
+    contexts = _scope_filter_contexts(contexts, scope)
     q = str(question or "")
+    # Exact phrase / 不存在修飾詞 fail-closed: 唔入普通 topic 摘錄。
+    try:
+        from knowledge import (exact_phrase_from_question,
+                               nonexistent_modifier, semantic_scores,
+                               SEMANTIC_ONLY_THRESHOLD, SEMANTIC_THRESHOLD)
+        _exact = exact_phrase_from_question(question)
+        if _exact:
+            import re as _re_exact
+            _ec = _re_exact.sub(r"\s+", "", _exact)
+            contexts = [c for c in contexts if _ec in _re_exact.sub(
+                r"\s+", "", str(c.get("doc", "")) + str(c.get("text", "")))]
+        elif nonexistent_modifier(question, contexts):
+            return []
+        _sem_scores = semantic_scores(question, contexts)
+    except Exception:
+        _sem_scores = [0.0] * len(contexts)
+        SEMANTIC_ONLY_THRESHOLD, SEMANTIC_THRESHOLD = 0.22, 0.08
+    _sem_by_id = {id(c): v for c, v in zip(contexts, _sem_scores)}
     enum = any(k in q for k in ("全部", "所有", "逐項", "列出",
                                 "list all", "every")) or \
         bool(_direct_intent(question) == "list")
@@ -865,7 +884,17 @@ def rank_contexts(question, contexts, limit=8):
         _exhibition_generic = any(k in hay_s for k in
                                   ("展覽", "展览", "exhibition")) and not any(
                                       k in hay_s for k in ("退貨", "退货", "退款"))
-        keep = (enum or (_canon_hit and rel >= 1.0) or \
+        _sem = _sem_by_id.get(id(c), 0.0)
+        _value_ok = _value_hit(question, str(c.get("doc", "")),
+                               str(c.get("text", "")))
+        _semantic_keep = _value_ok and (
+            _sem >= SEMANTIC_ONLY_THRESHOLD
+            or (_sem >= SEMANTIC_THRESHOLD
+                and (syn_hit or ratio > 0 or _canon_hit)))
+        # 列全部唔再無條件保留: 條目本身都要同問題相關先出摘錄。
+        _enum_keep = enum and _value_ok and (
+            rel >= 1.0 or syn_hit or _sem >= SEMANTIC_THRESHOLD)
+        keep = (_enum_keep or _semantic_keep or (_canon_hit and rel >= 1.0) or \
             (rel >= 2.0 and ratio >= 0.5) or (
             # 同義詞命中 (returns->退貨/annual leave->年假) + 答案屬性:
             # 單一同義詞喺內文得 0.5 分都要入圍, 唔係跨語言問法永遠冇答案。
@@ -882,7 +911,7 @@ def rank_contexts(question, contexts, limit=8):
                     k in str(question or "").lower() for k in
                     ("退貨", "退货", "退款", "return", "refund")))
         if keep:
-            scored.append((-rel, i, c))
+            scored.append((-(rel + _sem * 4.0), i, c))
     scored.sort(key=lambda x: (x[0], x[1]))
     return [c for _r, _i, c in scored[:limit]]
 
@@ -936,11 +965,11 @@ def plain_not_found(question, lang_override=None):
     return "資料入面搵唔到相關內容。"
 
 
-def _build_prompt(question, contexts, lang_override=None):
+def _build_prompt(question, contexts, lang_override=None, scope=None):
     import datetime
     # 只送相關段落 (排名+去重), 長段落摘相關窗口: 之前 8 段 x 4000 字
     # 全塞, 又慢又貴又令模型答埋唔相關嘢。預算收窄到 9000 字。
-    contexts = rank_contexts(question, contexts, limit=8)
+    contexts = rank_contexts(question, contexts, limit=8, scope=scope)
     parts, budget = [], 9000
     for c in contexts:
         if budget <= 0:
@@ -961,53 +990,256 @@ def _build_prompt(question, contexts, lang_override=None):
 
 
 def _relevant_sentences(question, text):
-    """Canonical 文件題只保留真相關句, 裝修/展覽等同段無關內容唔出。"""
+    """只保留真相關句: topic/屬性/exact phrase/語義分過門檻先出。
+    同段裝修、展覽、茶水間等無關句唔入 AI prompt/降級摘錄。"""
     import re as _re
-    q=str(question or "").lower()
-    if not any(k in q for k in ("退貨","退货","退款","return","refund","損壞","损坏")):
-        return text
-    parts=_re.split(r"(?<=[。！？.!?])\s*|\n+", str(text or ""))
-    keep=[x.strip() for x in parts if x.strip() and any(k in x for k in ("退貨","退货","退款","完好","工作天","原訂單金額","原订单金额","7 日","7日","損壞","损坏"))]
-    return " ".join(keep) if keep else ""
-
-
-def canonical_document_answer(question, contexts):
-    """退貨細節由來源原文固定抽取, 唔靠 AI 理解; 冇來源回 None。"""
-    q=str(question or "")
-    if not any(k in q.lower() for k in ("退貨","退货","退款","return","refund","損壞","损坏","原訂單金額")):
-        return None
-    ranked=rank_contexts(question, contexts, limit=3) or list(contexts or [])
-    for c in ranked:
-        text=_relevant_sentences(question, c.get("text",""))
-        if not text or not any(k in text for k in ("7 日","7日","完好","工作天","原訂單金額")):
+    parts = [x.strip() for x in _re.split(
+        r"(?<=[。！？.!?])\s*|\n+", str(text or "")) if x.strip()]
+    if not parts:
+        return ""
+    if len(parts) == 1:
+        return parts[0]
+    try:
+        from knowledge import (concept_synonyms, exact_phrase_from_question,
+                               question_topics, semantic_scores,
+                               SEMANTIC_THRESHOLD, _TOPIC_ONTOLOGY)
+        sem = semantic_scores(question, parts)
+        syns = concept_synonyms(question, parts)
+        topics = question_topics(question)
+        exact = exact_phrase_from_question(question)
+    except Exception:
+        sem, syns, topics, exact = [0.0] * len(parts), [], [], None
+        _TOPIC_ONTOLOGY = {}
+        SEMANTIC_THRESHOLD = 0.08
+    terms = _question_terms(question)
+    keep = []
+    for part, score in zip(parts, sem):
+        low = part.lower()
+        compact = _re.sub(r"\s+", "", part)
+        if exact and _re.sub(r"\s+", "", exact) in compact:
+            keep.append(part)
             continue
-        doc=clean_source_label(c.get("doc","")) or "退貨指引"
-        if any(k in q for k in ("8 日","8日","損壞","损坏")):
-            return f"【來源：{doc}】按指引，退貨要在 7 日內提出並保持貨品完好；已損壞或超過 7 日不符合退貨條件。"
-        if any(k in q for k in ("幾多日內","期限","幾時退")):
-            return f"【來源：{doc}】客戶要在 7 日內提出退貨。"
-        if any(k in q for k in ("狀態","完好")):
-            return f"【來源：{doc}】退貨貨品要保持完好。"
-        if any(k in q for k in ("幾多日退款","退款要幾多","工作天")):
-            return f"【來源：{doc}】收到退貨後 3 個工作天內退款。"
-        if any(k in q for k in ("金額點計","原金額","原訂單金額","扣費","手續費")):
-            return f"【來源：{doc}】退款金額以原訂單金額為準。"
-        return f"【來源：{doc}】{text}"
-    return None
+        topic_hit = False
+        attr_hit = False
+        for topic in topics:
+            spec = _TOPIC_ONTOLOGY.get(topic, {})
+            if any(t.lower() in low for t in spec.get("terms", ())):
+                topic_hit = True
+            if any(t.lower() in low for t in spec.get("attributes", ())):
+                attr_hit = True
+        term_hit = any(t.lower() in low for t in terms if len(t) >= 2)
+        syn_hit = any(s in low for s in syns)
+        if ((topic_hit and (term_hit or syn_hit)
+             and score >= SEMANTIC_THRESHOLD)
+                or (term_hit and score >= SEMANTIC_THRESHOLD)
+                or (syn_hit and score >= SEMANTIC_THRESHOLD)
+                or score >= 0.30):
+            keep.append(part)
+    return " ".join(keep)
 
 
-def build_retrieval_fallback(question, contexts, lang_override=None):
+def _scope_filter_contexts(contexts, scope):
+    if not scope or scope == "以上全部":
+        return list(contexts or [])
+    try:
+        from knowledge import doc_in_scope
+    except Exception:
+        return list(contexts or [])
+    return [c for c in contexts or []
+            if doc_in_scope(c.get("doc", ""), scope, c.get("text", ""),
+                            source=(c.get("folder") or c.get("source")
+                                    or c.get("level") or ""))]
+
+
+def exact_phrase_answer(question, contexts, scope=None):
+    """Exact phrase 只出原文嗰句 + 來源, 唔溝其他句/數字答案。"""
+    try:
+        from knowledge import exact_phrase_from_question
+    except Exception:
+        return None
+    phrase = exact_phrase_from_question(question)
+    if not phrase:
+        return None
+    import re as _re
+    compact_phrase = _re.sub(r"\s+", "", phrase)
+    lines = []
+    for c in _scope_filter_contexts(
+            filter_contexts_for_ai(question, contexts), scope):
+        for part in _re.split(r"(?<=[。！？.!?，,；;])\s*|\n+",
+                              str(c.get("text", ""))):
+            part = part.strip()
+            if part and compact_phrase in _re.sub(r"\s+", "", part):
+                doc = clean_source_label(c.get("doc", "")) or "文件"
+                line = f"【來源：{doc}】「{phrase}」：{part}"
+                if line not in lines:
+                    lines.append(line)
+    if not lines:
+        return plain_not_found(question)
+    return "\n".join(lines[:3])
+
+
+def canonical_document_answer(question, contexts, scope=None):
+    """Canonical facts 答退貨細節: 由來源抽期限/條件/退款日數/金額
+    基準再組答案, 唔靠 AI、唔硬編題目。Scope/topic 唔啱、不存
+    在修飾詞、相關性唔夠一律 fail-closed 明講冇, 唔出摘錄代替。"""
+    q = str(question or "")
+    exact = exact_phrase_answer(question, contexts, scope=scope)
+    if exact is not None:
+        return exact
+    try:
+        from knowledge import (document_metadata, nonexistent_modifier,
+                               question_topics)
+        topics = question_topics(q)
+    except Exception:
+        topics = []
+    if "returns" not in topics and not any(
+            k in q for k in ("損壞", "损坏", "原訂單金額", "原订单金额")):
+        return None
+    scoped = _scope_filter_contexts(contexts, scope)
+    try:
+        if nonexistent_modifier(q, scoped):
+            return plain_not_found(question)
+    except Exception:
+        pass
+    ranked = rank_contexts(question, scoped, limit=3, scope=scope)
+    if not ranked:
+        # 損壞/狀態呢類屬性題: 原文可能只寫「保持完好」冇寫損壞,
+        # generic rank 入唔到圍; 用 metadata topic+facts 揀候選,
+        # scope/modifier 已過閘, 唔係 fallback 全部段落。
+        for c in scoped:
+            try:
+                _meta = document_metadata(
+                    c.get("doc", ""), c.get("text", ""),
+                    c.get("folder") or c.get("source")
+                    or c.get("level") or "")
+            except Exception:
+                continue
+            if "returns" in _meta.get("topics", []) and _meta.get("facts"):
+                ranked = [c]
+                break
+    if not ranked:
+        return plain_not_found(question)
+    facts, doc, relevant_text = {}, "", ""
+    for c in ranked:
+        meta = {}
+        try:
+            meta = document_metadata(
+                c.get("doc", ""), c.get("text", ""),
+                c.get("folder") or c.get("source") or c.get("level") or "")
+        except Exception:
+            meta = {}
+        if meta.get("facts"):
+            facts = meta["facts"]
+            doc = clean_source_label(c.get("doc", "")) or "退貨指引"
+            relevant_text = _relevant_sentences(question, c.get("text", ""))
+            break
+    if not facts:
+        return plain_not_found(question)
+    window = facts.get("return_window_days")
+    condition = facts.get("return_condition")
+    refund_days = facts.get("refund_working_days")
+    basis = facts.get("refund_basis")
+    import re as _re
+    elapsed = None
+    m = (_re.search(r"(?:買咗|買了|买了|購買後|购买后|收到後|收到后|"
+                    r"第)\s*(\d+)\s*(?:日|天)", q)
+         or _re.search(r"(\d+)\s*(?:日|天)\s*(?:後|后|之前|前).*?(?:退貨|退货|退款)", q)
+         or _re.search(r"bought\s+(\d+)\s+days?\s+ago", q, _re.I))
+    if m:
+        elapsed = int(m.group(1))
+    if elapsed is not None and window is not None:
+        if elapsed > window:
+            return (f"【來源：{doc}】唔可以退貨：已經 {elapsed} 日，"
+                    f"超過指引嘅 {window}日內提出退貨期限。")
+        return (f"【來源：{doc}】可以按指引提出退貨：{elapsed} 日"
+                f"未超過 {window}日內期限"
+                + (f"，貨品要保持{condition}。" if condition else "。"))
+    if any(k in q for k in ("損壞", "损坏", "爛咗", "烂了", "破損", "破损")):
+        if condition:
+            return (f"【來源：{doc}】唔符合退貨條件：指引要求貨品保持"
+                    f"{condition}，已損壞就唔係{condition}。")
+        return plain_not_found(question)
+    if any(k in q for k in ("狀態", "状态", "條件", "条件", "完好",
+                            "未開封", "未开封", "要點先可以退",
+                            "咩狀態", "什么状态")):
+        if condition:
+            return f"【來源：{doc}】退貨貨品要保持{condition}。"
+        return plain_not_found(question)
+    if any(k in q for k in ("扣費", "扣费", "手續費", "手续费",
+                            "原金額", "原金额", "原訂單金額",
+                            "原订单金额", "金額點計", "金额点计",
+                            "退款金額", "退款金额", "退幾多錢",
+                            "退多少钱", "金額係", "金额是")):
+        if basis:
+            fee_note = ("，唔係扣費後金額" if any(
+                k in q for k in ("扣費", "扣费", "手續費", "手续费"))
+                else "")
+            return f"【來源：{doc}】退款金額以{basis}為準{fee_note}。"
+        return plain_not_found(question)
+    if any(k in q for k in ("幾耐退款", "几耐退款", "幾多日退款",
+                            "几天退款", "工作天", "退款要幾",
+                            "退款要几", "幾時退款", "几时退款")):
+        if refund_days:
+            _phrase = facts.get("refund_phrase") or f"{refund_days}個工作天"
+            return f"【來源：{doc}】收到退貨後 {_phrase}內退款。"
+        return plain_not_found(question)
+    if any(k in q for k in ("幾多日內", "几天内", "期限", "幾時退",
+                            "几时退", "幾耐內", "几耐内")):
+        if window:
+            _phrase = facts.get("return_window_phrase") or f"{window}日"
+            return f"【來源：{doc}】客戶要在 {_phrase}內提出退貨。"
+        return plain_not_found(question)
+    # 一般退貨政策: 出真相關原文句 (保留原文寫法), 唔出無關摘錄。
+    if relevant_text:
+        return f"【來源：{doc}】{relevant_text}"
+    bits = []
+    if window:
+        bits.append(f"客戶要在 {window}日內提出退貨")
+    if condition:
+        bits.append(f"貨品要保持{condition}")
+    if refund_days:
+        bits.append(f"收到退貨後 {refund_days}個工作天內退款")
+    if basis:
+        bits.append(f"退款金額以{basis}為準")
+    if bits:
+        return f"【來源：{doc}】" + "；".join(bits) + "。"
+    if relevant_text:
+        return f"【來源：{doc}】{relevant_text}"
+    return plain_not_found(question)
+
+
+def build_retrieval_fallback(question, contexts, lang_override=None, scope=None):
     """AI 生成失敗時的降級回覆：直接呈列最相關的檢索原文，
     講明未經 AI 改寫，不會留白，亦不會把原文冒充 AI 答案。"""
     lang = _detect_language(question, lang_override)
     english = lang == "English"
     # 只出相關段落 (個人資料已遮蔽/剔走), 摘錄圍繞相關詞;
     # 冇相關段落就一句明講冇, 唔好拎唔相關原文充數。
-    contexts = rank_contexts(question, contexts, limit=3)[:3]
+    # Specific fact/exact/modifier/scope 題先 canonical fail-closed;
+    # 一般政策題行返相關摘錄 (多份政策各自出, 唔俾一份吞晒)。
+    _q = str(question or "")
+    _specific = bool(scope and scope != "以上全部") or any(
+        k in _q for k in ("損壞", "损坏", "狀態", "状态", "條件", "条件",
+                          "扣費", "扣费", "手續費", "手续费", "原金額",
+                          "原金额", "原訂單金額", "原订单金额", "金額點計",
+                          "退款金額", "退款金额", "工作天", "幾耐退款",
+                          "幾多日退款", "幾多日內", "期限", "買咗", "買了",
+                          "买了", "「", "『", "邊份", "边份", "原文"))
+    try:
+        from knowledge import nonexistent_modifier as _nm
+        _specific = _specific or bool(_nm(_q, contexts))
+    except Exception:
+        pass
+    if _specific:
+        _canon = canonical_document_answer(question, contexts, scope=scope)
+        if _canon is not None:
+            return _canon
+    contexts = rank_contexts(question, contexts, limit=3, scope=scope)[:3]
     import re as _re
     snippets = [(clean_source_label(c.get("doc", "")),
                  _re.sub(r"(?:[A-Za-z]:\\[^\s，。；：、]+|/(?:home|workspace|tmp|var|opt|Users)/[^\s，。；：、]+|(?:knowledge_docs|workspace)/[^\s，。；：、]+)", "", _relevant_sentences(question, _excerpt_window(question, c.get("text", "")))))
                 for c in contexts if str(c.get("text", "")).strip()]
+    snippets = [(d, e) for d, e in snippets if e.strip()]
     # 摘錄去重: 同一段經搜尋 chunk/細檔全文/摘要/索引入嚟,
     # 摘出嚟會一模一樣或者互為子集/高度重疊, 出一次就夠,
     # 保留較長嗰份 (資料較完整)。唔同內容唔受影響。

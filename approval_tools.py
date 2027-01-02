@@ -4,7 +4,7 @@
 基本批核所有版本; 流程圖+模擬 Growth; 自訂門檻/委派 Pro。"""
 
 # 防混版標記: 必須同 app_full.VERSION 一致, Admin 頁逐模組檢查。
-MODULE_VERSION = "2027.01.02-r25"
+MODULE_VERSION = "2027.01.02-r26"
 import copy
 
 
@@ -423,3 +423,121 @@ def withdraw_request(store, rid, applicant):
             r["status"] = "已撤回"
             return store, ""
     return store, "搵唔到申請或唔係你嘅申請"
+
+
+# ---- r26 待批核單一真源 ----
+# Query「有咩要我批」、採購待批計數、之後 dashboard/digest 都用呢度,
+# 唔再各處複製狀態判斷 (之前兩處邏輯唔同, 數就唔一致)。
+def _first(row, keys):
+    for k in keys:
+        v = str((row or {}).get(k) or "").strip()
+        if v and v not in ("nan", "NaT", "None"):
+            return v
+    return ""
+
+
+def _is_demo_row(row):
+    import re as _re
+    hay = " ".join(str(v or "") for v in (row or {}).values())
+    return bool(_re.search(r"DEMO[-_]|示範|示范|demo[^\s]*@example\.com|\bdemo\b",
+                           hay, _re.I))
+
+
+def is_pending_approval_status(status, boss=""):
+    """狀態係咪待批核 (單一判斷): 已批/已完成/待付款/待收貨唔算;
+    空狀態+空批核 = 未批 (新申請預設待批)。"""
+    st, bs = str(status or ""), str(boss or "")
+    both = st + bs
+    if any(k in st for k in ("已完成", "已拒絕", "已拒绝", "已取消",
+                             "已付款", "不批核")):
+        return False
+    if any(k in st for k in ("待付款", "待收貨", "待收货", "待出貨",
+                             "待出货", "備貨", "备货", "待落PO",
+                             "待Supplier", "待改單", "待改单")):
+        return False
+    if any(k in both for k in ("待", "等", "未批", "審批中", "审批中",
+                               "批核中")) and any(
+            k in both for k in ("批核", "批准", "確認", "确认", "審批",
+                                "审批")):
+        return True
+    if any(k in st for k in ("已批核", "已批准")):
+        return False
+    if bs in ("已批核", "已批准"):
+        return False
+    return not st.strip() and not bs.strip()
+
+
+def pending_approvals(tables):
+    """回 {items, counts:{申請,採購}, total}。申請=HR入職+Admin合約+
+    通用申請; 採購=Procurement入貨。兩類永遠有 count (0 都出),
+    demo 行標 demo=True 俾答案標明 DEMO, 唔靜默溝入真數。"""
+    tables = tables or {}
+    items = []
+    for r in tables.get("Procurement入貨") or []:
+        if not _first(r, ("申請編號", "項目", "供應商", "Supplier")):
+            continue
+        status = _first(r, ("流程狀態", "狀態"))
+        boss = _first(r, ("老闆批核", "老闆Approval", "部門Head批核",
+                          "Head批核", "老闆付款批核"))
+        derived = ""
+        try:
+            from workflow_tools import inbound_status
+            derived = inbound_status(r)
+        except Exception:
+            derived = ""
+        # 衍生狀態係採購流程真源: 待老闆/Head批核先算待批,
+        # 待落PO/待收貨/待付款唔算等批。
+        if derived:
+            pending = derived.startswith("待") and "批核" in derived
+            status = derived
+        else:
+            pending = is_pending_approval_status(status, boss)
+        if pending:
+            items.append({
+                "category": "採購", "label": "採購申請",
+                "ref": _first(r, ("申請編號", "項目")),
+                "who": _first(r, ("供應商", "Supplier")),
+                "amount": _num(_first(r, ("申請金額", "Invoice金額",
+                                          "應付金額"))),
+                "status": status or boss or "待批核",
+                "demo": _is_demo_row(r), "row": r})
+    for r in tables.get("HR入職") or []:
+        status = _first(r, ("流程狀態", "狀態", "批核狀態"))
+        if _first(r, ("員工姓名", "姓名")) and status and \
+                is_pending_approval_status(status):
+            items.append({
+                "category": "申請", "label": "入職申請",
+                "ref": _first(r, ("員工姓名", "姓名")), "who": "",
+                "amount": 0.0, "status": status,
+                "demo": _is_demo_row(r), "row": r})
+    for r in tables.get("Admin合約") or []:
+        status = _first(r, ("流程狀態", "狀態", "批核狀態", "老闆批核"))
+        if _first(r, ("合約編號", "事項/合約名稱")) and status and \
+                is_pending_approval_status(status):
+            items.append({
+                "category": "申請", "label": "合約申請",
+                "ref": _first(r, ("合約編號", "事項/合約名稱")),
+                "who": "", "amount": _num(_first(
+                    r, ("應付金額", "Quotation金額"))),
+                "status": status, "demo": _is_demo_row(r), "row": r})
+    for r in tables.get("_approval_requests") or []:
+        status = _first(r, ("status", "狀態", "流程狀態"))
+        if is_pending_approval_status(status or "待批核"):
+            items.append({
+                "category": "申請",
+                "label": _first(r, ("type", "申請類型")) or "申請",
+                "ref": _first(r, ("id", "申請編號", "title", "事項")),
+                "who": _first(r, ("applicant", "申請人")),
+                "amount": _num(_first(r, ("amount", "申請金額"))),
+                "status": status or "待批核",
+                "demo": _is_demo_row(r), "row": r})
+    counts = {"申請": sum(1 for i in items if i["category"] == "申請"),
+              "採購": sum(1 for i in items if i["category"] == "採購")}
+    return {"items": items, "counts": counts, "total": len(items)}
+
+
+def validate_rejection(reason):
+    """不批核理由必填 (單一驗證): 回錯誤訊息或空字串。"""
+    if not str(reason or "").strip():
+        return "請填寫不批核理由，申請人先知點改再交。未不批核，仲喺呢頁。"
+    return ""

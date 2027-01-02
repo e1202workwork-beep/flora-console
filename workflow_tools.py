@@ -15,7 +15,7 @@ Eric 2026-12-30 定案：
 """
 
 # 防混版標記: 必須同 app_full.VERSION 一致, Admin 頁逐模組檢查。
-MODULE_VERSION = "2027.01.02-r25"
+MODULE_VERSION = "2027.01.02-r26"
 import datetime
 
 DEPARTMENTS = ["Sales", "Marketing", "Finance", "Procurement", "HR", "Admin"]
@@ -407,3 +407,40 @@ def build_alerts(inbound, onboard, contracts, my_depts, admin=False,
                     "Admin", "admin_page", "合約管理", "Admin合約", r))
         add(f"🔔 待老闆批核：{len(items)} 筆（撳入去批核）", items)
     return groups
+
+
+# ---- r26 供應商表欄位真源 ----
+SUPPLIER_COLS = ["供應商", "項目", "報價", "採購單", "收貨狀態",
+                 "交貨日期", "付款狀態"]
+SUPPLIER_ALIASES = {"Supplier": "供應商", "供應商名稱": "供應商",
+                    "Item": "項目", "項目名稱": "項目", "Quote": "報價",
+                    "報價金額": "報價", "PO No.": "採購單",
+                    "採購單編號": "採購單", "收貨": "收貨狀態",
+                    "Delivery Date": "交貨日期",
+                    "Payment Status": "付款狀態"}
+
+
+def normalize_supplier_columns(columns):
+    """供應商欄別名 -> 標準欄, 再補齊可見欄。刪除欄下拉同顯示表
+    用同一結果, 唔會下拉得「項目」但畫面見到成排欄。"""
+    out = []
+    for c in columns or []:
+        name = SUPPLIER_ALIASES.get(str(c), str(c))
+        if name not in out:
+            out.append(name)
+    for c in SUPPLIER_COLS:
+        if c not in out:
+            out.append(c)
+    return out
+
+
+def delete_column_options(columns, dept, visible_cols=None,
+                          managed_cols=()):
+    """刪除欄下拉選項 = 畫面可見欄 (供應商先正規化別名)。"""
+    cols = list(columns or [])
+    if dept == "Procurement":
+        cols = normalize_supplier_columns(cols)
+        visible = list(visible_cols or SUPPLIER_COLS)
+        return [c for c in visible if c in cols
+                and c not in set(managed_cols or ())]
+    return [c for c in cols if c not in set(managed_cols or ())]

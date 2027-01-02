@@ -11,7 +11,7 @@
 """
 
 # 防混版標記: 必須同 app_full.VERSION 一致, Admin 頁逐模組檢查。
-MODULE_VERSION = "2027.01.02-r25"
+MODULE_VERSION = "2027.01.02-r26"
 import math
 import re
 import re as _re
@@ -245,7 +245,8 @@ def _colloquial_kind(s):
     if _has(s, ("逾期事項", "過期事項", "逾期工作", "逾期任務",
                 "有咩逾期事項", "邊啲事項逾期")):
         return "overdue_tasks"
-    if s.strip(" ？?。") in ("overdue", "past due") or _has(s, ("overdue清單", "overdue訂單", "overdue單")):
+    if ("overdue" in s or "past due" in s or "逾期" in s) and not _has(
+            s, ("最耐", "拖")):
         return "overdue_orders"
     if _has(s, ("上個月入咗", "上個月入左", "上月入咗", "上個月收咗", "上個月收到幾多")):
         return "last_month_received"
@@ -306,11 +307,15 @@ def _colloquial_kind(s):
                                   "收入最多", "入賬最多", "進賬最多",
                                   "回款最多")):
         return "best_month"
-    if _has(s, ("爭最多", "欠最多", "爭我哋最多", "未付最高嘅客",
+    if (_has(s, ("爭最多", "欠最多", "爭我哋最多", "未付最高嘅客",
                 "未付最多嘅客", "邊個客未付最高", "邊間公司未付最高",
-                "爭水最勁", "欠水最勁", "爭得最勁")) \
+                "爭水最勁", "欠水最勁", "爭得最勁", "欠款最高",
+                "欠款最多", "未付最多", "未付最高", "欠我最多",
+                "爭我最多", "邊個欠", "邊間欠", "邊個爭", "邊間爭")) \
             or (_has(s, ("邊個", "邊間", "邊位")) and _has(
-                s, ("爭", "欠")) and _has(s, ("最多", "最勁"))):
+                s, ("爭", "欠", "未付", "欠款")) and _has(
+                s, ("最多", "最勁", "最高")))) and not _has(
+            s, ("邊張", "邊單", "最大一張", "最高一張")):
         return "owes_most"
     if _rank_n(s):
         return "rank_n"
@@ -1353,6 +1358,12 @@ def needed_tables(q):
     if sensitive_refusal(q):
         return []  # app 先出拒絕句, 唔載表唔檢索
     _s0 = _norm(q)
+    try:
+        from knowledge import exact_phrase_from_question as _exact_q
+        if _exact_q(q):
+            return []  # exact phrase 係文件原文題, 唔入數字引擎
+    except Exception:
+        pass
     if _is_knowledge_question(_s0):
         return []  # 文件/政策題, 唔載數字表
     if _has(_s0, ("公司地址", "付款方式", "點樣付款")) and not _has(
@@ -1714,18 +1725,23 @@ def _single_order_answer(q, tables, period, today, recent=False):
             "由訂單表直接計算，唔經 AI。）")
 
 
-def _customer_ranking_answer(q, tables, period, today, kind, rank=None):
+def _customer_ranking_answer(q, tables, period, today, kind, rank=None, mode_override=None):
     """客戶排名: kind=count 按訂單張數, amount 按開單金額 (未付/收入
     講明就跟嗰個模式)。第一/邊個買最多只答第一 (同分列晒),
     淨講排名就列全表。"""
     s = _norm(q)
-    mode = _order_mode(s)
+    # 結構化 metric: 欠款排名明確用未付, 唔靠喺問題後面加字推斷,
+    # 唔俾開單金額排名搶走 (邊個欠我最多錢 != 邊個買最多)。
+    mode = mode_override or _order_mode(s)
+    if mode_override is None and _has(s, ("欠", "爭", "欠款")) and _has(
+            s, ("最多", "最高", "最勁")):
+        mode = "outstanding"
     if mode in ("turnover", "received") and not _has(
             s, ("收入", "已收", "收款", "回款")):
         mode = "invoiced"
     items, _fb = _order_items(q, tables, mode, period, today)
     label = {"invoiced": "開單金額", "received": "已收款",
-             "outstanding": "未付金額", "overdue": "逾期未付",
+             "outstanding": "欠款（未付金額）", "overdue": "逾期未付",
              "settled": "已付清金額", "partial": "部分付款仲欠"}.get(
                  mode, "開單金額")
     if not items:
@@ -1995,7 +2011,10 @@ def _orders_answer_mode(q, tables, mode, period, today, metric, group):
              "overdue": "未付而且過咗付款到期日（冇到期日紀錄按開單後 30 日計）"}[mode]
     note = "棺材單冇付款日期紀錄嗰陣按發票日期計。" if fallback else ""
     if not items:
-        return f"{head}共 0 張，金額 {_fmt(_cur or 'HKD', 0)}（訂單表入面冇紀錄）。（{basis}。{note}）"
+        _empty_note = ("冇符合呢個口徑嘅訂單" if mode in
+                       ("outstanding", "overdue", "partial", "settled")
+                       else "訂單表入面冇紀錄")
+        return f"{head}共 0 張，金額 {_fmt(_cur or 'HKD', 0)}（{_empty_note}）。（{basis}。{note}）"
     _wants_list = _has(s, ("邊間", "邊個", "邊啲", "邊張", "邊單", "邊幾",
                            "邊位", "列出", "list", "哪家", "哪些", "哪個",
                            "which", "who", "有邊"))
@@ -2720,14 +2739,15 @@ def _colloquial_answer(kind, q, tables, period, today):
                                    "max", "month")
     if kind == "owes_most":
         return _customer_ranking_answer(
-            q + "未付", tables, period, today, "amount")
+            q, tables, period, today, "amount",
+            mode_override="outstanding")
     if kind == "rank_n":
         _kind = "count" if _has(_norm(q), ("張數", "最多單", "訂單數量")) \
             else "amount"
         return _customer_ranking_answer(q, tables, period, today, _kind,
                                         rank=_rank_n(_norm(q)))
     if kind == "overdue_orders":
-        return _orders_answer_mode(q + "邊啲單", tables, "overdue", period, today, "total", None)
+        return _orders_answer_mode("逾期訂單邊啲單", tables, "overdue", period, today, "total", None)
     if kind == "last_month_received":
         return _orders_answer_mode(q, tables, "received", period, today, "total", None)
     if kind == "outstanding_total":
@@ -2744,61 +2764,22 @@ def _colloquial_answer(kind, q, tables, period, today):
                                    period, today, "total", None)
         return "要追嘅單（逾期優先，其次全部未付）：\n" + _od + "\n" + _out
     if kind == "pending_approval":
-        _items = []
-        for _r in tables.get("Procurement入貨") or []:
-            if not _s(_first(_r, ("申請編號", "項目", "供應商"))):
-                continue
-            _st = _s(_first(_r, ("流程狀態", "狀態")))
-            _boss = _s(_first(_r, ("老闆批核", "老闆Approval",
-                                   "部門Head批核", "Head批核",
-                                   "老闆付款批核")))
-            try:
-                from workflow_tools import inbound_status as _inbound_status
-                _derived = _inbound_status(_r)
-                if _derived.startswith("待") and "批核" in _derived:
-                    _st = _derived
-            except Exception:
-                pass
-            if _has(_st, ("已完成", "已拒絕", "已取消")):
-                continue
-            if _has(_st, ("已批核", "已批准")) and not _has(
-                    _st, ("待", "等", "未批")):
-                continue
-            if _has(_st, ("待付款", "待收貨", "待出貨", "備貨")):
-                continue
-            if _boss in ("已批核", "已批准") and not (
-                    _has(_st, ("待", "等", "未批")) and _has(
-                        _st, ("批核", "批准", "確認", "審批"))):
-                continue
-            if (not _st and not _boss) or (
-                    _has(_st + _boss, ("待", "等", "未批", "審批中", "批核中"))
-                    and _has(_st + _boss, ("批核", "批准", "確認", "審批"))):
-                _items.append(("採購申請", _s(_first(
-                    _r, ("申請編號", "項目"))),
-                    _s(_first(_r, ("供應商", "Supplier"))),
-                    _num(_first(_r, ("申請金額", "Invoice金額", "應付金額"))),
-                    _st or _boss or "待批核"))
-        for _r in tables.get("HR入職") or []:
-            _st = _s(_first(_r, ("流程狀態", "狀態", "批核狀態")))
-            if _s(_r.get("員工姓名")) and _has(
-                    _st, ("待", "等", "未批", "審批中", "批核中")):
-                _items.append(("入職申請", _s(_r.get("員工姓名")), "", 0, _st))
-        for _r in tables.get("Admin合約") or []:
-            _st = _s(_first(_r, ("流程狀態", "狀態", "批核狀態",
-                                 "老闆批核")))
-            if _s(_first(_r, ("合約編號", "事項/合約名稱"))) and _has(
-                    _st, ("待", "等", "未批", "審批中", "批核中")):
-                _items.append(("合約", _s(_first(
-                    _r, ("合約編號", "事項/合約名稱"))), "",
-                    _num(_first(_r, ("應付金額", "Quotation金額"))), _st))
+        from approval_tools import pending_approvals as _pending
+        _res = _pending(tables)
+        _counts, _items = _res["counts"], _res["items"]
+        _head = (f"待批准申請共 {_res['total']} 筆：申請待批准 "
+                 f"{_counts['申請']} 筆、採購待批准 {_counts['採購']} 筆。")
         if not _items:
-            return "待批准申請共 0 筆，冇嘢等你批。"
-        _lines = [f"待批准申請共 {len(_items)} 筆："]
-        for _cat, _ref, _who, _amt, _st in _items:
-            _lines.append(f"- {_cat} {_ref}"
-                          + (f"（{_who}）" if _who else "")
-                          + (f"，{_fmt('HKD', _amt)}" if _amt else "")
-                          + f"，狀態 {_st}")
+            return _head + "冇嘢等你批。"
+        _lines = [_head]
+        for _it in _items:
+            _lines.append(
+                f"- {_it['label']} {_it['ref']}"
+                + ("（DEMO）" if _it.get("demo") else "")
+                + (f"（{_it['who']}）" if _it.get("who") else "")
+                + (f"，{_fmt('HKD', _it['amount'])}"
+                   if _it.get("amount") else "")
+                + f"，狀態 {_it['status']}")
         return "\n".join(_lines)
     if kind == "overdue_tasks":
         _tasks = []
@@ -3074,29 +3055,8 @@ def _answer_query_impl(q, tables, today=None, allowed_depts=None):
             it[3], ("申請編號", "項目", "供應商", "Supplier")))]
         if _has(s, ("待批", "待批准", "等批", "未批核", "待批核")):
             def _is_pending_proc(r):
-                _st = _s(_first(r, ("流程狀態", "狀態")))
-                _boss = _s(_first(r, ("老闆批核", "老闆Approval",
-                                      "部門Head批核", "Head批核",
-                                      "老闆付款批核")))
-                if _has(_st, ("已批核", "已批准", "已完成", "已拒絕",
-                              "已取消", "已付款")):
-                    return False
-                if _has(_st, ("待", "等", "未批")) and _has(
-                        _st, ("批核", "批准", "確認", "審批")):
-                    return True
-                if _has(_st, ("待付款", "待收貨", "待出貨", "備貨")):
-                    return False
-                try:
-                    from workflow_tools import inbound_status as _ibs
-                    _der = _ibs(r)
-                    if _der.startswith("待") and "批核" in _der:
-                        return True
-                except Exception:
-                    pass
-                if _boss in ("已批核", "已批准"):
-                    return False
-                return (not _st and not _boss) or _has(
-                    _st + _boss, ("待", "等", "未批", "審批中", "批核中"))
+                from approval_tools import pending_approvals as _pend
+                return bool(_pend({"Procurement入貨": [r]})["items"])
             _pend_items = [it for it in items if _is_pending_proc(it[3])]
             _plines = [f"待批採購申請共 {len(_pend_items)} 張，"
                        f"申請金額合共 "

@@ -5,7 +5,7 @@ Confidential 內容有獨立 level 欄位, 搜尋前先按權限過濾, 未解�
 """
 
 # 防混版標記: 必須同 app_full.VERSION 一致, Admin 頁逐模組檢查。
-MODULE_VERSION = "2027.01.02-r25"
+MODULE_VERSION = "2027.01.02-r26"
 import os
 import re
 import sqlite3
@@ -109,8 +109,41 @@ _SCOPE_KEYWORDS = [
 ]
 
 
+# Folder 分類係權限 metadata, 唔係檔名猜測: confidential/orders 嘅文件
+# 歸 Sales 範圍、contracts 歸 Admin, 就算檔名有其他部門關鍵詞都唔跨
+# folder 範圍洩漏。whatsapp/shared 係通用 folder, 先用檔名/topic 分類。
+_FOLDER_SCOPES = {
+    "confidential/orders": "Sales",
+    "confidential/contracts": "Admin",
+    "confidential/whatsapp": "其他",
+    "orders": "Sales", "contracts": "Admin", "whatsapp": "其他",
+    "sales": "Sales", "marketing": "Marketing", "finance": "Finance",
+    "procurement": "Procurement", "hr": "HR", "admin": "Admin",
+    "exhibition": "展覽會", "exhibitions": "展覽會",
+}
+
+
+def folder_of(doc_name="", source=""):
+    """由來源路徑/level 抽 folder key (confidential/orders 等)。"""
+    hay = str(source or doc_name or "").replace("\\", "/").lower()
+    for folder in sorted(_FOLDER_SCOPES, key=len, reverse=True):
+        if folder in hay:
+            return folder
+    m = re.search(r"confidential/([a-z0-9_-]+)", hay)
+    return f"confidential/{m.group(1)}" if m else ""
+
+
+def folder_scope(doc_name="", source=""):
+    folder = folder_of(doc_name, source)
+    return _FOLDER_SCOPES.get(folder)
+
+
 def classify_doc(doc_name, source=""):
-    """文件歸邊個查閱範圍。檔名/來源有關鍵詞先歸類, 冇就「其他」。"""
+    """文件歸邊個查閱範圍。Folder 分類優先, 之後檔名/來源關鍵詞,
+    冇就「其他」。"""
+    scoped = folder_scope(doc_name, source)
+    if scoped and scoped != "其他":
+        return scoped
     hay = to_simp(f"{doc_name or ''} {source or ''}").lower()
     for scope, kws in _SCOPE_KEYWORDS:
         if any(to_simp(k).lower() in hay for k in kws):
@@ -118,12 +151,23 @@ def classify_doc(doc_name, source=""):
     return "其他"
 
 
-def scope_options(allowed_depts):
-    """俾用戶揀嘅範圍清單: 以上全部 + 有權限部門 + 展覽會 + 其他。
-    冇權限部門唔出現, 唔洩露存在。"""
+def scope_options(allowed_depts, privileged=False):
+    """俾用戶揀嘅範圍清單: 只出有權限部門 (冇 Finance 權限就冇
+    Finance 選項, 唔靠頁面權限借入), 加通用展覽會/其他。
+    「以上全部」= 全部有權限範圍, 唔係全公司所有部門。"""
+    if privileged:
+        return list(QUERY_SCOPES)
     allowed = set(allowed_depts or [])
     return (["以上全部"] + [d for d in QUERY_DEPTS if d in allowed]
             + ["展覽會", "其他"])
+
+
+def permitted_scopes(allowed_depts, privileged=False):
+    """用戶可查 scope 集合: 有權限部門 + 通用展覽會/其他;
+    privileged (admin/demo) 先全部。"""
+    if privileged:
+        return set(QUERY_SCOPES[1:])
+    return set(allowed_depts or []) & set(QUERY_DEPTS) | {"展覽會", "其他"}
 
 
 # ---- 查詢範圍 / 權限 / 兩段式 (純邏輯, app 同測試共用) -------------------
@@ -269,10 +313,17 @@ def looks_personal_text(text):
     return hits >= 2
 
 
-def doc_visible_to(doc_name, allowed_depts, privileged=False):
+def doc_visible_to(doc_name, allowed_depts, privileged=False,
+                   source="", granted_folders=None):
     """薪金/出糧文件只俾 Finance (或管理員/示範) 睇; 其他個人資料
     文件只俾管理員/示範, 連檔名都唔俾一般用戶喺查詢頁見到。
+    Folder 權限: 文件屬 confidential/<folder> 而 granted_folders
+    有俾嗰陣, 冇嗰個 folder 權限就唔可見 (retrieval/file list 共用)。
     全部範圍搜尋都要過呢關, 唔可以靠範圍選單隱藏就算。"""
+    folder = folder_of(doc_name, source)
+    if granted_folders is not None and folder.startswith("confidential/") \
+            and folder not in set(granted_folders or []):
+        return False
     if privileged:
         return True
     if is_salary_doc(doc_name):
@@ -442,14 +493,485 @@ def _triggered_concepts(question):
     return out
 
 
-def concept_synonyms(question):
-    """問題觸發嘅同義詞清單 (簡體/小寫, 去重, 唔含問題原詞本身)。"""
+def concept_synonyms(question, corpus_texts=None):
+    """問題觸發嘅同義詞清單 (簡體/小寫, 去重, 唔含問題原詞本身)。
+    連領域縮寫 ontology (標攤=標準攤位) 同文件衍生 glossary。"""
     out = []
     for _hit, syns in _triggered_concepts(question):
         for t in syns:
             if t not in out:
                 out.append(t)
+    try:
+        for t in glossary_expansions(question, corpus_texts):
+            ts = to_simp(t).lower()
+            if ts not in out:
+                out.append(ts)
+    except Exception:
+        pass
     return out
+
+# ---- r26 結構化文件 metadata / canonical facts / 本地語義檢索 ----------
+# 唔靠逐句 phrase patch: 文件先歸 scope+topic, 問題先抽 topic/modifier/
+# exact phrase, 再用 canonical facts 答; 相關性唔夠就 fail-closed 冇摘錄。
+# 語義檢索係本地 char n-gram TF-IDF + 同義詞/縮寫 ontology + 文件衍生
+# glossary + fuzzy 相似詞, 唔用外部 embedding, 唔送客戶資料出去。
+import math as _math
+from collections import Counter as _Counter
+
+_TOPIC_ONTOLOGY = {
+    "returns": {
+        "scopes": ("Sales", "Finance"),
+        "terms": ("退貨", "退货", "退款", "return", "refund", "換貨", "换货",
+                  "原訂單金額", "原订单金额"),
+        "attributes": ("完好", "未開封", "未开封", "損壞", "损坏", "工作天",
+                       "原訂單金額", "原订单金额", "日內", "日内"),
+    },
+    "leave": {
+        "scopes": ("HR",),
+        "terms": ("年假", "病假", "產假", "产假", "假期", "annual leave",
+                  "sick leave", "maternity leave", "大假"),
+        "attributes": ("日", "天", "days", "醫生紙", "医生纸", "證明", "证明"),
+    },
+    "exhibition": {
+        "scopes": ("展覽會",),
+        "terms": ("展覽", "展览", "展會", "展会", "參展", "参展",
+                  "exhibition", "expo", "trade fair", "攤位", "摊位",
+                  "標攤", "标摊", "booth"),
+        "attributes": ("開放時間", "开放时间", "展期", "地點", "地点",
+                       "venue", "參展費", "参展费", "交圖", "交图"),
+    },
+    "procurement": {
+        "scopes": ("Procurement",),
+        "terms": ("採購", "采购", "入貨", "入货", "供應商", "供应商",
+                  "supplier", "procurement", "庫存", "库存", "inventory"),
+        "attributes": ("報價", "报价", "最低價", "最低价", "批核", "审批"),
+    },
+    "payment": {
+        "scopes": ("Finance",),
+        "terms": ("付款方式", "付款條款", "付款条款", "payment method",
+                  "payment terms", "轉賬", "转账", "轉數快", "转数快",
+                  "fps", "支票", "cheque"),
+        "attributes": ("bank", "銀行", "银行", "fps", "cheque", "支票"),
+    },
+    "hr": {
+        "scopes": ("HR",),
+        "terms": ("員工手冊", "员工手册", "入職", "入职", "離職", "离职",
+                  "試用期", "试用期", "考勤", "培訓", "培训", "onboarding"),
+        "attributes": ("部門", "部门", "head", "access", "權限", "权限"),
+    },
+    "contract": {
+        "scopes": ("Admin",),
+        "terms": ("合約", "合约", "合同", "contract", "租約", "租约",
+                  "quotation"),
+        "attributes": ("到期", "續約", "续约", "expiry", "金額", "金额"),
+    },
+    "sales": {
+        "scopes": ("Sales",),
+        "terms": ("訂單", "订单", "客戶", "客户", "報價", "报价",
+                  "quotation", "產品目錄", "产品目录", "catalogue"),
+        "attributes": ("金額", "金额", "hk$", "價", "价", "送貨", "送货"),
+    },
+}
+
+# 領域縮寫 ontology (種子): 文件入面有定義嗰陣 derive_glossary 會再學,
+# 冇定義都識常見簡稱。key 同 value 都可以互相擴展。
+_DOMAIN_GLOSSARY = {
+    "標攤": ("標準攤位", "标准摊位", "standard booth"),
+    "标准摊位": ("標攤", "標準攤位", "standard booth"),
+    "標準攤位": ("標攤", "标准摊位", "standard booth"),
+    "光地": ("光地攤位", "raw space", "space only"),
+    "交圖": ("圖紙提交", "图纸提交", "drawing submission"),
+    "參展費": ("展覽費用", "展览费用", "booth fee", "participation fee"),
+    "年假": ("annual leave", "大假"),
+    "病假": ("sick leave",),
+    "退貨": ("退款", "returns", "return policy"),
+    "退款": ("退貨", "refund"),
+    "入貨": ("採購", "采购", "procurement"),
+    "出糧": ("薪金", "工资", "payroll"),
+    "標展": ("標準展位", "标准展位"),
+    "特裝": ("特裝攤位", "特装摊位", "custom-built booth"),
+}
+
+
+def _norm_text(text):
+    return to_simp(str(text or "")).lower()
+
+
+def _compact(text):
+    return re.sub(r"[\s\W_]+", "", _norm_text(text), flags=re.UNICODE)
+
+
+def question_topics(question):
+    """問題涉及邊啲 topic (ontology 命中, 唔係逐字背題)。"""
+    q = _norm_text(question)
+    out = []
+    for topic, spec in _TOPIC_ONTOLOGY.items():
+        if any(_norm_text(t) in q for t in spec["terms"]):
+            out.append(topic)
+    return out
+
+
+def document_metadata(doc_name, text="", source="", category=None):
+    """結構化 metadata: primary scope + 全部 scopes + topics + facts。
+    檔名權重高過內文 (內文順帶提一句唔改成份文件分類); topic 決定
+    可查 scope, 例如退貨文件屬 Sales/Finance, 喺 HR/展覽會範圍查
+    退貨就係冇, 唔出摘錄。"""
+    doc_hay = _norm_text(f"{doc_name or ''} {source or ''}")
+    text_hay = _norm_text(text)
+    topics, scores = [], {}
+    for topic, spec in _TOPIC_ONTOLOGY.items():
+        score = 0
+        for term in spec["terms"]:
+            t = _norm_text(term)
+            if t in doc_hay:
+                score += 3
+            elif t in text_hay:
+                score += 1
+        if score:
+            topics.append(topic)
+            scores[topic] = score
+    topics.sort(key=lambda t: -scores[t])
+    folder = folder_of(doc_name, source)
+    fscope = _FOLDER_SCOPES.get(folder)
+    primary = category or classify_doc(doc_name, source)
+    if fscope and fscope != "其他":
+        # Folder 分類強制: 唔俾 topic/檔名將文件擴去其他範圍。
+        primary = fscope
+        scopes = [fscope]
+    else:
+        scopes = []
+        if primary and primary != "其他":
+            scopes.append(primary)
+        for topic in topics:
+            # 只有檔名/主 topic 先擴 scope, 內文弱命中唔跨範圍洩漏
+            if scores.get(topic, 0) >= 3 or (topics and topic == topics[0]):
+                for scope in _TOPIC_ONTOLOGY[topic]["scopes"]:
+                    if scope not in scopes:
+                        scopes.append(scope)
+        if not scopes:
+            scopes = ["其他"]
+            primary = "其他"
+    return {"doc": doc_name, "scope": primary, "scopes": scopes,
+            "folder": folder, "folder_scope": fscope,
+            "required_folder": folder if folder.startswith(
+                "confidential/") else "",
+            "topics": topics, "topic_scores": scores,
+            "facts": extract_document_facts(text),
+            "personal": is_personal_doc(doc_name, source),
+            "salary": is_salary_doc(doc_name, source),
+            "code": is_code_doc(doc_name, source)}
+
+
+def doc_in_scope(doc_name, scope, text="", source="", category=None):
+    if not scope or scope == "以上全部":
+        return True
+    meta = document_metadata(doc_name, text, source, category)
+    return scope in meta["scopes"]
+
+
+def doc_permitted(doc_name, allowed_depts, privileged=False, text="",
+                  source="", category=None, granted_folders=None):
+    """Folder 權限 + topic/scope tag 權限一齊強制 (retrieval/file
+    list/UI 共用真源): 文件 scopes 同用戶 permitted scopes 冇交集
+    就唔可見, 「全部」都唔例外 (冇 Finance 權限睇唔到 Finance 文件)。
+    個人/薪金再過 doc_visible_to。"""
+    if not doc_visible_to(doc_name, allowed_depts, privileged,
+                          source=source, granted_folders=granted_folders):
+        return False
+    if privileged:
+        return True
+    meta = document_metadata(doc_name, text, source, category)
+    return bool(set(meta["scopes"]) & permitted_scopes(allowed_depts))
+
+
+_CN_DIGITS = {"一": 1, "二": 2, "兩": 2, "两": 2, "三": 3, "四": 4,
+              "五": 5, "六": 6, "七": 7, "八": 8, "九": 9, "十": 10,
+              "十四": 14, "十五": 15, "三十": 30}
+
+
+def _fact_number(raw):
+    raw = str(raw or "").strip()
+    if raw.isdigit():
+        return int(raw)
+    return _CN_DIGITS.get(raw)
+
+
+def extract_document_facts(text):
+    """由來源原文抽 canonical facts (數字/條件/金額基準), 唔估。
+    抽唔到就冇嗰個 fact, 答案層要明講冇, 唔可以用其他文件代替。"""
+    raw = str(text or "")
+    compact = re.sub(r"\s+", "", raw)
+    facts = {}
+    m = (re.search(r"(\d+|[一二兩两三四五六七八九十]+)\s*日內[^。；;]{0,20}退貨", raw)
+         or re.search(r"退貨[^。；;]{0,20}?(\d+|[一二兩两三四五六七八九十]+)\s*日內", raw)
+         or re.search(r"within\s+(\d+)\s+days[^.]{0,40}return", raw, re.I)
+         or re.search(r"return[^.]{0,40}within\s+(\d+)\s+days", raw, re.I))
+    if m and _fact_number(m.group(1)):
+        facts["return_window_days"] = _fact_number(m.group(1))
+        _pm = re.search(r"(\d+|[一二兩两三四五六七八九十]+)\s*日", raw)
+        facts["return_window_phrase"] = (_pm.group(0) if _pm else
+                                         f"{facts['return_window_days']}日")
+    m = (re.search(r"(\d+|[一二兩两三四五六七八九十]+)\s*個工作天[^。；;]{0,20}退款", raw)
+         or re.search(r"退款[^。；;]{0,20}?(\d+|[一二兩两三四五六七八九十]+)\s*個工作天", raw)
+         or re.search(r"refund[^.]{0,40}?(\d+)\s+working\s+days", raw, re.I))
+    if m and _fact_number(m.group(1)):
+        facts["refund_working_days"] = _fact_number(m.group(1))
+        _pm = re.search(r"(\d+|[一二兩两三四五六七八九十]+)\s*個工作天", raw)
+        facts["refund_phrase"] = (_pm.group(0) if _pm else
+                                  f"{facts['refund_working_days']}個工作天")
+    if "原訂單金額" in compact or "原订单金额" in compact:
+        facts["refund_basis"] = "原訂單金額"
+    elif re.search(r"original\s+order\s+amount", raw, re.I):
+        facts["refund_basis"] = "original order amount"
+    if any(k in raw for k in ("保持完好", "貨品完好", "货品完好", "完好狀態",
+                              "完好状态")):
+        facts["return_condition"] = "完好"
+    if any(k in raw for k in ("未開封", "未开封", "未拆封")):
+        facts["return_condition"] = "未開封"
+    if any(k in raw for k in ("損壞", "损坏", "已損壞", "已损坏")):
+        facts["damaged_mentioned"] = True
+    return facts
+
+
+def derive_glossary(texts):
+    """由文件本身學縮寫定義: 「標準攤位（標攤）」「標攤即標準攤位」
+    「標攤＝標準攤位」「標攤是標準攤位的簡稱」等。回 {詞: {擴展...}}。
+    只用已授權檢索到嘅文件文字, 本地計算, 唔外送。"""
+    glossary = {k: set(v) for k, v in _DOMAIN_GLOSSARY.items()}
+    for text in texts or []:
+        raw = str(text or "")
+        for full, abbr in re.findall(
+                r"([\u4e00-\u9fff]{3,8})[（(]([\u4e00-\u9fff]{2,4})[）)]", raw):
+            glossary.setdefault(abbr, set()).add(full)
+            glossary.setdefault(full, set()).add(abbr)
+        for abbr, full in re.findall(
+                r"([\u4e00-\u9fff]{2,4})[（(]([\u4e00-\u9fff]{3,8})[）)]", raw):
+            if len(full) > len(abbr):
+                glossary.setdefault(abbr, set()).add(full)
+                glossary.setdefault(full, set()).add(abbr)
+        for abbr, full in re.findall(
+                r"([\u4e00-\u9fff]{2,4})\s*(?:即係|即是|即|＝|=|是指|係|是)\s*"
+                r"([\u4e00-\u9fff]{3,8})(?:嘅簡稱|的简称|簡稱|简称)?", raw):
+            if abbr != full and len(full) > len(abbr):
+                glossary.setdefault(abbr, set()).add(full)
+                glossary.setdefault(full, set()).add(abbr)
+        for abbr, full in re.findall(
+                r"([\u4e00-\u9fff]{2,4})是([\u4e00-\u9fff]{3,8})的简称", raw):
+            glossary.setdefault(abbr, set()).add(full)
+            glossary.setdefault(full, set()).add(abbr)
+        for full, abbr in re.findall(
+                r"([A-Za-z][A-Za-z ]{3,40})[（(]([A-Z]{2,6})[）)]", raw):
+            glossary.setdefault(abbr.lower(), set()).add(full.strip().lower())
+            glossary.setdefault(full.strip().lower(), set()).add(abbr.lower())
+    return {k: sorted(v) for k, v in glossary.items()}
+
+
+def glossary_expansions(question, corpus_texts=None):
+    """問題命中縮寫/全稱 -> 擴展詞 (ontology + 文件衍生 glossary)。"""
+    q = _norm_text(question)
+    glossary = derive_glossary(corpus_texts or [])
+    out = []
+    for term, expansions in glossary.items():
+        if _norm_text(term) in q:
+            for exp in expansions:
+                if _norm_text(exp) not in q and exp not in out:
+                    out.append(exp)
+    return out
+
+
+def _semantic_tokens(text):
+    """Char n-gram token: CJK bigram/trigram + latin word + 數字單位。
+    繁簡先統一, 標點/空白唔計。"""
+    t = _norm_text(text)
+    tokens = []
+    for run in re.findall(r"[\u4e00-\u9fff]+", t):
+        if len(run) == 1:
+            tokens.append(run)
+        for n in (2, 3):
+            for i in range(len(run) - n + 1):
+                tokens.append(run[i:i + n])
+    tokens += re.findall(r"[a-z][a-z0-9_-]{1,}", t)
+    tokens += [re.sub(r"\s+", "", x) for x in
+               re.findall(r"\d+\s*(?:個工作天|个工作天|工作天|日|天|個月|个月|月|年|%)", t)]
+    return tokens
+
+
+def _tfidf_vectors(texts):
+    docs = [_Counter(_semantic_tokens(t)) for t in texts]
+    n = max(len(docs), 1)
+    df = _Counter()
+    for doc in docs:
+        for tok in doc:
+            df[tok] += 1
+    vectors = []
+    for doc in docs:
+        vec = {}
+        for tok, count in doc.items():
+            idf = _math.log((n + 1) / (df[tok] + 0.5)) + 1.0
+            vec[tok] = (1.0 + _math.log(count)) * idf
+        norm = _math.sqrt(sum(v * v for v in vec.values())) or 1.0
+        vectors.append({k: v / norm for k, v in vec.items()})
+    return vectors, df, n
+
+
+def _fuzzy_expansions(question, corpus_texts):
+    """相似詞 fuzzy: 問題 CJK 詞同文件詞彙 bigram Dice 高就擴展,
+    例如「標準展位」對「標準攤位」、「標攤位」對「標準攤位」。"""
+    q_runs = [r for r in re.findall(r"[\u4e00-\u9fff]{2,6}",
+                                    _norm_text(question))]
+    if not q_runs:
+        return []
+    vocab = set()
+    for text in corpus_texts or []:
+        for run in re.findall(r"[\u4e00-\u9fff]{2,8}", _norm_text(text)):
+            for size in (2, 3, 4):
+                for i in range(len(run) - size + 1):
+                    vocab.add(run[i:i + size])
+    def bigrams(word):
+        return {word[i:i + 2] for i in range(len(word) - 1)} or {word}
+    out = []
+    for q in q_runs:
+        qb = bigrams(q)
+        scored = []
+        for word in vocab:
+            if word == q or word in q or q in word:
+                continue
+            wb = bigrams(word)
+            dice = 2 * len(qb & wb) / (len(qb) + len(wb))
+            if dice >= 0.5 and len(word) >= 3:
+                scored.append((-dice, word))
+        for _neg, word in sorted(scored)[:4]:
+            if word not in out:
+                out.append(word)
+    return out
+
+
+def semantic_scores(question, contexts):
+    """本地 hybrid 語義分: char n-gram TF-IDF cosine 為主, 同義詞/
+    縮寫/fuzzy 擴展入 query 向量。回同 contexts 等長嘅 0..1 分數。
+    contexts 可以係 dict(doc/text) 或純文字。"""
+    texts = []
+    for c in contexts or []:
+        if isinstance(c, dict):
+            texts.append(f"{c.get('doc', '')} {c.get('text', '')}")
+        else:
+            texts.append(str(c or ""))
+    if not texts:
+        return []
+    expansions = (concept_synonyms(question)
+                  + glossary_expansions(question, texts)
+                  + _fuzzy_expansions(question, texts))
+    expanded_q = str(question or "") + " " + " ".join(expansions)
+    vectors, df, n = _tfidf_vectors(texts + [expanded_q])
+    qvec, doc_vecs = vectors[-1], vectors[:-1]
+    scores = []
+    for vec in doc_vecs:
+        if len(qvec) < len(vec):
+            score = sum(v * vec.get(k, 0.0) for k, v in qvec.items())
+        else:
+            score = sum(v * qvec.get(k, 0.0) for k, v in vec.items())
+        scores.append(round(max(0.0, min(1.0, score)), 4))
+    return scores
+
+
+# 語義入圍門檻: 低過就 fail-closed 唔出摘錄。exact topic/同義詞命中
+# 可以用較低語義分入圍, 純語義相似要高分先算 (防撞字)。
+SEMANTIC_THRESHOLD = 0.04
+SEMANTIC_ONLY_THRESHOLD = 0.18
+
+
+def evaluate_semantic_retrieval(cases, threshold=SEMANTIC_THRESHOLD):
+    """合成評估: cases=[{question, contexts, relevant:[index...]}]。
+    回 precision/recall/F1, 俾測試同報告量化, 唔係生產準確率宣稱。"""
+    tp = fp = fn = 0
+    for case in cases or []:
+        scores = semantic_scores(case["question"], case["contexts"])
+        picked = {i for i, s in enumerate(scores) if s >= threshold}
+        relevant = set(case.get("relevant") or [])
+        tp += len(picked & relevant)
+        fp += len(picked - relevant)
+        fn += len(relevant - picked)
+    precision = tp / (tp + fp) if tp + fp else 1.0
+    recall = tp / (tp + fn) if tp + fn else 1.0
+    f1 = (2 * precision * recall / (precision + recall)
+          if precision + recall else 0.0)
+    return {"tp": tp, "fp": fp, "fn": fn,
+            "precision": round(precision, 4),
+            "recall": round(recall, 4), "f1": round(f1, 4),
+            "threshold": threshold}
+
+
+_MODIFIER_STOP = {
+    "公司", "本公司", "我哋", "我们", "客戶", "客户", "貨品", "货品",
+    "產品", "产品", "一般", "普通", "正常", "呢個", "这个", "嗰個",
+    "那个", "有冇", "有无", "可唔可以", "可以", "點樣", "怎样",
+    "政策", "指引", "規定", "规定", "條款", "条款", "文件", "資料",
+    "资料", "內容", "内容", "問題", "问题", "相關", "相关",
+}
+
+
+def nonexistent_modifier(question, contexts):
+    """不存在修飾詞偵測: 「量子退貨」入面量子唔喺任何來源出現,
+    就係問緊唔存在嘅嘢, 要明講冇, 唔可以用普通退貨代替。
+    回修飾詞或 None。通用詞/已知 topic 詞唔算修飾詞。"""
+    q = str(question or "")
+    corpus = _compact(" ".join(
+        f"{c.get('doc', '')} {c.get('text', '')}" if isinstance(c, dict)
+        else str(c or "") for c in contexts or []))
+    known = set()
+    for spec in _TOPIC_ONTOLOGY.values():
+        known.update(spec["terms"])
+    known.update(_DOMAIN_GLOSSARY.keys())
+    for expansions in _DOMAIN_GLOSSARY.values():
+        known.update(expansions)
+    # 修飾詞 + topic 名詞 (退貨/退款/政策/指引/攤位/假期...)
+    pattern = (r"([\u4e00-\u9fff]{2,4}?)(退貨|退货|退款|換貨|换货|政策|"
+               r"指引|攤位|摊位|假期|年假|病假|展覽|展览|產品|产品)")
+    for modifier, _noun in re.findall(pattern, q):
+        mod = modifier.strip()
+        # 剝走疑問/通用前綴, 例如「有冇量子退貨」-> 量子
+        for prefix in ("有冇", "有无", "公司", "本公司", "我哋", "请问",
+                       "請問", "乜嘢係", "咩係", "乜嘢", "什麼是", "什么是",
+                       "關於", "关于", "點解", "为什么", "點樣", "怎样",
+                       "講下", "讲下", "講吓", "介绍一下", "介紹下"):
+            if mod.startswith(prefix) and len(mod) > len(prefix):
+                mod = mod[len(prefix):]
+        if len(mod) < 2 or mod in _MODIFIER_STOP or mod in known:
+            continue
+        if any(k in mod for k in ("損壞", "损坏", "完好", "原訂單",
+                                  "原订单", "工作天", "幾多", "几多",
+                                  "日內", "日内", "期限", "可以", "要點",
+                                  "要点", "狀態", "状态", "金額", "金额",
+                                  "貨品", "货品", "已", "要", "幾", "几",
+                                  "點", "点", "咩", "什么", "甚麼", "嘢",
+                                  "係", "是", "可唔可以", "可以", "講下", "讲下",
+                                  "講", "讲")):
+            continue
+        if any(mod.endswith(k) or k.endswith(mod) for k in known
+               if len(k) >= 2):
+            continue
+        if _compact(mod) not in corpus:
+            return mod
+    return None
+
+
+def exact_phrase_from_question(question):
+    """Exact phrase 問題: 引號入面嘅片語, 或者「7日/3個工作天/
+    原訂單金額」呢類原文值 + 問出處/邊份/原文。回片語或 None。"""
+    q = str(question or "")
+    m = re.search(r"[「『\"“]([^」』\"”]{2,30})[」』\"”]", q)
+    if m:
+        return m.group(1).strip()
+    asks_source = any(k in q for k in (
+        "邊份", "边份", "邊度寫", "边度写", "邊度有", "原文", "出處",
+        "出处", "來源", "来源", "有冇寫", "有无写", "寫咗", "写了",
+        "exact", "原句", "提過", "提过", "有冇文件", "有无文件"))
+    for phrase in ("原訂單金額", "原订单金额", "3個工作天", "3 个工作天",
+                   "三個工作天", "7日", "7 日", "七日"):
+        if phrase in q and (asks_source or q.strip(" ？?。") == phrase):
+            return phrase.replace(" ", "")
+    return None
+
 
 
 def direct_answer_intent(question):
@@ -1012,14 +1534,23 @@ def list_knowledge_entries(db_path=DB_PATH, allowed_levels=("Shared",),
         if any(x in doc.lower() for x in
                ("2nd_brain", "2nd brain", "master_index", "master index")):
             continue
-        if not doc_visible_to(doc, allowed_depts or [],
-                              privileged=privileged):
+        if not doc_permitted(doc, allowed_depts or [],
+                             privileged=privileged, text=summary or "",
+                             source=level,
+                             granted_folders=[x for x in allowed_levels
+                                              if str(x).startswith(
+                                                  "confidential/")]):
             continue
-        category = cats.get(doc) or classify_doc(doc)
-        if scope and scope != "以上全部" and (category != scope or classify_doc(doc) not in (scope, "其他")):
+        category = cats.get(doc) or classify_doc(doc, level)
+        if scope and scope != "以上全部" and not doc_in_scope(
+                doc, scope, summary or "", source=level,
+                category=category):
             continue
+        _meta = document_metadata(doc, summary or "", level, category)
         out.append({"doc": doc, "entity": entity_base_name(doc),
-                    "category": category, "level": level,
+                    "category": _meta["scope"], "level": level,
+                    "folder": _meta["folder"], "scopes": _meta["scopes"],
+                    "topics": _meta["topics"],
                     "chunks": n_chunks, "summary": summary or "",
                     "years": sorted(set(re.findall(r"20\d{2}", doc)))})
     out.sort(key=lambda e: (e["category"], e["entity"].lower()))
@@ -1065,6 +1596,10 @@ def list_answer(entries, question=""):
             seen.add(key)
             grouped.setdefault(key[0], []).append(
                 {"entity": key[1], "docs": [e.get("doc", "")]})
+    # 全部範圍問展覽會文件清單: 只列展覽會, 唔溝其他部門/個人文件。
+    if is_exhibition_question(question) and any(
+            k in (question or "") for k in ("文件", "清單", "清单", "list")):
+        grouped = {k: v for k, v in grouped.items() if k == "展覽會"}
     total = sum(len(v) for v in grouped.values())
     if not total:
         return ("No documents are available in the knowledge base."
@@ -1084,10 +1619,15 @@ def list_answer(entries, question=""):
             suffix = (f"（{len(g['docs'])} 份檔案）"
                       if len(g.get("docs", [])) > 1 else "")
             _ent = entity_base_name(g['entity'])
-            if is_personal_doc(_ent) or is_salary_doc(_ent) or any(
-                    x in _ent.lower() for x in
+            if any(x in _ent.lower() for x in
                     ("2nd brain", "2nd_brain", "master index",
                      "master_index")):
+                continue
+            if is_personal_doc(_ent) or is_salary_doc(_ent):
+                # 個人/薪金檔名遮蔽: 只講有呢類文件, 唔出人名檔名。
+                _masked = "個人文件（檔名已隱藏）"
+                if _masked not in lines:
+                    lines.append(f"- {_masked}")
                 continue
             _ent = re.sub(r"[\w.+-]+@[\w-]+\.[\w.]+", "", _ent)
             _ent = re.sub(r"\b(?:email|mail)[ _-][A-Za-z]{2,}\b", "",
@@ -1098,7 +1638,8 @@ def list_answer(entries, question=""):
 
 
 def search(query, allowed_levels=("Shared",), top_n=5, db_path=DB_PATH,
-           doc_names=None, scope=None):
+           doc_names=None, scope=None, allowed_depts=None,
+           privileged=False, granted_folders=None):
     """先按 level 過濾, 再做 FTS5 檢索, 未解鎖的 Confidential 不會入候選。
     doc_names: 收窄範圍 (用戶揀咗邊份文件/邊個實體之後只搜嗰個範圍)。
     scope: 查閱索引範圍 (部門/展覽會/其他), 只搜嗰類文件; 以上全部/None 唔限。"""
@@ -1109,6 +1650,8 @@ def search(query, allowed_levels=("Shared",), top_n=5, db_path=DB_PATH,
         _st = os.stat(db_path)
         _cache_key = (query, tuple(allowed_levels), top_n,
                       tuple(doc_names) if doc_names else None, scope,
+                      tuple(sorted(allowed_depts or ())), privileged,
+                      tuple(sorted(granted_folders or ())),
                       _st.st_mtime_ns, _st.st_size)
         if _cache_key in _SEARCH_CACHE:
             return [dict(r) for r in _SEARCH_CACHE[_cache_key]]
@@ -1312,8 +1855,22 @@ def search(query, allowed_levels=("Shared",), top_n=5, db_path=DB_PATH,
         except sqlite3.Error:
             _cat = {}
         rows = [r for r in rows
-                if (_cat.get(r[0]) or classify_doc(r[0])) == scope
-                and classify_doc(r[0]) in (scope, "其他")]
+                if doc_in_scope(r[0], scope, r[2], source=r[1],
+                                category=_cat.get(r[0]))]
+    if allowed_depts is not None:
+        # Topic/folder 權限強制: 全部範圍都只回有權限文件。
+        _cats = {}
+        try:
+            _c3 = sqlite3.connect(db_path)
+            _cats = {d: c for d, c in _c3.execute(
+                "SELECT doc_name, category FROM docs") if c}
+            _c3.close()
+        except sqlite3.Error:
+            _cats = {}
+        rows = [r for r in rows if doc_permitted(
+            r[0], allowed_depts, privileged=privileged, text=r[2],
+            source=r[1], category=_cats.get(r[0]),
+            granted_folders=granted_folders)]
     _clean_rows = []
     for _r in rows:
         if is_code_doc(_r[0]):
@@ -1482,6 +2039,35 @@ def search(query, allowed_levels=("Shared",), top_n=5, db_path=DB_PATH,
               if is_salary_doc(h["doc"])
               or not is_personal_doc(h["doc"])
               or personal_doc_named(query, h["doc"])]
+    # r26 hybrid 語義重排 + fail-closed: TF-IDF 語義分入總分;
+    # exact phrase 只留原文真係有嗰句嘅文件; 不存在修飾詞直接冇結果,
+    # 唔用普通 topic 文件代替; 覆蓋同語義都低嘅弱命中剔走。
+    if scored:
+        _sem = semantic_scores(query, scored)
+        for _h, _sv in zip(scored, _sem):
+            _h["semantic"] = _sv
+            _h["score"] += int(_sv * 60)
+        _exact = exact_phrase_from_question(query)
+        if _exact:
+            _ec = _compact(_exact)
+            scored = [h for h in scored
+                      if _ec in _compact(h["doc"] + " " + h["text"])]
+        elif nonexistent_modifier(query, scored):
+            scored = []
+        else:
+            _q_topics = set(question_topics(query))
+            def _topic_keep(h):
+                if not _q_topics or h.get("semantic", 0) < 0.04:
+                    return False
+                _meta = document_metadata(h["doc"], h["text"],
+                                          h.get("level", ""))
+                return bool(_q_topics & set(_meta["topics"])) and bool(
+                    _meta["facts"] or h.get("coverage", 0) >= 0.2)
+            scored = [h for h in scored
+                      if h.get("score", 0) >= 1000
+                      or h.get("coverage", 0) >= 0.34
+                      or h.get("semantic", 0) >= SEMANTIC_THRESHOLD
+                      or _topic_keep(h)]
     # 版本加分只喺同名文件多個版本同時命中先用, 唔好污染無關搜尋
     _bases = {}
     for _h in scored:

@@ -113,12 +113,24 @@ def casket_total(row):
 
 
 def service_line_amount(row):
-    # Amt 存咗 "0.00"（明細編輯器金額欄未更新/description 空白嗰陣
-    # 嘅佔位）唔可以遮住數量×單價，唔係 invoice 行金額出 0。
+    """行金額: 儲存 Amt 非零就係嗰行實際金額 (折扣/調整後),
+    Amt 係 0.00 佔位先用 Qty x Unit Price。"""
     amt = _num(_s(row, "Amt", "Amount"))
     if amt:
-        return amt
-    return _num(_s(row, "Unit Price")) * (_num(_s(row, "Qty"), 1) or 1)
+        return round(amt, 2)
+    return round(_num(_s(row, "Unit Price"))
+                 * (_num(_s(row, "Qty"), 1) or 1), 2)
+
+
+def document_total(rows, dept="Sales", order_total=None):
+    """生成文件總額真源: 有訂單總額就跟訂單 (差額出調整行, 唔靜默
+    改數); 冇就明細合計 / 棺材 casket_total。"""
+    if order_total:
+        return round(_num(order_total), 2)
+    rows = list(rows or [])
+    if dept == "Sales棺材":
+        return round(sum(casket_total(r)[1] for r in rows), 2)
+    return round(sum(service_line_amount(r) for r in rows), 2)
 
 
 _CSS = """
@@ -166,7 +178,7 @@ def _customer_head(row, date_label, date_value, inv_no, extra=""):
             f"<table>{right}</table></div>")
 
 
-def service_invoice_html(rows):
+def service_invoice_html(rows, order_total=None):
     """rows: 同一個 Invoice No. 嘅所有 item 行 (dict list)。"""
     first = rows[0]
     currency = _s(first, "Currency") or "HKD"
@@ -185,6 +197,14 @@ def service_invoice_html(rows):
             f"<td class='num'>{_money(_num(_s(r, 'Unit Price')))}</td>"
             f"<td class='num'>{html.escape(_s(r, 'Qty') or '1')}</td>"
             f"<td class='num'>{_money(amt)}</td></tr>")
+    _order_total = document_total(rows, "Sales", order_total)
+    if order_total and abs(_order_total - total) >= 0.005:
+        _adj = round(_order_total - total, 2)
+        body_rows.append(
+            f"<tr><td></td><td>調整／折扣</td>"
+            f"<td class='num'></td><td class='num'></td>"
+            f"<td class='num'>{_money(_adj)}</td></tr>")
+        total = _order_total
     due = _s(first, "Payment due", "Payment Terms", "Due Date")
     body = (
         _customer_head(first, "Date:", _s(first, "Invoice Date"), inv_no)
@@ -404,7 +424,7 @@ def _fill_casket_sheet(ws, row, customer):
     return unit * qty
 
 
-def fill_invoice_template(template_bytes, rows, customer=None, dept="Sales棺材"):
+def fill_invoice_template(template_bytes, rows, customer=None, dept="Sales棺材", order_total=None):
     """回傳 (xlsx_bytes, total)。棺材 template 一頁一副棺, 多行自動開多頁。"""
     import io as _io
     import openpyxl as _op
@@ -423,7 +443,7 @@ def fill_invoice_template(template_bytes, rows, customer=None, dept="Sales棺材
         # 其他部門 template: {{欄名}} 同常用別名標記填入第一行資料
         row = rows[0] if rows else {}
         aliases = dict(row)
-        _total_lines = sum(service_line_amount(r) for r in rows)
+        _total_lines = document_total(rows, dept, order_total)
         _detail_text = "\n".join(
             f"{i}. {_s(r, 'Description')}  x{_s(r, 'Qty') or '1'}  "
             f"@ {_money(_num(_s(r, 'Unit Price')))}  = {_money(service_line_amount(r))}"
@@ -436,9 +456,11 @@ def fill_invoice_template(template_bytes, rows, customer=None, dept="Sales棺材
                         "總額": f"{_total_lines:,.2f}", "Total": f"{_total_lines:,.2f}",
                         "Amt": f"{_total_lines:,.2f}"})
         for i, r in enumerate(rows, 1):
-            for _k in ("Description", "Qty", "Unit Price", "Amt", "Item"):
+            for _k in ("Description", "Qty", "Unit Price", "Item"):
                 aliases[f"{_k}{i}"] = _s(r, _k)
                 aliases[f"{_k}_{i}"] = _s(r, _k)
+            aliases[f"Amt{i}"] = f"{service_line_amount(r):,.2f}"
+            aliases[f"Amt_{i}"] = f"{service_line_amount(r):,.2f}"
         for ws in wb.worksheets:
             for cells in ws.iter_rows():
                 for cell in cells:
@@ -453,7 +475,7 @@ def fill_invoice_template(template_bytes, rows, customer=None, dept="Sales棺材
                             _al.wrap_text = True
                             _al.vertical = "top"
                             cell.alignment = _al
-        total = sum(service_line_amount(r) for r in rows)
+        total = document_total(rows, dept, order_total)
     out = _io.BytesIO()
     wb.save(out)
     return out.getvalue(), total

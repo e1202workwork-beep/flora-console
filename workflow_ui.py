@@ -9,7 +9,7 @@ import datetime
 import importlib as _importlib
 
 # 防混版標記: 必須同 app_full.VERSION 一致, Admin 頁逐模組檢查。
-MODULE_VERSION = "2027.01.02-r25"
+MODULE_VERSION = "2027.01.02-r26"
 DEGRADED = []  # 缺模組/函式清單; 頁面頂部顯示警告, 唔靜默降級
 
 def _imp(mod, name, fallback):
@@ -535,10 +535,23 @@ def render_inbound(ctx):
                             "批核人/日期": f"{ctx['email']()} {today()}"},
                            "入貨老闆批核", refresh_inbound)
                 _reason = st.text_input("不批核理由（通知申請人）", key="in_boss_reason")
+                # 理由未填: 訊息存 session 並喺同一頁同一申請顯示,
+                # rerun/切換都唔會唔見, 狀態唔變、唔跳頁。
+                _reject_err = st.session_state.get("in_boss_reject_error")
+                if _reject_err:
+                    st.error(_reject_err)
                 if c2.button("不批核", key="in_boss_no"):
-                    if not _reason.strip():
-                        st.error("請填寫不批核理由，申請人先知點改再交。")
+                    try:
+                        from approval_tools import validate_rejection
+                        _err = validate_rejection(_reason)
+                    except Exception:
+                        _err = ("" if _reason.strip() else
+                                "請填寫不批核理由，申請人先知點改再交。未不批核，仲喺呢頁。")
+                    if _err:
+                        st.session_state["in_boss_reject_error"] = _err
+                        st.error(_err)
                     else:
+                        st.session_state.pop("in_boss_reject_error", None)
                         _apply(ctx, name, df, idx,
                                {"老闆批核": "不批核", "批核理由": _reason.strip(),
                                 "批核人/日期": f"{ctx['email']()} {today()}"},
