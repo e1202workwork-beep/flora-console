@@ -12,8 +12,8 @@ import streamlit as st
 import importlib as _importlib
 
 # 版本標記: 每次推送必須更新 (Admin 頁顯示, 對照部署係咪新版)。
-VERSION = "2027.01.02-r26"
-DEPLOY_MARKER = "2027-01-02 r26: structured metadata/semantic/permission/pending真源"
+VERSION = "2027.01.02-r27"
+DEPLOY_MARKER = "2027-01-02 r27: structured metadata/semantic/permission/pending真源"
 
 _IMP_DEGRADED = []  # ["mod.name", ...] 混版缺模組/函式清單, Admin banner 顯示
 def _imp(mod, name, fallback):
@@ -1742,7 +1742,7 @@ except Exception:
 
 def granted_folders():
     """AllDesk."""
-    if not st.session_state.session_token:
+    if not st.session_state.get("session_token"):
         return []
     chk = check_session(st.session_state.session_token)
     if not chk.get("ok"):
@@ -1764,7 +1764,7 @@ def allowed_levels():
 
 
 def is_unlocked(folder=None):
-    if not st.session_state.session_token:
+    if not st.session_state.get("session_token"):
         return False
     return check_session(st.session_state.session_token, folder).get("ok", False)
 
@@ -2592,7 +2592,7 @@ if _show(1):
                     _pending_q = any(k in q_input for k in (
                         "有咩要我批", "有咩要批", "等我批", "待批准",
                         "待批核"))
-                    if not _demo_mode() and not _wants_demo and not _pending_q:
+                    if not _demo_mode() and not _wants_demo:
                         _agg_data, _demo_excluded_q = _fdr(_agg_data)
                 except Exception:
                     pass
@@ -2684,6 +2684,8 @@ if _show(1):
     if q:
         _t_q0 = _time.perf_counter()
         conf_contexts = confidential_contexts()
+        _allowed_levels_now = tuple(allowed_levels())
+        _granted_folders_now = granted_folders()
         _scope_docs = (_qa_resolved.get("scope_docs")
                        if q != q_input else None)
         # 平行檢索: 索引元數據同知識 FTS 同時查, 唔串行等
@@ -2692,13 +2694,16 @@ if _show(1):
             _f_idx = _ex.submit(search_index_entries, search_q)
             _f_res = _ex.submit(
                 lambda: search(
-                    search_q, tuple(allowed_levels()), 20, DB_PATH,
+                    search_q, _allowed_levels_now, 20, DB_PATH,
                     _scope_docs,
                     None if _q_scope == "以上全部" else _q_scope,
                     allowed_depts=_real_depts,
                     privileged=_privileged,
-                    granted_folders=granted_folders()))
-            index_hits = _f_idx.result()
+                    granted_folders=_granted_folders_now))
+            try:
+                index_hits = _f_idx.result(timeout=20)
+            except Exception:
+                index_hits = []
             if _q_scope != "以上全部":
                 from knowledge import doc_in_scope as _doc_in_scope
                 index_hits = [h for h in index_hits
@@ -2710,7 +2715,10 @@ if _show(1):
                                      c.get("doc", ""), _q_scope,
                                      c.get("text", ""),
                                      source=c.get("folder", ""))]
-            _parallel_results = _f_res.result()
+            try:
+                _parallel_results = _f_res.result(timeout=20)
+            except Exception:
+                _parallel_results = []
         # 顯示頭 5 個, 但送去 AI 嗰陣送頭 10 個 — 答案有時喺第 8、9 段,
         # 淨係送頭 5 段 AI 就會話搵唔到 (例如「幾時交圖」嘅日期喺第 8 段)
         results = _parallel_results
@@ -2722,7 +2730,7 @@ if _show(1):
                                      privileged=_privileged,
                                      text=r.get("text", ""),
                                      source=r.get("level", ""),
-                                     granted_folders=granted_folders())]
+                                     granted_folders=_granted_folders_now)]
         index_hits = [h for h in index_hits
                       if _doc_permitted(
                           (h["entry"].splitlines() or [""])[0],
@@ -2733,7 +2741,7 @@ if _show(1):
                                            privileged=_privileged,
                                            text=c.get("text", ""),
                                            source=c.get("folder", ""),
-                                           granted_folders=granted_folders())]
+                                           granted_folders=_granted_folders_now)]
         try:
             from perf_tools import record as _perf_rec2
             _perf_rec2("search", ms=(_time.perf_counter()-_t_q0)*1000)
@@ -3011,6 +3019,13 @@ if _show(1):
                                 c.get("doc", ""), _q_scope,
                                 c.get("text", ""),
                                 source=c.get("folder") or c.get("level", ""))]
+            if any(k in q for k in ("退貨","退货","退款","損壞","损坏","原訂單金額","return","refund")):
+                try:
+                    _topic_hits = search("退貨指引 退款 原訂單金額 完好", _allowed_levels_now, 5, DB_PATH, None, None if _q_scope == "以上全部" else _q_scope, allowed_depts=_real_depts, privileged=_privileged, granted_folders=_granted_folders_now)
+                    _seen_ctx = {(c.get("doc"), c.get("text")) for c in contexts}
+                    contexts = [{"doc": doc_display_name(r["doc"]), "text": r["text"]} for r in _topic_hits if (doc_display_name(r["doc"]), r["text"]) not in _seen_ctx] + contexts
+                except Exception:
+                    pass
             contexts = contexts[:8]
             _resolved_ctx = st.session_state.get("qa_resolved") or {}
             if q != q_input and _resolved_ctx.get("choice"):
@@ -3649,7 +3664,7 @@ if _show(4):
                 st.warning(f"示範模式驗證碼：{res['demo_code']}（尚未設定寄信，正式版不會顯示）")
         else:
             st.error(res.get("error"))
-    if st.session_state.session_token:
+    if st.session_state.get("session_token"):
         if st.button(T("logout")):
             _do_logout()
     if st.session_state.get("otp_pending"):
@@ -3670,7 +3685,7 @@ if _show(4):
                 _log_action("登入失敗", res.get("error", ""),
                             email=(st.session_state.pending_email or "").strip().lower() or None)
                 st.error(res.get("error"))
-    if st.session_state.session_token:
+    if st.session_state.get("session_token"):
         chk = check_session(st.session_state.session_token)
         if chk.get("ok"):
             st.success(f"{_tr('已登入')}: {chk['email']} | {_tr('剩')} {max(1, (chk['seconds_left'] + 59) // 60)} {_tr('分鐘')}")
@@ -4935,8 +4950,8 @@ if _show(7):
                                 _edited_lines.fillna("").to_dict("records"))
                                 if not _is_blank2(r)]
                             if not _line_records:
-                                _line_records = [_nl2({"Description": "其他", "Qty": 1,
-                                                       "Unit Price": _safe_num(_vals.get("Amt"))}, 1)]
+                                _line_records = [_nl2({"Description": _vals.get("Description") or _vals.get("Item") or "其他", "Qty": _safe_num(_vals.get("Qty")) or 1,
+                                                       "Unit Price": _safe_num(_vals.get("Unit Price")) or _safe_num(_vals.get("Amt"))}, 1)]
                             display_df(st, pd.DataFrame([{"項目": l.get("Item", ""),
                                                         "描述": l["Description"], "數量": l["Qty"],
                                                         "單價": l["Unit Price"], "金額": l["Amt"]}
@@ -5096,11 +5111,9 @@ if _show(7):
                 _order_doc_total = 0
                 try:
                     _oa = _fn("payment_tools", "order_amount")
-                    if _d == "Sales" and _doc_merged:
-                        _order_doc_total = sum(
-                            _oa(_r) for _r in _group.to_dict("records"))
-                    elif _d == "Sales":
-                        _order_doc_total = _oa(_sel.to_dict())
+                    if _d == "Sales":
+                        _lt_doc = _fn("order_lines", "lines_total")
+                        _order_doc_total = _lt_doc(_doc_lines) or _oa(_sel.to_dict())
                     else:
                         _order_doc_total = sum(
                             _oa(_r) for _r in _rows)

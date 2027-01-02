@@ -11,7 +11,7 @@
 """
 
 # 防混版標記: 必須同 app_full.VERSION 一致, Admin 頁逐模組檢查。
-MODULE_VERSION = "2027.01.02-r26"
+MODULE_VERSION = "2027.01.02-r27"
 import math
 import re
 import re as _re
@@ -3173,6 +3173,8 @@ def _answer_query_impl(q, tables, today=None, allowed_depts=None):
             for r in tables.get(_tb) or []:
                 nm = _s(_first(r, _cols))
                 if not nm:
+                    continue
+                if nm.upper().startswith(("TEST-", "DEMO-")) and "TEST" not in q.upper() and "DEMO" not in q.upper():
                     continue
                 core = _core_name(nm)
                 # 保留最長講法 (全名優先過簡稱)
