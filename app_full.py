@@ -20,8 +20,8 @@ import streamlit as st
 import importlib as _importlib
 
 # 版本標記: 每次推送必須更新 (Admin 頁顯示, 對照部署係咪新版)。
-VERSION = "2027.01.02-r11"
-DEPLOY_MARKER = "2027-01-02 r11: 查詢/知識檢索同流程修復（採購批核、部分付款同步、快取失效）"
+VERSION = "2027.01.02-r12"
+DEPLOY_MARKER = "2027-01-02 r12: 子頁導航、供應商表單、診斷權限、答案標籤、示範隔離"
 
 _IMP_DEGRADED = []  # ["mod.name", ...] 混版缺模組/函式清單, Admin banner 顯示
 def _imp(mod, name, fallback):
@@ -1843,8 +1843,11 @@ def _dept_perm(dept):
 # 部門顯示名稱 (公司自訂, 內部 ID 不變): Admin 設定改名, 全系統跟住變
 _DEPT_LABELS = {}
 try:
-    _lr_labels = _fn("access_settings", "load_reserved")
-    _DEPT_LABELS = dict((_lr_labels().get("_org") or {}).get("dept_labels") or {})
+    if _demo_mode():
+        _DEPT_LABELS = {}  # 示範唔讀真公司部門改名/設定
+    else:
+        _lr_labels = _fn("access_settings", "load_reserved")
+        _DEPT_LABELS = dict((_lr_labels().get("_org") or {}).get("dept_labels") or {})
 except Exception:
     _DEPT_LABELS = {}
 def _dl(dept, fallback=None):
@@ -1855,6 +1858,8 @@ def _labels_text(text):
 # 公司 Package: 未買 add-on 部門非 admin 隱藏; 未設定過全部開, 唔影響現有用戶
 _pkg_norm = _imp("package_settings", "normalize", _stub_identity)
 _pkg_dept_allowed = _imp("package_settings", "dept_allowed", _stub_false)
+if _demo_mode():
+    st.session_state["company_package"] = _pkg_norm(None)
 if "company_package" not in st.session_state:
     _pkg = None
     try:
@@ -1963,8 +1968,13 @@ if _allowed_depts and (_is_admin or _demo_mode() or st.session_state.get("sessio
                    [("Sales","dept_sales"),("Marketing","dept_marketing"),
                     ("Finance","dept_finance"),("Procurement","dept_procurement"),
                     ("HR","dept_hr"),("Admin","dept_admin")]}
+    def _keep_workbench_page():
+        # 子頁/模式切換只改子頁, 唔可以俾主導航重置跳去查詢頁。
+        st.session_state["active_page"] = 7
+        st.session_state["_desired_page"] = 7
     _dept_view = st.sidebar.radio(T("dept"), _allowed_depts, key="dept_view",
-                                  format_func=lambda d: _dept_label.get(d, d))
+                                  format_func=lambda d: _dept_label.get(d, d),
+                                  on_change=_keep_workbench_page)
     if _dept_perm(_dept_view) == "只讀":
         st.sidebar.caption(f"{_dept_label.get(_dept_view, _dept_view)}: {T('read_only')}")
     if _logged_ok_now or _is_admin:
@@ -2113,8 +2123,9 @@ if _demo_mode():
         st.session_state["demo_mode"] = False
         st.session_state.pop("demo_store", None)
         for _k in [k for k in list(st.session_state.keys())
-                   if k.startswith(("dept_", "drive_loaded_", "att_cache_", "editor_", "vedit_", "clicked_row_")) or k in ("acct_chart", "acct_manual", "company_package", "fin_page")]:
+                   if k.startswith(("dept_", "drive_loaded_", "att_cache_", "editor_", "vedit_", "clicked_row_", "attachments_", "att_uploaded_")) or k in ("acct_chart", "acct_manual", "company_package", "fin_page", "ai_answer_cache", "_ai_fallback_cache", "qa_pending", "qa_resolved", "query_submitted_state", "_desired_page", "_desired_dept", "_desired_fin", "_widget_snapshot", "_small_files_cache", "_conf_indexed")]:
             st.session_state.pop(_k, None)
+        st.session_state["active_page"] = 1
         st.rerun()
 _all_labels = {1: T("tab1"), 2: T("tab2"), 3: T("tab3"), 4: T("tab4"), 5: T("tab5"), 6: T("dashboard"), 7: ("訂單" if _dept_view=="Sales" else T("workbench"))}
 # 只 render 目前一頁: st.tabs 每下 rerun 會行晒所有分頁 (查詢搜尋/AI圖、
@@ -2394,11 +2405,12 @@ if _show(1):
                 if _agg_ans:
                     st.markdown("**回答**")
                     st.markdown(_agg_ans)
-                    st.caption(f"耗時 {_agg_ms} ms · "
-                               + ("快取命中" if _agg_hit and not _agg_ai
-                                  else "快取未命中（AI理解意圖，固定規則計算）"
-                                  if _agg_ai
-                                  else "快取未命中（即時計算）"))
+                    if _is_admin:
+                        st.caption(f"耗時 {_agg_ms} ms · "
+                                   + ("快取命中" if _agg_hit and not _agg_ai
+                                      else "快取未命中（AI理解意圖，固定規則計算）"
+                                      if _agg_ai
+                                      else "快取未命中（即時計算）"))
                     if st.session_state.get("_last_logged_query") != q_input:
                         st.session_state["_last_logged_query"] = q_input
                         _log_action("查詢", q_input)
@@ -2620,7 +2632,8 @@ if _show(1):
             st.caption("或者去「增加知識」頁上載補充文件，入庫後再問。")
         # AI 問答: Enter 就直接用 AI 答, 唔使再撳掣。答案 cache 住,
         # 同一條問題 rerun 唔會重問 (慳免費額度); 撳「再問一次」先重新問。
-        st.markdown(T("ai_answer"))
+        _answer_label = st.empty()
+        _answer_label.markdown("**回答**")
         if _scope_gate:
             st.caption("揀咗範圍先作答，唔會估。")
         elif _gate_action == "none" and not index_hits and not _ws_hits \
@@ -2633,6 +2646,7 @@ if _show(1):
                 DB_PATH, tuple(allowed_levels()),
                 None if _q_scope == "以上全部" else _q_scope,
                 _real_depts, privileged=_privileged)
+            _answer_label.markdown("**知識庫清單**")
             st.markdown(list_answer(_entries, search_q))
         else:
             # 後台摘要 memory 排最前: AI 先睇每份大文件嘅重點摘要,
@@ -2735,6 +2749,7 @@ if _show(1):
                             1 if _choice_toks and all(t in _t for t in _choice_toks) else 2)
                 contexts = sorted(contexts, key=_ctx_rank)
             if not contexts and order_matches.empty:
+                _answer_label.markdown("**回答**")
                 st.info("沒有資料可供 AI 參考，請嘗試使用關鍵字。")
             else:
                 # 快取鍵綁每張表版本 (唔用 sum, 避免唔同組合撞鍵);
@@ -2766,8 +2781,9 @@ if _show(1):
                         _ans = build_retrieval_fallback(
                             q, contexts, lang_override=LANGUAGES.get(_lang))
                         _err = None
-                        st.caption("未設定 API key。去 Streamlit Settings > Secrets "
-                                   "加 OPENROUTER_API_KEY, 就可以用 AI 答。")
+                        if _is_admin:
+                            st.caption("未設定 API key。去 Streamlit Settings > Secrets "
+                                       "加 OPENROUTER_API_KEY, 就可以用 AI 答。")
                     else:
                         # 串流: 逐段出字, 唔使等成段答案生成先見到嘢
                         try:
@@ -2816,9 +2832,10 @@ if _show(1):
                     answer, err = _ans, _err
                 else:
                     answer, err = cache[_ai_key]
-                st.caption(f"耗時 {_ai_ms} ms · "
-                           + ("快取命中" if _ai_hit
-                              else "快取未命中（即時生成/檢索）"))
+                if _is_admin:
+                    st.caption(f"耗時 {_ai_ms} ms · "
+                               + ("快取命中" if _ai_hit
+                                  else "快取未命中（即時生成/檢索）"))
                 if _is_admin and is_retrieval_fallback(answer):
                     _diag = diagnose_llm_config()
                     _lf = _diag.get("last_failure") or {}
@@ -2842,6 +2859,9 @@ if _show(1):
                     answer = _local_retrieval_fallback(q, contexts)
                     err = None
                     _streamed = False
+                _answer_label.markdown(
+                    "**來源原文摘錄**" if is_retrieval_fallback(answer)
+                    else T("ai_answer"))
                 if err:
                     st.warning(err)
                 else:
@@ -2915,7 +2935,8 @@ if _show(2):
             if "confidential/whatsapp" in _folders else 0)
     target = st.selectbox(T("target"), ["Google Drive", "本機暫存（重新啟動後消失）"])
     if target == "Google Drive" and not drive_configured():
-        st.warning("尚未設定 Apps Script（須於 Streamlit Secrets 加入 APPS_SCRIPT_UPLOAD_URL 及 APPS_SCRIPT_UPLOAD_TOKEN），目前只會存入本機索引，不會寫入 Drive。")
+        st.warning("尚未設定 Apps Script（須於 Streamlit Secrets 加入 APPS_SCRIPT_UPLOAD_URL 及 APPS_SCRIPT_UPLOAD_TOKEN），目前只會存入本機索引，不會寫入 Drive。"
+                   if _is_admin else "文件儲存服務暫時未完成設定，請通知管理員。")
     title = st.text_input(T("note_title"), value="會議重點")
     note = st.text_area("文字 Notes (直接輸入或貼上)", height=150)
     if st.button(T("save_note")):
@@ -3287,8 +3308,9 @@ if _show(4):
             st.session_state["demo_mode"] = True
             st.session_state["demo_store"] = {}
             for _k in [k for k in list(st.session_state.keys())
-                       if k.startswith(("dept_", "drive_loaded_", "att_cache_", "editor_", "vedit_", "clicked_row_")) or k in ("acct_chart", "acct_manual", "company_package", "fin_page")]:
+                       if k.startswith(("dept_", "drive_loaded_", "att_cache_", "editor_", "vedit_", "clicked_row_", "attachments_", "att_uploaded_")) or k in ("acct_chart", "acct_manual", "company_package", "fin_page", "ai_answer_cache", "_ai_fallback_cache", "qa_pending", "qa_resolved", "query_submitted_state", "_desired_page", "_desired_dept", "_desired_fin", "_widget_snapshot", "_small_files_cache", "_conf_indexed")]:
                 st.session_state.pop(_k, None)
+            st.session_state["active_page"] = 1
             st.rerun()
         st.divider()
     email = st.text_input("Email", value=st.session_state.email or "", key="confidential_email")
@@ -3530,13 +3552,13 @@ if _show(7):
                         (["做賬"] if _perm("做賬") != "無" and (_pkg_has("bookkeeping") or _demo_mode()) else [])
             if st.session_state.get("fin_page") not in _fin_opts:
                 st.session_state["fin_page"] = _fin_opts[0] if _fin_opts else "錄入報表"
-            st.radio("財務工作台", _fin_opts, horizontal=True, key="fin_page")
+            st.radio("財務工作台", _fin_opts, horizontal=True, key="fin_page", on_change=_keep_workbench_page)
             if _logged_ok_now or _is_admin:
                 st.session_state["_desired_fin"] = st.session_state.get("fin_page")
         if _dept_view == "Sales":
             # 棺材係 Sales 入面第二個工作台, 唔係獨立部門 (部門權限照舊)
             _sales_kind = st.radio(_tr("銷售工作台"), ["其他產品 / 服務", "棺材", "客戶資料", "月結表", "價格表", "中轉站"],
-                                   horizontal=True, key="sales_kind", format_func=_tr)
+                                   horizontal=True, key="sales_kind", format_func=_tr, on_change=_keep_workbench_page)
             _show_depts = [{"其他產品 / 服務": "Sales", "棺材": "Sales棺材",
                             "客戶資料": "CRM", "月結表": "月結", "價格表": "價格表", "中轉站": "中轉站"}[_sales_kind]]
         # 跨部門流程子頁：入貨/出貨/HR入職/Admin合約用專用流程頁，
@@ -3549,7 +3571,7 @@ if _show(7):
             if _dept_view == "Procurement":
                 _wf_page = st.radio("採購", ["入貨流程", "出貨備貨", "合約Quotation",
                                              "供應商/採購紀錄"],
-                                    horizontal=True, key="proc_page")
+                                    horizontal=True, key="proc_page", on_change=_keep_workbench_page)
                 if _wf_page == "入貨流程":
                     _wf_inbound(_wf_ctx()); _show_depts = []
                 elif _wf_page == "出貨備貨":
@@ -3559,12 +3581,12 @@ if _show(7):
             elif _dept_view == "HR":
                 _hr_opts = ["入職流程"] + (["員工/考勤/假期/MPF"]
                                            if _dept_perm("HR") != "無" or _is_admin else [])
-                _wf_page = st.radio("人力資源", _hr_opts, horizontal=True, key="hr_page")
+                _wf_page = st.radio("人力資源", _hr_opts, horizontal=True, key="hr_page", on_change=_keep_workbench_page)
                 if _wf_page == "入職流程":
                     _wf_onboard(_wf_ctx()); _show_depts = []
             else:
                 _wf_page = st.radio("行政", ["合約管理", "新員工到位安排", "事項跟進"],
-                                    horizontal=True, key="admin_page")
+                                    horizontal=True, key="admin_page", on_change=_keep_workbench_page)
                 if _wf_page == "合約管理":
                     _wf_contracts(_wf_ctx()); _show_depts = []
                 elif _wf_page == "新員工到位安排":
@@ -4274,7 +4296,8 @@ if _show(7):
                            "下次上載返。未駁 Drive 永久保存，重新整理頁面會冇。")
             if _fin_report:
                 _s1, _s2, _s3 = st.columns(3)
-                _sort_col = _s1.selectbox(_ui("sort"), list(_edited.columns), key=f"sort_{_d}", format_func=_col_label)
+                _sort_cols = _show_cols if _d == "Procurement" else list(_edited.columns)
+                _sort_col = _s1.selectbox(_ui("sort"), _sort_cols, key=f"sort_{_d}", format_func=_col_label)
                 _sort_dir = _s2.selectbox(_ui("sort"), [_ui("asc"), _ui("desc")], key=f"sortdir_{_d}")
                 if _s3.button(_ui("sort"), key=f"sortbtn_{_d}"):
                     st.session_state[_key] = _edited.sort_values(_sort_col, ascending=(_sort_dir == _ui("asc")), na_position="last").reset_index(drop=True)
@@ -4284,7 +4307,7 @@ if _show(7):
                 st.caption("🎬 示範沙盒：下面可以修改／新增一列，改完撳儲存；只存今次示範，退出即還原。")
             if _d != "月結" and _fin_report:
                 with st.expander(_tr("修改 / 新增一列（垂直填寫）"), expanded=True):
-                    _vmode = st.radio(_tr("模式"), ["修改", "新增"], horizontal=True, key=f"vmode_{_d}", format_func=_tr)
+                    _vmode = st.radio(_tr("模式"), ["修改", "新增"], horizontal=True, key=f"vmode_{_d}", format_func=_tr, on_change=_keep_workbench_page)
                     _row_no = st.number_input(_tr("第幾列"), min_value=1, max_value=max(len(_edited),1), value=min(st.session_state.get(f"clicked_row_{_d}",1), max(len(_edited),1)), key=f"editrow_{_d}_{st.session_state.get(f'clicked_row_{_d}',1)}") if _vmode == "修改" else 1
                     _row_idx = int(_row_no) - 1
                     if _d in ("Sales", "Sales棺材") and _vmode == "修改" and len(_edited) and _can_edit_dept and not _demo_mode():
@@ -4352,8 +4375,10 @@ if _show(7):
                         _groups_done = set()
                         _crm_hide = set(st.session_state.get("crm_hide_cols", [])) if _d == "CRM" else set()
                         # 表單欄序跟 _ORDER（到期日等唔好跌去表尾搵唔到），其餘欄跟後
-                        _form_cols = [c for c in _ORDER if c in _edited.columns] + \
-                            [c for c in _edited.columns
+                        _form_source = (_show_cols if _d == "Procurement"
+                                        else list(_edited.columns))
+                        _form_cols = [c for c in _ORDER if c in _form_source] + \
+                            [c for c in _form_source
                              if c not in _ORDER and c not in _crm_hide]
                         for _c in _form_cols:
                             _cur = "" if _vmode == "新增" or not len(_edited) else str(_edited.iloc[int(_row_idx)][_c])
@@ -6372,8 +6397,12 @@ try:
                 "_desired_fin", "_restored_page_msg",
                 "_conf_indexed", "seeded_knowledge", "demo_store"):
             continue
-        if _k.startswith(("dept_", "att_cache_", "attachments_", "drive_loaded_")):
+        if _k.startswith(("dept_", "att_cache_", "attachments_", "drive_loaded_",
+                          "vmode_", "editrow_")):
             continue
+        if _k in ("dept_view", "fin_page", "sales_kind", "proc_page",
+                  "hr_page", "admin_page", "query_scope"):
+            continue  # 導航/子頁/模式由 widget 本身保存, snapshot 唔覆寫
         # file_uploader 值唔俾 assign 還原（空值 None/[] 都爆
         # StreamlitValueAssignmentNotAllowedError），唔好 snapshot。
         if _is_file_uploader_key(_k):

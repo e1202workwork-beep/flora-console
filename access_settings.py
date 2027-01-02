@@ -3,7 +3,7 @@
 未設定 / 讀唔到嗰陣用預設值。"""
 
 # 防混版標記: 必須同 app_full.VERSION 一致, Admin 頁逐模組檢查。
-MODULE_VERSION = "2027.01.02-r11"
+MODULE_VERSION = "2027.01.02-r12"
 import os
 import time
 
