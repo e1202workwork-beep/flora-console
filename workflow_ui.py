@@ -9,7 +9,7 @@ import datetime
 import importlib as _importlib
 
 # 防混版標記: 必須同 app_full.VERSION 一致, Admin 頁逐模組檢查。
-MODULE_VERSION = "2027.01.01-r6"
+MODULE_VERSION = "2027.01.02-r7"
 DEGRADED = []  # 缺模組/函式清單; 頁面頂部顯示警告, 唔靜默降級
 
 def _imp(mod, name, fallback):
@@ -34,9 +34,18 @@ def _num(v):
 # 之前假設全部 callable，傳咗字串/bool 就 TypeError 成頁冧，
 # 批核人又寫唔入。統一經呢度拎，拎唔到俾安全預設唔爆。
 def _ctx_call(ctx, key, default=None, *args):
-    v = (ctx or {}).get(key, default)
+    v = (ctx or {}).get(key, default) if isinstance(ctx, dict) else default
+    if not callable(v):
+        return v
     try:
-        return v(*args) if callable(v) else v
+        return v(*args)
+    except TypeError:
+        # callable 參數數目唔啱 (例如 dept_perm=lambda: "可編輯"):
+        # 試唔帶參數, 唔好成頁 TypeError 冧
+        try:
+            return v()
+        except Exception:
+            return default
     except Exception:
         return default
 
@@ -72,18 +81,36 @@ APPROVED_VALUES = {"已批核", "不批核", "已Review"}
 def _norm_ctx(ctx):
     """ctx 型別統一: email/demo/dept_perm 一律 callable、admin 一律
     bool。邊個 caller 傳值邊個傳函式都唔會 TypeError。"""
-    ctx = dict(ctx or {})
+    ctx = dict(ctx) if isinstance(ctx, dict) else {}
     _email, _admin = _ctx_email(ctx), _ctx_admin(ctx)
     _demo, _perm = _ctx_demo(ctx), ctx.get("dept_perm")
     ctx["email"] = lambda: _email
     ctx["admin"] = _admin
     ctx["demo"] = lambda: _demo
     if callable(_perm):
-        ctx["dept_perm"] = lambda d: _s(_perm(d)) or "無"
+        ctx["dept_perm"] = lambda d: _s(
+            _ctx_call({"dept_perm": _perm}, "dept_perm", "無", d)) or "無"
     elif isinstance(_perm, dict):
         ctx["dept_perm"] = lambda d: _s(_perm.get(d)) or "無"
+    elif isinstance(_perm, str) and _perm:
+        ctx["dept_perm"] = lambda d: _perm
     else:
         ctx["dept_perm"] = lambda d: "無"
+    # 其餘 ctx callable 缺失/非 callable 都俾安全預設, 批核路徑唔爆
+    if not callable(ctx.get("ensure")):
+        ctx["ensure"] = lambda df: df
+    if not callable(ctx.get("drive")):
+        ctx["drive"] = lambda *a, **k: None
+    if not callable(ctx.get("log")):
+        ctx["log"] = lambda *a, **k: None
+    if not callable(ctx.get("duplicate")):
+        ctx["duplicate"] = lambda df, idx: (df, -1)
+    if not callable(ctx.get("load_dept")):
+        ctx["load_dept"] = lambda *a, **k: None
+    if not callable(ctx.get("ws_version")):
+        ctx.pop("ws_version", None)
+    if not isinstance(ctx.get("dept_labels"), dict):
+        ctx["dept_labels"] = {}
     return ctx
 
 clearable_date_input = _imp(
@@ -176,7 +203,8 @@ def _ensure_sheet_cols(ctx, name, df):
     for c in SHEETS.get(name, []):
         if c not in df.columns:
             df[c] = ""
-    return ctx["ensure"](df)
+    _ensure = ctx.get("ensure") if isinstance(ctx, dict) else None
+    return _ensure(df) if callable(_ensure) else df
 
 
 def _set_cell(df, idx, col, value):
@@ -203,12 +231,12 @@ def load_sheet(ctx, name):
         st.session_state.pop(f"drive_loaded_{name}", None)
     if key not in st.session_state or st.session_state.get(f"drive_loaded_{name}") is not True:
         st.session_state[f"drive_loaded_{name}"] = True
-        drive = ctx["drive"]("get_worksheet", name)
-        if drive and drive.get("csv"):
+        drive = _ctx_call(ctx, "drive", None, "get_worksheet", name)
+        if isinstance(drive, dict) and drive.get("csv"):
             import io
             df = pd.read_csv(io.StringIO(drive["csv"]), dtype=str).fillna("")
         else:
-            df = pd.DataFrame(columns=SHEETS[name])
+            df = pd.DataFrame(columns=SHEETS.get(name, []))
         st.session_state[key] = _ensure_sheet_cols(ctx, name, df)
         if _ver is not None:
             st.session_state[f"_dept_ver_{name}"] = _ver
@@ -226,17 +254,19 @@ def save_sheet(ctx, name, df, action):
         st.error("⚠ 版本不一致，寫入已停用，未儲存。請等部署完成後"
                  "重新整理再試：" + "、".join(DEGRADED))
         return False
-    df = ctx["ensure"](df)
+    _ensure = ctx.get("ensure") if isinstance(ctx, dict) else None
+    df = _ensure(df) if callable(_ensure) else df
     st.session_state[f"dept_{name}"] = df
-    res = ctx["drive"]("save_worksheet", name, df.to_csv(index=False))
+    res = _ctx_call(ctx, "drive", None, "save_worksheet", name,
+                    df.to_csv(index=False))
     # save 即 bump 版本（app _drive_worksheet 做），session 版本跟返，
     # 唔好俾自己啱啱儲存嘅表俾版本檢查當舊表清走。
     _ver = _ctx_call(ctx, "ws_version", None, name)
     if _ver is not None:
         st.session_state[f"_dept_ver_{name}"] = _ver
         st.session_state[f"drive_loaded_{name}"] = True
-    ctx["log"](action, name)
-    if res and res.get("ok"):
+    _ctx_call(ctx, "log", None, action, name)
+    if isinstance(res, dict) and res.get("ok"):
         return True
     st.warning("已更新畫面，但未確認存入 Drive，請再儲存一次。")
     return False

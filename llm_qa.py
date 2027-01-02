@@ -5,7 +5,7 @@ API key 存放於 Streamlit Secrets（OPENROUTER_API_KEY），不寫入程式碼
 不記錄 key、問題或資料內容。"""
 
 # 防混版標記: 必須同 app_full.VERSION 一致, Admin 頁逐模組檢查。
-MODULE_VERSION = "2027.01.01-r6"
+MODULE_VERSION = "2027.01.02-r7"
 import os
 import threading
 
@@ -31,14 +31,32 @@ SYSTEM_PROMPT = (
     "如果只有一個可能對象, 直接答並講明係邊個展覽/邊間公司/邊份文件, 唔使問; "
     "如果用戶問全部/逐項列出, 就列晒全部, 唔使俾選擇; "
     "如果問題已經指明或者寫明用戶已揀邊一個, 只答嗰一個, 唔好再問, 答案必須講明名稱, 唔可以淨係俾日期或數字。"
+    "公司地址、付款方式、公司流程/申請步驟係公司層面問題, 直接答, 唔准俾選擇用戶揀; "
+    "資料入面有多個地址/付款方法/步驟就列晒並標明係咩 (例如辦公室/倉庫), 唔好問用戶指邊一個。"
+    "資料段落同問題唔相關或者入面冇答案嗰陣, 一句講搵唔到相關內容就停, "
+    "唔准俾選擇、唔准列候選文件、唔准用唔相關段落砌答案。"
+    "引用只可以引真係支持嗰句答案嘅段落; 段落冇講嘅嘢唔好引嗰份文件。"
+    "問展覽日期/地點/費用嗰陣, 答案要講明係邊場展覽 (名稱+年份), 日期、地點、費用只答用戶問嗰項。"
 )
 
 
-def parse_clarification(answer):
+def _direct_intent(question):
+    try:
+        from knowledge import direct_answer_intent
+        return direct_answer_intent(question)
+    except Exception:
+        return None
+
+
+def parse_clarification(answer, question=None):
     """AI 答案係咪「俾選擇用戶揀」嗰種; 係就回傳選擇名稱 list, 唔係回傳 None。
     認【需要揀選】標記; 免費模型冇跟標記嗰陣, 用「你指邊…」加編號列做後備判斷,
-    避免將普通逐項列出嘅答案誤認做要揀。"""
+    避免將普通逐項列出嘅答案誤認做要揀。
+    地址/付款方式/流程/列清單問題唔彈候選: 傳入 question 嗰陣直接回 None
+    (app 要改傳 search_q, 見報告 UI hook)。"""
     if not answer:
+        return None
+    if question and _direct_intent(question):
         return None
     import re as _re
     lines = [ln.strip() for ln in str(answer).splitlines() if ln.strip()]
@@ -149,27 +167,51 @@ def not_found_message(original, choice):
     return f"資料入面搵唔到「{choice}」關於「{q}」嘅內容。"
 
 
-def verify_citations(answer, contexts):
-    """引用核對: 答案引用嘅檔名必須喺今次檢索結果入面存在; 頁數如果段落
-    入面冇對應頁標記, 標示頁數未核實。核對唔到嘅引用唔會扮真。"""
+def verify_citations(answer, contexts, question=None):
+    """引用核對: 答案引用嘅檔名必須喺今次檢索結果入面存在, 而且要同
+    問題相關 (on-topic); 頁數如果段落入面冇對應頁標記, 標示未核實。
+    核對唔到/唔相關嘅引用會由答案剔走並列出警告, 唔會扮真。
+    之前淨係查檔名存在: 引一份唔相關文件 (茶水間通告支持公司地址)
+    都會過關, 短名 (IFA) 仲會誤配任何含 IFA 嘅文件。"""
     import re as _re
     if not answer:
         return answer, []
     docs = [str(c.get("doc", "")) for c in (contexts or [])]
-    texts = {str(c.get("doc", "")): str(c.get("text", "")) for c in (contexts or [])}
+    texts = {str(c.get("doc", "")): str(c.get("text", ""))
+             for c in (contexts or [])}
     bad = []
-    for m in _re.finditer(r"【來源[:：]\s*([^】]+)】", answer):
+
+    def _name_hit(name):
+        n = name.lower().strip()
+        for d in docs:
+            dl = d.lower()
+            base = _re.sub(r"\.(txt|pdf|md|docx)$", "", dl)
+            if n == dl or n == base or n == base.replace("_", " "):
+                return d
+        # 部分名要夠長夠 distinctive 先算配對, 短名唔誤配
+        if len(n) >= 6:
+            return next((d for d in docs if n in d.lower()), None)
+        return None
+
+    def _repl(m):
         ref = m.group(1).strip()
         pm = _re.search(r"第\s*(\d+)\s*頁", ref)
         name = _re.sub(r"\s*第\s*\d+\s*頁.*$", "", ref).strip()
-        hit = next((d for d in docs
-                    if name and (name.lower() in d.lower()
-                                 or d.lower() in name.lower())), None)
+        hit = _name_hit(name)
         if not hit:
             bad.append(ref)
-        elif pm and f"第{pm.group(1)}頁" not in texts.get(hit, "").replace(" ", "") \
+            return ""
+        if question and _context_relevance(
+                question, {"doc": hit, "text": texts.get(hit, "")}) <= 0:
+            bad.append(ref + "（與問題不相關）")
+            return ""
+        if pm and f"第{pm.group(1)}頁" not in texts.get(hit, "").replace(" ", "") \
                 and f"第 {pm.group(1)} 頁" not in texts.get(hit, ""):
             bad.append(ref + "（頁數未核實）")
+            return "【來源: " + name + "】"
+        return m.group(0)
+
+    answer = _re.sub(r"【來源[:：]\s*([^】]+)】", _repl, answer)
     if bad:
         answer = (answer.rstrip() + "\n\n⚠ 以下引用未能喺檢索結果核對，請勿盡信："
                   + "；".join(bad))
@@ -232,6 +274,9 @@ _GATE_TIMEOUT = 5.0
 _COOLDOWN_SECONDS = {"auth": 300.0, "credits": 300.0,
                      "no_compliant_endpoint": 300.0,
                      "model_not_found": 300.0,
+                     # 每日免費額度用晒: 60 秒後再試只會再食 429,
+                     # 成日每分鐘燒一次等待; 冷卻一小時先再探。
+                     "quota_exhausted_daily": 3600.0,
                      "rate_limited": 60.0,
                      "provider_unavailable": 60.0,
                      "timeout": 30.0, "network": 30.0,
@@ -248,6 +293,17 @@ LAST_LLM_FAILURE = None
 LAST_LLM_SUCCESS = None
 _cooldown_until = 0.0
 _cooldown_category = None
+# 額度診斷計數 (只計次數, 唔記問題/內容): 分開知識問答同意圖理解,
+# 管理員睇到邊條路燒緊免費額度。答案快取: 同問題+同段落 hash 命中
+# 唔再打模型 (rerun/重問同一條唔燒額度); 段落變咗 hash 唔同自動失效。
+_CALL_STATS = {"knowledge_attempts": 0, "knowledge_success": 0,
+               "knowledge_failures": 0, "intent_attempts": 0,
+               "intent_success": 0, "intent_failures": 0,
+               "answer_cache_hits": 0, "no_context_skips": 0,
+               "clarification_retries": 0}
+_ANSWER_CACHE = {}
+_ANSWER_CACHE_MAX = 128
+_ANSWER_CACHE_TTL = 3600.0
 
 
 def _reset_llm_state():
@@ -258,6 +314,9 @@ def _reset_llm_state():
     LAST_LLM_SUCCESS = None
     _cooldown_until = 0.0
     _cooldown_category = None
+    _ANSWER_CACHE.clear()
+    for _k in _CALL_STATS:
+        _CALL_STATS[_k] = 0
 
 
 def _record_failure(category, model=None, status=None, attempts=0,
@@ -317,6 +376,10 @@ def _classify_error(exc):
     if status in (401, 403) or "authentication" in name \
             or "invalid api key" in text or "unauthorized" in text:
         return "auth", status
+    if status == 429 and any(k in text for k in
+                             ("per-day", "per day", "daily",
+                              "free-models", "free models")):
+        return "quota_exhausted_daily", status
     if status == 429 or "rate limit" in text or "rate_limit" in text \
             or "too many requests" in text \
             or "provider returned error" in text and status == 429:
@@ -383,6 +446,22 @@ def diagnose_llm_config():
         "cooldown_remaining_s": round(remaining, 1),
         "last_failure": dict(LAST_LLM_FAILURE) if LAST_LLM_FAILURE else None,
         "last_success": dict(LAST_LLM_SUCCESS) if LAST_LLM_SUCCESS else None,
+        # 路由/額度診斷: 知識問答同數字意圖理解共用同一免費額度池同
+        # 冷卻; 意圖只送問題文字 (唔送金額/數據), 知識只送相關段落。
+        # 每題正常 1 次呼叫; 模型不存在/冇零保留端點先試路由器 (第 2 次);
+        # 限流/額度/逾時即停降級原文, 唔串行燒額度。
+        "routing": {
+            "knowledge_models": _models_to_try(),
+            "intent_models": _models_to_try()[:2],
+            "zero_retention_only": True,
+            "intent_question_only": True,
+            "shared_quota_pool": True,
+            "shared_cooldown": True,
+        },
+        "call_stats": dict(_CALL_STATS),
+        "answer_cache_entries": len(_ANSWER_CACHE),
+        "intent_cache_entries": len(_INTENT_CACHE)
+        if "_INTENT_CACHE" in globals() else 0,
     }
 
 
@@ -418,12 +497,22 @@ def filter_contexts_for_ai(question, contexts):
             if any(k in low for k in ("薪金", "薪酬", "工資", "工资",
                                       "出糧", "出粮", "糧單", "salary",
                                       "payroll", "身份證", "身分證",
-                                      "身份证", "證件號碼", "hkid")):
+                                      "身份证", "證件號碼", "hkid",
+                                      "出生日期", "出生年月", "date of birth",
+                                      "個人住址", "私人地址", "住址:",
+                                      "住址：", "home address",
+                                      "護照號碼", "护照号码", "passport no",
+                                      "銀行戶口密碼", "信用卡號碼",
+                                      "信用卡号码")):
                 continue
             line = _re.sub(r"[\w.+-]+@[\w-]+\.[\w.]+",
                            "[電郵已隱藏]", line)
             line = _re.sub(r"\b[A-Za-z]{1,2}\d{6}\(?[0-9A]\)?\b",
                            "[身份證已隱藏]", line)
+            # 信用卡 16 位 (有冇空格/橫線) 一律遮; 公司收款戶口唔喺呢度遮,
+            # 付款問題本身可能要答嗰個戶口, 由權限/拒絕規則把關。
+            line = _re.sub(r"(?<!\d)(?:\d[ -]?){15}\d(?!\d)",
+                           "[信用卡已隱藏]", line)
             line = _re.sub(r"(?<!\d)(?:\+852[-\s]?)?[235689]\d{3}"
                            r"[-\s]?\d{4}(?!\d)", "[電話已隱藏]", line)
             kept.append(line)
@@ -434,14 +523,131 @@ def filter_contexts_for_ai(question, contexts):
     return out
 
 
+_RELEVANCE_STOP = {"文件", "資料", "內容", "政策", "公司", "問題", "相關",
+                   "有咩", "點樣", "係邊", "邊度", "幾多", "幾耐", "幾時",
+                   "the", "and", "for", "what", "when", "where", "how",
+                   "is", "are", "does", "please", "list", "all"}
+
+
+def _question_terms(question):
+    import re as _re
+    q = str(question or "").lower()
+    # 有效問題 (用戶已揀) 含指示句: 只拎原問題同選擇名, 唔好俾指示
+    # 入面嘅中文污染相關性 (同 app search_q 同一道理)。
+    m = _re.match(r"^(.*?)（用戶已揀：([^。]+)。", q)
+    if m:
+        q = m.group(1) + " " + m.group(2)
+    terms = []
+    for run in _re.findall(r"[\u4e00-\u9fff]{2,}", q):
+        if run not in _RELEVANCE_STOP:
+            terms.append(run)
+        for i in range(len(run) - 1):
+            bg = run[i:i + 2]
+            if bg not in _RELEVANCE_STOP and bg not in terms:
+                terms.append(bg)
+    for w in _re.findall(r"[a-z][a-z0-9_-]{1,}|\d{4}", q):
+        if w not in _RELEVANCE_STOP and w not in terms:
+            terms.append(w)
+    return terms
+
+
+def _context_relevance(question, context):
+    """段落同問題嘅相關分: 原詞命中 (檔名加權) + 同義詞命中 (半權)。
+    0 = 唔相關, 唔應該送 AI、唔應該喺降級原文出現、唔應該被引用。"""
+    terms = _question_terms(question)
+    if not terms:
+        return 1.0  # 問法太短判斷唔到, 唔好誤殺
+    doc = str(context.get("doc", "")).lower()
+    text = str(context.get("text", "")).lower()
+    try:
+        from knowledge import concept_synonyms, to_simp
+        syns = concept_synonyms(question)
+        doc_s, text_s = to_simp(doc), to_simp(text)
+        terms_s = [to_simp(t) for t in terms]
+    except Exception:
+        syns, doc_s, text_s, terms_s = [], doc, text, terms
+    score = 0.0
+    for t in terms_s:
+        if t in doc_s:
+            score += 2.0
+        if t in text_s:
+            score += 1.0
+    for s in syns:
+        if s in text_s or s in doc_s:
+            score += 0.5
+    return score
+
+
+def rank_contexts(question, contexts, limit=8):
+    """只保留相關段落, 按相關性排, 去重。
+    列清單/逐項問題保留全部 (條目本身就係答案, 關鍵字未必對中)。
+    之前降級原文照單全收頭 3 段: 問退款會出茶水間通告。"""
+    contexts = filter_contexts_for_ai(question, contexts)
+    q = str(question or "")
+    enum = any(k in q for k in ("全部", "所有", "逐項", "列出",
+                                "list all", "every")) or \
+        bool(_direct_intent(question) == "list")
+    seen, scored = set(), []
+    for i, c in enumerate(contexts or []):
+        key = (str(c.get("doc", "")), str(c.get("text", ""))[:200])
+        if key in seen:
+            continue
+        seen.add(key)
+        rel = _context_relevance(question, c)
+        if enum or rel > 0:
+            scored.append((-rel, i, c))
+    scored.sort(key=lambda x: (x[0], x[1]))
+    return [c for _r, _i, c in scored[:limit]]
+
+
+def _excerpt_window(question, text, width=600):
+    """摘錄圍繞最相關詞出現位置, 唔好淨係拎段落頭 600 字
+    (答案喺段尾嗰陣降級原文等於冇答)。"""
+    text = str(text or "").strip()
+    if len(text) <= width:
+        return text
+    low = text.lower()
+    best = None
+    for t in _question_terms(question):
+        pos = low.find(t)
+        if pos >= 0 and (best is None or pos < best):
+            best = pos
+    if best is None:
+        try:
+            from knowledge import concept_synonyms
+            for s in concept_synonyms(question):
+                pos = low.find(s)
+                if pos >= 0 and (best is None or pos < best):
+                    best = pos
+        except Exception:
+            pass
+    if best is None:
+        return text[:width].rstrip() + "……"
+    start = max(0, best - width // 3)
+    end = min(len(text), start + width)
+    return (("……" if start else "") + text[start:end].strip()
+            + ("……" if end < len(text) else ""))
+
+
+def plain_not_found(question, lang_override=None):
+    """冇答案就一句明講冇: 唔彈候選、唔列唔相關文件、唔燒 AI 額度。"""
+    lang = _detect_language(question, lang_override)
+    if lang == "English":
+        return "No relevant information was found."
+    return "資料入面搵唔到相關內容。"
+
+
 def _build_prompt(question, contexts, lang_override=None):
     import datetime
-    contexts = filter_contexts_for_ai(question, contexts)
-    parts, budget = [], 16000
-    for c in (contexts or [])[:8]:
+    # 只送相關段落 (排名+去重), 長段落摘相關窗口: 之前 8 段 x 4000 字
+    # 全塞, 又慢又貴又令模型答埋唔相關嘢。預算收窄到 9000 字。
+    contexts = rank_contexts(question, contexts, limit=8)
+    parts, budget = [], 9000
+    for c in contexts:
         if budget <= 0:
             break
-        text = str(c.get("text", ""))[:4000][:budget]
+        text = _excerpt_window(question, str(c.get("text", "")),
+                               width=min(2500, budget))
         budget -= len(text)
         parts.append(f"【來源: {c.get('doc', '')}】\n{text}")
     today = datetime.datetime.now(
@@ -460,27 +666,14 @@ def build_retrieval_fallback(question, contexts, lang_override=None):
     講明未經 AI 改寫，不會留白，亦不會把原文冒充 AI 答案。"""
     lang = _detect_language(question, lang_override)
     english = lang == "English"
-    contexts = filter_contexts_for_ai(question, contexts)
-    seen, snippets = set(), []
-    for c in (contexts or []):
-        doc = str(c.get("doc", "")).strip()
-        text = str(c.get("text", "")).strip()
-        if not text or (doc, text[:200]) in seen:
-            continue
-        seen.add((doc, text[:200]))
-        excerpt = text[:600].rstrip()
-        if len(text) > 600:
-            excerpt += "……"
-        snippets.append((doc, excerpt))
-        if len(snippets) >= 3:
-            break
+    # 只出相關段落 (個人資料已遮蔽/剔走), 摘錄圍繞相關詞;
+    # 冇相關段落就一句明講冇, 唔好拎唔相關原文充數。
+    contexts = rank_contexts(question, contexts, limit=3)
+    snippets = [(str(c.get("doc", "")).strip(),
+                 _excerpt_window(question, c.get("text", "")))
+                for c in contexts if str(c.get("text", "")).strip()]
     if not snippets:
-        if english:
-            return ("The AI answer could not be generated this time, and "
-                    "no matching source text was found. Please try again "
-                    "shortly, or adjust your keywords and search again.")
-        return ("今次未能生成 AI 答案，檢索亦未找到相關原文。"
-                "請稍後再試，或調整關鍵字後重新搜尋。")
+        return plain_not_found(question, lang_override)
     if english:
         lines = ["The AI answer could not be generated this time. "
                  "The most relevant source excerpts are shown below for "
@@ -540,6 +733,7 @@ def _ask_openrouter(prompt, key):
                 last_category, last_model = "timeout", model
                 break
             attempts += 1
+            _CALL_STATS["knowledge_attempts"] += 1
             last_model = model
             try:
                 resp = _call_model(prompt, key, model,
@@ -572,16 +766,61 @@ def _ask_openrouter(prompt, key):
     return None, _PROFESSIONAL_ERROR
 
 
+def _answer_cache_key(question, contexts, lang_override):
+    import hashlib
+    h = hashlib.sha256()
+    h.update(str(question or "").encode("utf-8"))
+    h.update(str(lang_override or "").encode("utf-8"))
+    for c in rank_contexts(question, contexts, limit=8):
+        h.update(str(c.get("doc", "")).encode("utf-8"))
+        h.update(str(c.get("text", "")).encode("utf-8"))
+    return h.hexdigest()
+
+
 def ask_llm(question, contexts, api_key=None, lang_override=None):
     """question: 用戶問題；contexts: [{'doc': 名, 'text': 段落}, ...]。
     成功回傳 (AI 答案, None)。生成失敗時回傳 (檢索原文降級回覆, None)，
     讓呼叫方照常顯示內容而非留白；失敗分類記錄於 LAST_LLM_FAILURE
-    及日誌（不含 key 或資料內容），供管理員跟進。"""
+    及日誌（不含 key 或資料內容），供管理員跟進。
+    冇相關段落: 一句明講冇, 唔打模型 (唔燒額度、唔彈候選)。
+    同問題+同段落: 快取命中唔再打模型。"""
+    ranked = rank_contexts(question, contexts, limit=8)
+    if not ranked:
+        _CALL_STATS["no_context_skips"] += 1
+        return plain_not_found(question, lang_override), None
+    cache_key = _answer_cache_key(question, contexts, lang_override)
+    hit = _ANSWER_CACHE.get(cache_key)
+    if hit and _time.monotonic() - hit[0] < _ANSWER_CACHE_TTL:
+        _CALL_STATS["answer_cache_hits"] += 1
+        return hit[1], None
     prompt = _build_prompt(question, contexts, lang_override)
     key = api_key or get_api_key()
     answer, _error = _ask_openrouter(prompt, key)
+    if answer and parse_clarification(answer) \
+            and _direct_intent(question):
+        # 地址/付款/流程/單一文件唔應該彈候選: 重問一次要直接答
+        # (只喺模型違規嗰陣先燒多一次, 正常一題一次)。
+        _CALL_STATS["clarification_retries"] += 1
+        retry_q = (f"{question}（唔好俾選擇用戶揀，唔好問指邊一個。"
+                   "直接根據資料回答；有多個值就列晒並標明係咩；"
+                   "資料冇答案就一句講搵唔到相關內容。）")
+        answer2, _e2 = _ask_openrouter(
+            _build_prompt(retry_q, contexts, lang_override), key)
+        if answer2 and not parse_clarification(answer2):
+            answer = answer2
+        elif answer2:
+            answer = plain_not_found(question, lang_override) \
+                if not _direct_intent(question) else \
+                build_retrieval_fallback(question, contexts,
+                                         lang_override)
     if answer:
-        return verify_citations(answer, contexts)[0], None
+        _CALL_STATS["knowledge_success"] += 1
+        answer = verify_citations(answer, ranked, question=question)[0]
+        if len(_ANSWER_CACHE) >= _ANSWER_CACHE_MAX:
+            _ANSWER_CACHE.pop(next(iter(_ANSWER_CACHE)))
+        _ANSWER_CACHE[cache_key] = (_time.monotonic(), answer)
+        return answer, None
+    _CALL_STATS["knowledge_failures"] += 1
     return build_retrieval_fallback(question, contexts, lang_override), None
 
 
@@ -605,6 +844,7 @@ def _stream_openrouter(prompt, key):
                 last_category, last_model = "timeout", model
                 break
             attempts += 1
+            _CALL_STATS["knowledge_attempts"] += 1
             last_model = model
             yielded = False
             try:
@@ -650,20 +890,47 @@ def _stream_openrouter(prompt, key):
 
 def ask_llm_stream(question, contexts, api_key=None, lang_override=None):
     """串流版 ask_llm：逐段 yield 答案文字。
-    生成失敗時 yield 檢索原文降級回覆，不會留白，亦不以錯誤訊息代替內容。"""
+    生成失敗時 yield 檢索原文降級回覆，不會留白，亦不以錯誤訊息代替內容。
+    冇相關段落一句明講冇唔打模型; 地址/付款/流程走非串流版,
+    模型違規彈候選嗰陣可以重問直接答 (串流已 yield 咗就收唔返)。"""
+    ranked = rank_contexts(question, contexts, limit=8)
+    if not ranked:
+        _CALL_STATS["no_context_skips"] += 1
+        yield plain_not_found(question, lang_override)
+        return
+    cache_key = _answer_cache_key(question, contexts, lang_override)
+    hit = _ANSWER_CACHE.get(cache_key)
+    if hit and _time.monotonic() - hit[0] < _ANSWER_CACHE_TTL:
+        _CALL_STATS["answer_cache_hits"] += 1
+        yield hit[1]
+        return
+    if _direct_intent(question):
+        answer, _err = ask_llm(question, contexts, api_key=api_key,
+                               lang_override=lang_override)
+        yield answer
+        return
     key = api_key or get_api_key()
     if not key:
         _record_failure("no_api_key")
         yield build_retrieval_fallback(question, contexts, lang_override)
         return
     prompt = _build_prompt(question, contexts, lang_override)
-    produced = False
+    produced, pieces = False, []
     for piece in _stream_openrouter(prompt, key):
         if piece and piece.strip():
             produced = True
+        pieces.append(piece or "")
         yield piece
     if not produced:
+        _CALL_STATS["knowledge_failures"] += 1
         yield build_retrieval_fallback(question, contexts, lang_override)
+    else:
+        _CALL_STATS["knowledge_success"] += 1
+        full = verify_citations("".join(pieces), ranked,
+                                question=question)[0]
+        if len(_ANSWER_CACHE) >= _ANSWER_CACHE_MAX:
+            _ANSWER_CACHE.pop(next(iter(_ANSWER_CACHE)))
+        _ANSWER_CACHE[cache_key] = (_time.monotonic(), full)
 
 
 # --- 路二 AI 理解: 只抽結構化意圖, 唔掂金額/數據 ---------------------------
@@ -748,6 +1015,7 @@ def extract_query_intent(question, api_key=None, timeout=8.0):
     try:
         for model in _models_to_try()[:2]:
             attempts += 1
+            _CALL_STATS["intent_attempts"] += 1
             try:
                 resp = _call_model_messages(
                     [{"role": "system", "content": _INTENT_SYSTEM_PROMPT},
@@ -790,6 +1058,7 @@ def extract_query_intent(question, api_key=None, timeout=8.0):
         _record_failure("bad_request", model=model, attempts=attempts)
         return None
     _record_success(model, attempts, int((_time.monotonic() - started) * 1000))
+    _CALL_STATS["intent_success"] += 1
     if len(_INTENT_CACHE) >= _INTENT_CACHE_MAX:
         _INTENT_CACHE.pop(next(iter(_INTENT_CACHE)))
     _INTENT_CACHE[cache_key] = dict(spec)

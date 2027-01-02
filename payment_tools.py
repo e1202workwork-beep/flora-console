@@ -6,7 +6,7 @@
 """
 
 # 防混版標記: 必須同 app_full.VERSION 一致, Admin 頁逐模組檢查。
-MODULE_VERSION = "2027.01.01-r6"
+MODULE_VERSION = "2027.01.02-r7"
 import math
 import re
 from collections import defaultdict
@@ -32,13 +32,14 @@ def num(v):
 
 
 def invoice_no(row):
+    row = row if isinstance(row, dict) else {}
     return clean(row.get("Invoice No.")) or clean(row.get("INV NO."))
 
 
 def order_amount(row):
     """訂單金額統一口徑: 表頭 Amt/總額有數用表頭; 空白/0 就
     數量×單價（新單明細合計未回填表頭嗰陣列表唔好出 0）。"""
-    row = row or {}
+    row = row if isinstance(row, dict) else {}
     for c in ("Amt", "總額(自動)", "總額（自動）", "金額", "Total"):
         if num(row.get(c)):
             return round(num(row.get(c)), 2)
@@ -56,7 +57,7 @@ DUE_COLS = ("Payment due", "付款到期日", "到期日", "付款到期", "Due 
 def due_date_text(row):
     """付款到期日/條款: 邊個欄名有值就用邊個（表單 Payment due、
     舊表付款到期日/到期日都認，查詢唔好空白）。"""
-    row = row or {}
+    row = row if isinstance(row, dict) else {}
     for c in DUE_COLS:
         if clean(row.get(c)):
             return clean(row.get(c))
@@ -66,7 +67,7 @@ def due_date_text(row):
 def sync_due_alias(row):
     """回傳 copy: Payment due/付款到期日/到期日 三個名互相補齊，
     俾查詢引擎（認唔同欄名）都搵到表單保存嘅到期日。"""
-    out = dict(row or {})
+    out = dict(row) if isinstance(row, dict) else {}
     due = due_date_text(out)
     if due:
         for c in ("Payment due", "付款到期日", "到期日"):
@@ -76,6 +77,7 @@ def sync_due_alias(row):
 
 
 def legacy_paid(row):
+    row = row if isinstance(row, dict) else {}
     amt = num(row.get("Paid Amount")) or num(row.get("付款金額")) \
         or num(row.get("已收金額"))
     date = clean(row.get("Paid date")) or clean(row.get("付款日期"))
@@ -90,6 +92,8 @@ def receipts_by_invoice(rows):
     """rows: 收款紀錄 dict list -> {invoice: [{date,amount,currency,method,customer}]}"""
     out = defaultdict(list)
     for r in rows or []:
+        if not isinstance(r, dict):
+            continue
         inv = clean(r.get("Invoice No.")) or clean(r.get("單號")) \
             or clean(r.get("invoice no."))
         amt = num(r.get("收款金額")) or num(r.get("金額")) \
@@ -141,6 +145,31 @@ def payment_state(row, receipts_map=None):
             "latest_date": max(dates) if dates else ""}
 
 
+def sync_payment_fields(row, receipts_map=None):
+    """回傳 copy: Paid Amount/Paid date/Status 同收款明細一致。
+
+    部分付款唔可以寫「已付」: 狀態一律按累計已收 vs 訂單金額推導;
+    Paid Amount = 累計已收, Paid date = 最新一筆收款日期。
+    已有嘅別名欄（付款金額/已收金額/付款日期/狀態）一併同步,
+    冇嘅唔新增, 唔改表 schema。"""
+    out = sync_due_alias(row)
+    st = payment_state(out, receipts_map)
+    paid_txt = f"{st['paid']:,.2f}" if st["paid"] else ""
+    out["Paid Amount"] = paid_txt
+    out["Paid date"] = st["latest_date"]
+    out["Status"] = st["status"]
+    for c in ("付款金額", "已收金額"):
+        if c in out:
+            out[c] = paid_txt
+    if "付款日期" in out:
+        out["付款日期"] = st["latest_date"]
+    if "狀態" in out:
+        out["狀態"] = st["status"]
+    if "Paid" in out:
+        out["Paid"] = "Y" if st["status"] == "已付" else ""
+    return out
+
+
 # ---------- 待確認收款孤兒紀錄 ----------
 def split_pending_invoices(text):
     """待確認「單號」欄拆單號: 逗號/分號/頓號分隔。"""
@@ -155,6 +184,8 @@ def pending_orphans(rows, known_invoices):
     known = {clean(v) for v in (known_invoices or []) if clean(v)}
     out = []
     for i, r in enumerate(rows or []):
+        if not isinstance(r, dict):
+            continue
         if clean(r.get("狀態")) == "已確認":
             continue
         invs = split_pending_invoices(r.get("單號"))
@@ -170,7 +201,7 @@ def can_delete_pending(perm, is_admin=False):
 
 def delete_pending_audit(row):
     """刪除 audit 文字: 單號/客戶/金額/日期/方法/TX，刪完查得返。"""
-    row = row or {}
+    row = row if isinstance(row, dict) else {}
     return (f"單號 {clean(row.get('單號')) or '（空白）'}｜"
             f"客戶 {clean(row.get('客戶')) or '（未填）'}｜"
             f"{clean(row.get('貨幣')) or 'HKD'} {clean(row.get('金額')) or '0'}｜"

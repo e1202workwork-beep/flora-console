@@ -15,7 +15,7 @@ Eric 2026-12-30 定案：
 """
 
 # 防混版標記: 必須同 app_full.VERSION 一致, Admin 頁逐模組檢查。
-MODULE_VERSION = "2027.01.01-r6"
+MODULE_VERSION = "2027.01.02-r7"
 import datetime
 
 DEPARTMENTS = ["Sales", "Marketing", "Finance", "Procurement", "HR", "Admin"]
@@ -47,6 +47,15 @@ CONTRACT_COLS = ["合約編號", "事項/合約名稱", "供應商", "類別", "
                  "流程狀態", "備註"]
 
 
+def _row(row):
+    return row if isinstance(row, dict) else {}
+
+
+def _rows(rows):
+    return [r for r in (rows or []) if isinstance(r, dict)] \
+        if isinstance(rows, (list, tuple)) else []
+
+
 def s(v):
     t = str(v if v is not None else "").strip()
     return "" if t in ("nan", "NaT", "None") else t
@@ -55,7 +64,7 @@ def s(v):
 def num(v):
     try:
         return float(s(v).replace(",", "").replace("HK$", "") or 0)
-    except ValueError:
+    except (TypeError, ValueError):
         return 0.0
 
 
@@ -81,6 +90,7 @@ def inbound_amounts(row):
     部分收貨：應付 = 實際收貨數量 × 單價（冇單價就按 Invoice 金額比例）；
     差額 = Invoice 金額 − 應付，等下批到貨先付，唔使 supplier 改單。
     改單（revised invoice / credit note）後應付跟改單後 Invoice 金額。"""
+    row = _row(row)
     qty, price = num(row.get("數量")), num(row.get("單價"))
     inv = num(row.get("Invoice金額"))
     applied = qty * price if qty and price else num(row.get("申請金額")) or inv
@@ -99,6 +109,7 @@ def inbound_amounts(row):
 
 
 def inbound_status(row):
+    row = _row(row)
     if s(row.get("付款日期")):
         return "已付款"
     if s(row.get("老闆付款批核")) == "已批核":
@@ -121,6 +132,7 @@ def inbound_status(row):
 
 
 def refresh_inbound(row):
+    row = dict(_row(row))
     applied, payable, diff = inbound_amounts(row)
     if applied:
         row["申請金額"] = fmt(applied)
@@ -132,6 +144,7 @@ def refresh_inbound(row):
 
 # ---------- Procurement 出貨 ----------
 def outbound_status(row):
+    row = _row(row)
     if s(row.get("出貨日期")) or s(row.get("備貨狀態")) == "已出貨":
         return "已出貨"
     if s(row.get("備貨狀態")) == "備貨中":
@@ -141,6 +154,7 @@ def outbound_status(row):
 
 # ---------- HR 入職 ----------
 def onboard_status(row):
+    row = _row(row)
     done = [s(row.get("所需Access Right")), s(row.get("HR開權限狀態")) == "已開",
             s(row.get("Cleaning安排")), s(row.get("Stationery安排")),
             s(row.get("Training安排"))]
@@ -155,13 +169,14 @@ def onboard_status(row):
 
 def onboard_alerts(rows, dept=None):
     """部門 Head alert：自己部門未 mark access right 嘅新員工。"""
-    return [r for r in rows if s(r.get("員工姓名"))
+    return [r for r in _rows(rows) if s(r.get("員工姓名"))
             and not s(r.get("所需Access Right"))
             and (dept is None or s(r.get("部門")) == dept)]
 
 
 # ---------- Admin 合約 ----------
 def contract_status(row, on=None):
+    row = _row(row)
     if s(row.get("付款日期")):
         return "已付款"
     if s(row.get("老闆Approval")) == "已批核":
@@ -177,7 +192,7 @@ def contract_status(row, on=None):
     if s(row.get("續約決定")) == "不續約":
         return "不續約"
     due = parse_date(row.get("到期日"))
-    on = on or datetime.date.today()
+    on = on if isinstance(on, datetime.date) else datetime.date.today()
     if due and due < on:
         return "已到期（待Admin決定）"
     if due and (due - on).days <= 30:
@@ -186,9 +201,9 @@ def contract_status(row, on=None):
 
 
 def contract_alerts(rows, on=None):
-    on = on or datetime.date.today()
+    on = on if isinstance(on, datetime.date) else datetime.date.today()
     out = []
-    for r in rows:
+    for r in _rows(rows):
         due = parse_date(r.get("到期日"))
         if due and (due - on).days <= 30 and s(r.get("續約決定")) not in ("續約", "不續約"):
             out.append(r)
@@ -198,7 +213,7 @@ def contract_alerts(rows, on=None):
 # ---------- Finance 待付款（由入貨 + 合約自動彙集，唔使人手抄） ----------
 def payable_rows(inbound, contracts):
     out = []
-    for r in inbound:
+    for r in _rows(inbound):
         if inbound_status(r) == "待付款（Finance）":
             out.append({"來源": "Procurement入貨",
                         "編號": s(r.get("申請編號")) or s(r.get("PO編號")),
@@ -211,7 +226,7 @@ def payable_rows(inbound, contracts):
                         "部門Head批核人/日期": s(r.get("部門Head批核人/日期")),
                         "老闆付款批核人/日期": s(r.get("老闆付款批核人/日期")),
                         "_tx": s(r.get("Transaction ID"))})
-    for r in contracts:
+    for r in _rows(contracts):
         if contract_status(r) == "待付款（Finance）":
             out.append({"來源": "Admin合約",
                         "編號": s(r.get("合約編號")),
@@ -244,8 +259,9 @@ def build_alerts(inbound, onboard, contracts, my_depts, admin=False,
                  email="", on=None):
     """回傳 alert groups: [{title, items:[{detail,dept,sub_key,sub_value,sheet,row}]}]
     只俾有權處理嘅人: 部門權限過濾, 申請人通知只俾申請人本人 (email 配對) 或 admin。"""
-    on = on or datetime.date.today()
-    my = set(my_depts or [])
+    on = on if isinstance(on, datetime.date) else datetime.date.today()
+    inbound, onboard, contracts = _rows(inbound), _rows(onboard), _rows(contracts)
+    my = {my_depts} if isinstance(my_depts, str) else set(my_depts or [])
     groups = []
 
     def add(title, items):

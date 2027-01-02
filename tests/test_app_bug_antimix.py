@@ -49,7 +49,7 @@ class VersionMarkerTest(unittest.TestCase):
         # 同 app VERSION 一致, 唔准得個別模組標記。
         import importlib
         v = _app_version()
-        self.assertEqual(v, "2027.01.01-r6")
+        self.assertEqual(v, "2027.01.02-r7")
         for name in ("order_lines", "payment_tools", "finance_tools",
                      "aggregate_tools", "workflow_tools", "workflow_ui",
                      "approval_tools", "access_settings", "company_config",
@@ -200,7 +200,7 @@ class ExhibitionTwoStageTest(unittest.TestCase):
         # 檢索只中一場都要由全部展覽會文件出選擇清單
         self.assertIn("_cands_all = entity_candidates(search_q, _all_names)",
                       APP_SRC)
-        self.assertIn("_exh_scope and len(_cands) >= 2", APP_SRC)
+        self.assertIn("knowledge_gate(search_q, results, _cands", APP_SRC)
 
     def test_knowledge_gate(self):
         import knowledge

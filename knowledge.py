@@ -5,7 +5,7 @@ Confidential 內容有獨立 level 欄位, 搜尋前先按權限過濾, 未解�
 """
 
 # 防混版標記: 必須同 app_full.VERSION 一致, Admin 頁逐模組檢查。
-MODULE_VERSION = "2027.01.01-r6"
+MODULE_VERSION = "2027.01.02-r7"
 import os
 import re
 import sqlite3
@@ -36,6 +36,28 @@ _TRAD_SIMP = {
     "賣": "卖", "實": "实", "習": "习", "標": "标", "準": "准", "攤": "摊", "樣": "样",
     "圖": "图", "牆": "墙", "電": "电", "燈": "灯", "櫃": "柜", "枱": "台",
     "門": "门", "開": "开", "關": "关", "時": "时", "間": "间", "點": "点",
+    # 政策/人事/展覽常用字: 之前缺呢批, 繁體問簡體文件 (或相反) 會成詞對唔上,
+    # 例如「遲到」「離職」「試用期」「報銷」「參展費」「場地」。
+    "遲": "迟", "離": "离", "職": "职", "試": "试", "驗": "验", "規": "规",
+    "則": "则", "條": "条", "償": "偿", "賠": "赔", "損": "损", "壞": "坏",
+    "維": "维", "換": "换", "輸": "输", "倉": "仓", "庫": "库", "盤": "盘",
+    "數": "数", "優": "优", "贈": "赠", "滿": "满", "減": "减", "積": "积",
+    "兌": "兑", "禮": "礼", "廳": "厅", "參": "参", "閉": "闭", "預": "预",
+    "約": "约", "記": "记", "簽": "签", "護": "护", "銷": "销", "辭": "辞",
+    "曠": "旷", "補": "补", "貼": "贴", "津": "津", "獎": "奖", "懲": "惩",
+    "訓": "训", "練": "练", "晉": "晋", "績": "绩", "評": "评", "核": "核",
+    "訴": "诉", "隱": "隐", "私": "私", "訪": "访", "衛": "卫", "潔": "洁",
+    "維": "维", "修": "修", "養": "养", "療": "疗", "醫": "医", "藥": "药",
+    "產": "产", "嬰": "婴", "喪": "丧", "婚": "婚", "喪": "丧", "節": "节",
+    "慶": "庆", "曆": "历", "農": "农", "曆": "历", "週": "周", "禮": "礼",
+    "拜": "拜", "幾": "几", "耐": "耐", "邊": "边", "喺": "喺", "嘅": "嘅",
+    "咩": "咩", "乜": "乜", "唔": "唔", "冇": "冇", "俾": "俾", "攞": "攞",
+    "諗": "谂", "講": "讲", "話": "话", "聽": "听", "睇": "睇", "搵": "揾",
+    "揀": "拣", "選": "选", "擇": "择", "決": "决", "議": "议", "會": "会",
+    "總": "总", "經": "经", "理": "理", "監": "监", "督": "督", "導": "导",
+    "領": "领", "組": "组", "織": "织", "構": "构", "權": "权", "限": "限",
+    "責": "责", "任": "任", "務": "务", "範": "范", "圍": "围", "級": "级",
+    "別": "别", "類": "类", "別": "别", "項": "项", "目": "目", "錄": "录",
 }
 _TRAD_TO_SIMP = str.maketrans(_TRAD_SIMP)
 
@@ -50,26 +72,38 @@ def to_simp(text):
 QUERY_DEPTS = ["Sales", "Marketing", "Finance", "Procurement", "HR", "Admin"]
 QUERY_SCOPES = ["以上全部"] + QUERY_DEPTS + ["展覽會", "其他"]
 _SCOPE_KEYWORDS = [
-    ("展覽會", ("展覽", "展会", "展會", "exhibition", "expo", "trade fair",
+    ("展覽會", ("展覽", "展会", "展會", "電子展", "电子展", "展期",
+                "參展", "参展", "展商", "exhibition", "expo", "trade fair",
                 "booth", "攤位", "展台", "ifa", "messe", "fair_")),
     # 薪金/出糧歸 Finance (payroll 只俾 Finance, 見權限規則), 唔好跌入
     # HR 或「其他」俾冇權限嘅人喺全部範圍搜到。
     ("Finance", ("finance", "財務", "财务", "invoice", "收款", "付款",
                  "bank", "銀行", "银行", "做賬", "做账", "accounting",
                  "付款方式", "付款條款", "payment method",
-                 "payment terms", "薪金", "薪酬", "工資", "工资",
+                 "payment terms", "退款", "refund", "報銷", "报销",
+                 "reimbursement", "折扣", "discount", "發票", "发票",
+                 "薪金", "薪酬", "工資", "工资",
                  "人工", "salary", "payroll", "出糧", "出粮")),
     ("HR", ("hr_", "hr/", "人力", "員工", "员工", "考勤", "假期",
-            "mpf", "強積金", "强积金", "入職", "入职")),
+            "年假", "病假", "annual leave", "sick leave", "離職", "离职",
+            "辭職", "辞职", "試用期", "试用期", "probation", "加班",
+            "overtime", "遲到", "迟到", "培訓", "培训", "training",
+            "考核", "晉升", "晋升", "紀律", "纪律", "員工手冊",
+            "员工手册", "mpf", "強積金", "强积金", "入職", "入职")),
     ("Procurement", ("procurement", "採購", "采购", "入貨", "入货",
-                     "出貨", "出货", "supplier", "供應商", "供应商")),
+                     "出貨", "出货", "supplier", "供應商", "供应商",
+                     "庫存", "库存", "inventory")),
     ("Marketing", ("marketing", "市場推廣", "市场推广", "宣傳", "宣传",
                    "campaign", "廣告", "广告")),
     ("Admin", ("admin", "行政", "合約", "合约", "contract", "租約", "租约",
                "公司地址", "辦公室地址", "办公室地址", "company address",
-               "office address")),
+               "office address", "公司資料", "公司资料", "company profile",
+               "保安", "security policy", "私隱", "隐私", "privacy",
+               "訪客", "访客", "門禁", "门禁", "倉庫", "仓库", "warehouse")),
     ("Sales", ("sales", "銷售", "销售", "crm", "訂單", "订单", "客戶",
-               "客户", "quotation", "報價", "报价")),
+               "客户", "quotation", "報價", "报价", "退貨", "退货",
+               "換貨", "换货", "保養", "保养", "warranty", "送貨",
+               "送货", "delivery", "出貨", "出货")),
 ]
 
 
@@ -198,8 +232,154 @@ def sensitive_refusal(question):
 
 def is_exhibition_question(question):
     q = to_simp(question or "").lower()
-    return any(k in q for k in ("展覽", "展览", "展會", "展会",
+    return any(k in q for k in ("展覽", "展览", "展會", "展会", "電子展",
+                                "电子展", "參展", "参展",
                                 "exhibition", "expo", "trade fair"))
+
+
+# ---- 概念同義詞 (中英/口語互通) -------------------------------------------
+# 之前同義詞只涵蓋展台/地址/付款少數詞: 「年假有幾多日」對英文
+# Annual Leave Policy 完全搵唔到 (檔名有年假都俾計分門檻擋走),
+# 「參展費/展期/展覽地點」對英文 fee/dates/venue 文件亦零命中。
+# 概念組: 問題出現組內任何一個詞, 其他詞做同義檢索詞 (權重低過原詞)。
+_CONCEPTS = [
+    ("年假", "annual leave", "大假"), ("病假", "sick leave", "病假紙"),
+    ("假期", "leave", "holiday"), ("產假", "maternity leave"),
+    ("退款", "refund"), ("退貨", "returns", "return policy"),
+    ("換貨", "exchange"), ("保養", "warranty"), ("維修", "repair"),
+    ("報銷", "reimbursement", "expense claim"), ("加班", "overtime"),
+    ("遲到", "late arrival", "lateness"), ("離職", "辭職", "resignation",
+     "resign"), ("試用期", "probation"), ("折扣", "discount"),
+    ("送貨", "delivery"), ("運費", "shipping fee", "delivery fee"),
+    ("地址", "address"), ("公司地址", "company address", "office address"),
+    ("辦公室", "office"), ("付款", "payment"), ("付款方式", "payment method",
+     "payment terms", "how to pay", "付款條款"),
+    ("轉賬", "bank transfer"), ("轉數快", "fps"), ("支票", "cheque", "check"),
+    ("信用卡", "credit card"), ("流程", "process", "procedure"),
+    ("步驟", "steps", "step"), ("審批", "approval", "approve"),
+    ("申請", "application", "apply"), ("參展費", "展覽費用", "booth fee",
+     "participation fee", "exhibition fee", "攤位費"),
+    ("展期", "展覽日期", "show dates", "exhibition dates", "show date"),
+    ("地點", "場地", "venue", "location"), ("開放時間", "opening hours",
+     "opening times"), ("截止", "deadline"), ("報名", "registration",
+     "register"), ("門票", "ticket", "admission"), ("入場", "admission"),
+    ("高度", "height", "maximum booth height"), ("展台", "booth", "stand"),
+    ("攤位", "booth", "stand"), ("搭建", "construction", "custom-built"),
+    ("電力", "electrical", "electricity"), ("按金", "deposit"),
+    ("牆", "wall"), ("封閉牆", "closed wall"), ("圖紙", "drawing"),
+    ("交圖", "drawing submission"), ("合約", "contract"),
+    ("員工", "employee", "staff"), ("客戶", "customer", "client"),
+    ("供應商", "supplier"), ("採購", "procurement", "purchasing"),
+    ("庫存", "inventory", "stock"), ("發票", "invoice"),
+    ("會議", "meeting"), ("培訓", "training"),
+    ("考核", "appraisal", "performance review"), ("晉升", "promotion"),
+    ("投訴", "complaint"), ("保安", "security"), ("私隱", "privacy"),
+    ("辦公時間", "office hours"), ("倉庫", "warehouse"),
+    ("停車", "parking"), ("訪客", "visitor"), ("門禁", "access control"),
+    ("費用", "fee", "fees", "cost", "price", "收費", "價錢"),
+    ("日期", "date", "dates"), ("幾時", "when", "date"),
+    ("上限", "maximum", "limit", "cap"), ("通知期", "notice period"),
+    ("警告", "warning"), ("證明", "certificate", "proof"),
+]
+
+
+def _triggered_concepts(question):
+    """[(問題原詞, [同義詞...]), ...]: 覆蓋率 credit 按原詞長度計,
+    唔好一個通用同義詞命中就當成條問題覆蓋晒。"""
+    q = to_simp(question or "").lower()
+    out = []
+    for group in _CONCEPTS:
+        norm = [to_simp(t).lower() for t in group]
+        hit = next((t for t in norm if t in q), None)
+        if hit:
+            out.append((hit, [t for t in norm if t not in q]))
+    return out
+
+
+def concept_synonyms(question):
+    """問題觸發嘅同義詞清單 (簡體/小寫, 去重, 唔含問題原詞本身)。"""
+    out = []
+    for _hit, syns in _triggered_concepts(question):
+        for t in syns:
+            if t not in out:
+                out.append(t)
+    return out
+
+
+def direct_answer_intent(question):
+    """公司層面單一答案問題: 地址/付款方式/流程/列清單。
+    呢類問題唔應該彈「你問緊邊一個」候選 (之前展覽會範圍問公司地址、
+    Finance 範圍問付款方式都會彈); 有多個值就直接列晒標明係咩。
+    展覽場地/展期/參展費唔係 direct: 多場展會未指明要先揀。"""
+    q = to_simp(question or "").lower()
+    raw = (question or "").lower()
+    if is_list_question(question):
+        return "list"
+    if any(k in q for k in ("公司地址", "辦公室地址", "办公室地址",
+                            "company address", "office address")) or (
+            "地址" in q and not is_exhibition_question(question)):
+        return "address"
+    # 展覽專屬付款/流程每場唔同, 未指明邊場唔係公司單一答案。
+    if is_exhibition_question(question) and "公司" not in q:
+        return None
+    if any(k in q for k in ("付款方式", "付款條款", "付款条款",
+                            "點樣付款", "点样付款", "點付款", "點俾錢",
+                            "点俾钱", "點畀錢", "payment method",
+                            "payment terms", "how to pay",
+                            "how do i pay", "點樣俾錢")):
+        return "payment"
+    if any(k in q for k in ("流程", "步驟", "步骤", "點申請", "点申请",
+                            "點樣申請", "申請程序", "process",
+                            "procedure", "how to apply")):
+        return "process"
+    return None
+
+
+def is_list_question(question):
+    """問知識庫有咩文件/條目清單 (唔係問內容): 應該直接列索引,
+    唔好拎內容段落估, 亦唔好彈候選。"""
+    q = to_simp(question or "").lower()
+    if any(k in q for k in ("有咩文件", "有咩資料", "有咩條目", "有咩政策",
+                            "文件清單", "資料清單", "條目清單", "政策清單",
+                            "列出文件", "列出全部文件", "列出所有文件",
+                            "知識庫有", "知识库有", "索引有咩",
+                            "what documents", "list documents",
+                            "list all documents", "what files")):
+        return True
+    return bool(re.search(r"(列出|列晒|list).{0,6}(文件|資料|條目|政策|documents|files)", q))
+
+
+def results_have_answer(results):
+    """檢索結果係咪真係有答到嘅嘢。冇/覆蓋太低 = 明講冇,
+    唔好彈候選俾用戶揀一堆唔相關文件 (no-answer 唔係 ambiguous)。"""
+    if not results:
+        return False
+    top = results[0]
+    if top.get("score", 0) >= 1000:
+        return True
+    return top.get("coverage", 0) >= 0.34
+
+
+def knowledge_gate(question, results, candidates, scope=None,
+                   confidence="medium"):
+    """查詢閘門: direct 直接答 / choose 先揀實體 / none 明講冇。
+    app 應該用呢個結果決定彈唔彈候選, 唔好淨靠信心分級。"""
+    if direct_answer_intent(question):
+        if results_have_answer(results) or is_list_question(question):
+            return {"action": "direct",
+                    "reason": direct_answer_intent(question)}
+        return {"action": "none", "reason": "no_answer"}
+    if not results_have_answer(results):
+        # 展覽通用屬性 (開放時間/展期) 檢索弱命中都可能係多場未指明,
+        # 有候選就先揀; 其他 no-answer 直接講冇, 唔彈候選。
+        if candidates and len(candidates) >= 2 and (
+                scope == "展覽會" or is_exhibition_question(question)):
+            return {"action": "choose", "reason": "exhibition_unnamed"}
+        return {"action": "none", "reason": "no_answer"}
+    if needs_two_stage(scope, question, candidates, confidence,
+                       results=results):
+        return {"action": "choose", "reason": "ambiguous_entity"}
+    return {"action": "direct", "reason": "single_or_named"}
 
 
 def permission_refusal(question, tables, allowed_depts, table_dept,
@@ -231,13 +411,19 @@ _CAND_STOP_TOKENS = {"the", "and", "for", "show", "expo", "fair",
 
 
 def entity_base_name(name):
-    """同一實體嘅摘要/補充檔歸返同一個候選名, 唔好俾用戶揀兩次同一樣。"""
+    """同一實體嘅摘要/補充檔/版本檔歸返同一個候選名, 唔好俾用戶揀兩次同一樣。
+    年份保留 (IFA 2026 同 IFA 2027 係兩個實體, 唔可以合併);
+    版本號/日期後綴剔走 (退款政策_v1/_v2 係同一政策嘅版本)。"""
     base = str(name or "").strip()
-    if base.lower().endswith(".txt"):
-        base = base[:-4]
+    if base.lower().endswith((".txt", ".pdf", ".md", ".docx")):
+        base = base.rsplit(".", 1)[0]
     for suf in _CAND_SUFFIXES:
         if base.endswith(suf):
             base = base[: -len(suf)]
+    base = re.sub(r"[\s_-]*v\d+(?:\.\d+)?$", "", base, flags=re.I)
+    base = re.sub(r"[\s_-]*(?:新版|舊版|旧版|修訂版|修订版|final|draft)$",
+                  "", base, flags=re.I)
+    base = re.sub(r"[\s_-]*20\d{2}[-_]?\d{2}[-_]?\d{2}$", "", base)
     return base.strip(" _-")
 
 
@@ -246,41 +432,73 @@ def _candidate_named_in_question(question, candidate):
     cand = (candidate or "").lower()
     if cand and cand in q:
         return True
+    # 年份分辨: 候選有年份而問題寫咗另一個年份, 呢個候選唔係被指明嗰個
+    # (之前「IFA 2027」會令 IFA 2026 都算已指明, 直接答錯年份)。
+    cand_years = set(re.findall(r"20\d{2}", cand))
+    q_years = set(re.findall(r"20\d{2}", q))
+    if cand_years and q_years and not (cand_years & q_years):
+        return False
     tokens = [t for t in re.findall(r"[a-z]{2,}", cand)
               if t not in _CAND_STOP_TOKENS]
     # 問題寫咗候選嘅 distinctive 英文詞 (例如 IFA) 就算已指明;
     # 中文候選要成串或者頭 4 字出現先算, 避免「展覽」呢類通用詞誤判。
-    if tokens and any(t in q for t in tokens):
+    if tokens and any(re.search(rf"\b{re.escape(t)}\b", q) for t in tokens):
+        # 有年份候選: 問題冇寫年份嗰陣, 淨係品牌名唔算指明邊一年,
+        # 要等 entity_candidates 睇埋有冇同品牌其他年份先決定。
         return True
     cn = re.sub(r"[^\u4e00-\u9fff]", "", candidate or "")
     return len(cn) >= 4 and cn[:4] in (question or "")
 
 
+_GENERIC_CANDIDATES = ("2nd_brain", "2nd brain", "master_index",
+                       "master index", "知識庫索引", "知识库索引",
+                       "index.txt", "索引條目")
+
+
 def entity_candidates(question, names, limit=6):
-    """兩段式候選實體: 去重 (摘要/補充檔合併)。
+    """兩段式候選實體: 去重 (摘要/補充檔/版本合併), 剔走索引本身。
     問題已經指明其中一個候選就回空清單 (唔使再揀, 直接答嗰個),
-    唔好剩低其他候選又逼用戶揀。"""
-    out, seen = [], set()
+    唔好剩低其他候選又逼用戶揀; 但同品牌唔同年份 (IFA 2026/2027)
+    而問題冇寫年份嗰陣唔算指明, 要俾用戶揀年份。"""
+    bases, seen = [], set()
     for name in names or []:
         base = entity_base_name(name)
         key = base.lower()
-        if not base or key in seen:
+        if not base or key in seen or len(base) > 80:
+            continue
+        if any(g in key for g in _GENERIC_CANDIDATES):
             continue
         seen.add(key)
-        if _candidate_named_in_question(question, base):
-            return []
-        out.append(base)
-        if len(out) >= limit:
-            break
-    return out
+        bases.append(base)
+    q_years = set(re.findall(r"20\d{2}", question or ""))
+    for base in bases:
+        if not _candidate_named_in_question(question, base):
+            continue
+        base_years = set(re.findall(r"20\d{2}", base))
+        if base_years and not q_years:
+            head = re.sub(r"20\d{2}", "", base).strip(" _-").lower()
+            siblings = [b for b in bases if b != base and head and
+                        re.sub(r"20\d{2}", "", b).strip(" _-").lower() == head]
+            if siblings:
+                break  # 同品牌多個年份未指明: 照出候選俾用戶揀
+        return []
+    return bases[:limit]
 
 
-def needs_two_stage(scope, question, candidates, confidence="medium"):
+def needs_two_stage(scope, question, candidates, confidence="medium",
+                    results=None):
     """係咪要先俾用戶揀實體先答。
     展覽會資料範圍: 有兩個或以上候選展會而問題冇指明邊個, 一律
     先揀 (唔靠信心分級, 信心高都唔可以估邊場); 其他範圍跟舊規則
-    信心低先揀。問全部/逐項列出就直接答晒, 唔使揀。"""
+    信心低先揀。問全部/逐項列出就直接答晒, 唔使揀。
+    地址/付款方式/流程/列清單係公司層面單一答案, 直接答唔彈候選;
+    傳入 results 而檢索冇答到嘅嘢 (no-answer) 亦唔彈, 明講冇。"""
     if len(candidates or []) < 2:
+        return False
+    if direct_answer_intent(question):
+        return False
+    if results is not None and not results_have_answer(results) and not (
+            scope == "展覽會" or is_exhibition_question(question)):
         return False
     if any(k in (question or "") for k in
            ("全部", "所有", "逐項", "列出", "list all", "every")):
@@ -409,6 +627,108 @@ _ENSURED = {}
 _TITLE_DOCS = {}
 
 
+def list_knowledge_entries(db_path=DB_PATH, allowed_levels=("Shared",),
+                           scope=None, allowed_depts=None,
+                           privileged=False):
+    """知識庫條目清單 (文件層面, 唔係內容段落): 每份文件一行,
+    連分類、實體名、切片數、摘要。權限先行: level 唔啱、薪金文件
+    冇 Finance 權限, 連文件名都唔出現。scope 只列嗰類。"""
+    if not os.path.exists(db_path):
+        return []
+    conn = sqlite3.connect(db_path)
+    try:
+        placeholders = ",".join("?" for _ in allowed_levels)
+        rows = conn.execute(
+            f"SELECT doc_name, level, COUNT(*), MIN(summary) FROM chunks"
+            f" WHERE level IN ({placeholders}) GROUP BY doc_name, level",
+            list(allowed_levels)).fetchall()
+        cats = {}
+        try:
+            cats = {d: c for d, c in conn.execute(
+                "SELECT doc_name, category FROM docs") if c}
+        except sqlite3.Error:
+            cats = {}
+    except sqlite3.Error:
+        return []
+    finally:
+        conn.close()
+    out = []
+    for doc, level, n_chunks, summary in rows:
+        if not doc_visible_to(doc, allowed_depts or [],
+                              privileged=privileged):
+            continue
+        category = cats.get(doc) or classify_doc(doc)
+        if scope and scope != "以上全部" and category != scope:
+            continue
+        out.append({"doc": doc, "entity": entity_base_name(doc),
+                    "category": category, "level": level,
+                    "chunks": n_chunks, "summary": summary or "",
+                    "years": sorted(set(re.findall(r"20\d{2}", doc)))})
+    out.sort(key=lambda e: (e["category"], e["entity"].lower()))
+    return out
+
+
+def entity_index(db_path=DB_PATH, allowed_levels=("Shared",), scope=None,
+                 allowed_depts=None, privileged=False):
+    """分類/實體索引: 按分類分組, 同一實體嘅摘要/補充/版本檔合併做
+    一個條目 (docs 列晒變體), 年份唔同分開 (IFA 2026 vs 2027)。"""
+    grouped = {}
+    for e in list_knowledge_entries(db_path, allowed_levels, scope,
+                                    allowed_depts, privileged):
+        key = (e["category"], e["entity"].lower())
+        g = grouped.setdefault(key, {"category": e["category"],
+                                     "entity": e["entity"], "docs": [],
+                                     "years": e["years"], "chunks": 0})
+        g["docs"].append(e["doc"])
+        g["chunks"] += e["chunks"]
+    out = {}
+    for g in grouped.values():
+        out.setdefault(g["category"], []).append(g)
+    for items in out.values():
+        items.sort(key=lambda g: g["entity"].lower())
+    return out
+
+
+def list_answer(entries, question=""):
+    """列清單問題嘅確定性答案 (唔使 AI, 唔燒額度): 按分類列實體名;
+    冇條目就一句明講冇。entries 可以係 list_knowledge_entries 或
+    entity_index 嘅結果。"""
+    english = bool(re.search(r"[A-Za-z]{3,}", question or "")) and not \
+        re.search(r"[\u4e00-\u9fff]", question or "")
+    if isinstance(entries, dict):
+        grouped = entries
+    else:
+        grouped = {}
+        seen = set()
+        for e in entries or []:
+            key = (e.get("category", "其他"), e.get("entity", e.get("doc", "")))
+            if key in seen:
+                continue
+            seen.add(key)
+            grouped.setdefault(key[0], []).append(
+                {"entity": key[1], "docs": [e.get("doc", "")]})
+    total = sum(len(v) for v in grouped.values())
+    if not total:
+        return ("No documents are available in the knowledge base."
+                if english else "知識庫入面冇文件。")
+    lines = [f"Knowledge base documents ({total}):" if english
+             else f"知識庫共有 {total} 個條目："]
+    for category in QUERY_SCOPES[1:] + [c for c in grouped
+                                        if c not in QUERY_SCOPES]:
+        items = grouped.get(category)
+        if not items:
+            continue
+        lines.append(f"\n【{category}】")
+        for g in items:
+            variants = [d for d in g.get("docs", [])
+                        if entity_base_name(d) != g["entity"]
+                        or d != g["entity"]]
+            suffix = (f"（{len(g['docs'])} 份檔案）"
+                      if len(g.get("docs", [])) > 1 else "")
+            lines.append(f"- {g['entity']}{suffix}")
+    return "\n".join(lines)
+
+
 def search(query, allowed_levels=("Shared",), top_n=5, db_path=DB_PATH,
            doc_names=None, scope=None):
     """先按 level 過濾, 再做 FTS5 檢索, 未解鎖的 Confidential 不會入候選。
@@ -432,30 +752,45 @@ def search(query, allowed_levels=("Shared",), top_n=5, db_path=DB_PATH,
         return []
     # 繁簡通用 + 逐字計分: 查詢先轉簡體, 再拆做單字計分 (「幾時交圖」唔會要求
     # 四個字連埋一齊出現, 只要段落有齊「交」「圖」等關鍵字就搵到; 整句命中再加分)
-    SYNONYMS = {"高度": ["height", "maximum booth height"], "展台": ["booth", "stand"],
-                "攤位": ["booth", "stand"], "搭建": ["construction", "custom-built"],
-                "電力": ["electrical", "electricity"], "電": ["electrical"],
-                "按金": ["deposit"], "截止": ["deadline", "before"],
-                "高度限制": ["maximum height"], "牆": ["wall"], "封閉牆": ["closed wall"],
-                "圖紙": ["drawing"], "交圖": ["drawing submission"],
-                # 公司地址/付款方式: 文件可能英文寫, 中文問都要搵到
-                "地址": ["address"], "公司地址": ["company address",
-                "office address", "address"], "辦公室": ["office"],
-                "付款方式": ["payment method", "payment terms",
-                "付款條款", "how to pay"], "付款": ["payment"],
-                "點樣付款": ["payment method", "how to pay",
-                "payment instructions"], "轉賬": ["bank transfer"],
-                "支票": ["cheque", "check"], "信用卡": ["credit card"]}
-    extra_terms = []
-    for k, vs in SYNONYMS.items():
-        if k in (query or ""):
-            extra_terms.extend(vs)
+    # 概念同義詞 (中英互通): 年假<->annual leave、參展費<->booth fee 等,
+    # 見 _CONCEPTS。extra_terms 權重低過原詞, 唔好俾同義詞蓋過 exact 命中。
+    extra_terms = concept_synonyms(query)
     simp_query = to_simp(query)
     _STOP = {"文件", "相关", "呢份", "这份", "讲咩", "内容", "资料", "边份",
              "边个", "点样", "系咩", "什么", "甚么", "请问", "帮我", "查下", "睇下",
              "系边", "喺边", "边度", "有咩", "可以用", "我哋", "我地",
              "点样俾", "点俾", "係邊", "邊度", "點樣", "點俾"}
-    simp_terms = [to_simp(t) for t in terms if to_simp(t) not in _STOP] or [to_simp(t) for t in terms]
+    # 通用詞唔計覆蓋率: 「年假政策」嘅「政策」、「公司地址」嘅「公司」
+    # 喺邊份文件都可能出現, 計埋會令無關政策文件同真正嗰份同分。
+    _GENERIC = {"文件", "资料", "内容", "政策", "条款", "公司", "问题",
+                "相关", "规定", "指引", "事项", "方面", "情况", "资料库",
+                "知识库", "the", "and", "for", "what", "when", "where",
+                "how", "is", "are", "does", "do", "can", "please"}
+    simp_terms = [to_simp(t) for t in terms
+                  if to_simp(t) not in _STOP
+                  and to_simp(t).lower() not in _GENERIC] \
+        or [to_simp(t) for t in terms if to_simp(t) not in _STOP] \
+        or [to_simp(t) for t in terms]
+    # 問題入面嘅概念原詞做 exact 片語 (年假政策 -> 年假), 通用概念唔加。
+    for _group in _CONCEPTS:
+        for _t in _group:
+            _st = to_simp(_t)
+            if _st in simp_query and _st not in simp_terms \
+                    and _st not in _GENERIC and len(_st) >= 2:
+                simp_terms.append(_st)
+    # 中文長詞拆 bigram 做片語計分 (香港電子展 -> 香港/電子/子展),
+    # 唔係成串詞先算命中; 通用/疑問 bigram 唔加。
+    _q_chars_stop = set("有几多耐点样计系边度可以唔要个咩乜嘅呢呀啦几时")
+    for _run in re.findall(r"[\u4e00-\u9fff]{3,}", simp_query):
+        for _i in range(len(_run) - 1):
+            _bg = _run[_i:_i + 2]
+            if _bg not in simp_terms and _bg not in _GENERIC \
+                    and not (set(_bg) & _q_chars_stop):
+                simp_terms.append(_bg)
+    # Exact 編號 (POL-HR-003 之類): 命中文件/段落要壓倒性加分。
+    _code_terms = [c.lower() for c in re.findall(
+        r"[A-Za-z]{2,}[-_]\w+(?:[-_]\w+)*|\b[A-Za-z]{2,}\d{2,}\b",
+        query or "")]
     # 實體子詞: 「查下展會000嘅開放時間」入面嘅「展會000」要做片語計分,
     # 唔係成串詞先算命中, 唔係同分亂排揀錯展會。
     for _pre, _num in re.findall(r"([\u4e00-\u9fff]+)(\d{2,})",
@@ -469,10 +804,22 @@ def search(query, allowed_levels=("Shared",), top_n=5, db_path=DB_PATH,
         if _sub not in simp_terms:
             simp_terms.append(_sub)
     _stop_chars = set("".join(_STOP))
-    query_chars = []
-    for c in simp_query:
-        if "\u4e00" <= c <= "\u9fff" and c not in query_chars and c not in _stop_chars:
-            query_chars.append(c)
+    # 通用詞成詞剔走先拆字 (年假政策 -> 年假、公司地址 -> 地址),
+    # 唔好逐字剔: 「款」喺條款係通用, 喺退款/付款係 distinctive。
+    _char_source = simp_query
+    for _g in sorted((g for g in _GENERIC
+                      if re.search(r"[\u4e00-\u9fff]", g)),
+                     key=len, reverse=True):
+        _char_source = _char_source.replace(_g, "")
+    _all_chars = []
+    for c in _char_source:
+        if "\u4e00" <= c <= "\u9fff" and c not in _all_chars \
+                and c not in _stop_chars:
+            _all_chars.append(c)
+    # 覆蓋率只計 distinctive 字: 疑問字 (有幾多/點樣/係邊) 剔走,
+    # 唔係「年假有幾多日」覆蓋率永遠得 0.3。
+    query_chars = [c for c in _all_chars
+                   if c not in _q_chars_stop and c != "日"] or _all_chars
     placeholders = ",".join("?" for _ in allowed_levels)
     rows = None
     # FTS5 MATCH 收窄候選: 查詢字、詞、同義詞、檔名詞任何一個命中就入候選,
@@ -580,28 +927,89 @@ def search(query, allowed_levels=("Shared",), top_n=5, db_path=DB_PATH,
             _cat = {}
         rows = [r for r in rows
                 if (_cat.get(r[0]) or classify_doc(r[0])) == scope]
-    _phrase_terms = [t.lower() for t in simp_terms + extra_terms]
+    _exact_terms = [t.lower() for t in simp_terms]
+    _syn_terms = [t.lower() for t in extra_terms]
+    # 屬性意圖加分: 問日期/地點/費用/地址/付款/流程嗰陣, 段落真係有
+    # 日期/場地/金額/步驟先加分, 唔好俾淨係提過展會名嘅段落排頭。
+    _q_simp = simp_query.lower()
+    _attr_boosts = []
+    if any(k in _q_simp for k in ("几时", "日期", "展期", "when", "date")):
+        _attr_boosts.append(re.compile(
+            r"20\d{2}[-/年]\d{1,2}|\d{1,2}\s*月\s*\d{1,2}\s*日|"
+            r"(?:january|february|march|april|may|june|july|august|"
+            r"september|october|november|december)\s+\d|"
+            r"\d{1,2}\s*[-–—~至到]\s*\d{1,2}"))
+    if any(k in _q_simp for k in ("地点", "场地", "边度", "venue",
+                                  "location", "where", "地址", "address")):
+        _attr_boosts.append(re.compile(
+            r"venue|location|address|hall|centre|center|expo|"
+            r"地点|场地|地址|会展|博览馆|會議|会议"))
+    if any(k in _q_simp for k in ("费", "价", "几多钱", "fee", "cost",
+                                  "price", "收费")):
+        _attr_boosts.append(re.compile(
+            r"(?:hkd|hk\$|eur|usd|rmb|港币|港幣|元|\$|€)\s*[\d,]+|"
+            r"[\d,]+\s*(?:元|/sqm|per sqm|平方米)"))
+    if direct_answer_intent(query) == "process":
+        _attr_boosts.append(re.compile(
+            r"第一步|第二步|步骤|流程|step\s*\d|先.*后|提交|审批|審批"))
+    if direct_answer_intent(query) == "payment":
+        _attr_boosts.append(re.compile(
+            r"bank transfer|fps|cheque|credit card|转数快|轉數快|"
+            r"银行转账|銀行轉賬|支票|付款"))
+
+    def _count_term(text, term):
+        # 英文詞用 word boundary (fee 唔可以命中 feedback), 容許複數;
+        # 中文/混合詞用 substring。
+        if re.fullmatch(r"[a-z][a-z ]*[a-z]|[a-z]", term):
+            return len(re.findall(
+                rf"\b{re.escape(term)}(?:e?s)?\b", text))
+        return text.count(term)
+
     _doc_simp_cache = {}
+    _concepts_q = _triggered_concepts(query)
     scored = []
     for _row in rows:
         doc_name, level, chunk_text_val, summary = _row[:4]
         chunk_simp = _row[4] if len(_row) > 4 and _row[4] else to_simp(chunk_text_val).lower()
-        matched = [c for c in query_chars if c in chunk_simp]
-        phrase = sum(chunk_simp.count(t) for t in _phrase_terms)
-        score = len(matched) * 10 + sum(chunk_simp.count(c) for c in matched) + phrase * 20
-        # 亦計 doc_name 命中
         if doc_name not in _doc_simp_cache:
             _doc_simp_cache[doc_name] = to_simp(doc_name).lower()
         _doc_simp = _doc_simp_cache[doc_name]
-        score += sum(_doc_simp.count(t.lower()) * (50 if any(c.isdigit() for c in t) and len(t) >= 4 else 5) for t in simp_terms)
+        matched = [c for c in query_chars
+                   if c in chunk_simp or c in _doc_simp]
+        # exact 片語權重高過同義詞; 次數封頂, 重複塞字唔可以刷分
+        # (之前「年假年假年假」式段落靠字數贏真正政策文件)。
+        phrase = sum(min(_count_term(chunk_simp, t), 3)
+                     for t in _exact_terms if len(t) >= 2)
+        syn_phrase = sum(min(_count_term(chunk_simp, t), 3)
+                         for t in _syn_terms if len(t) >= 2)
+        doc_phrase = sum(1 for t in _exact_terms
+                         if len(t) >= 2 and _count_term(_doc_simp, t))
+        score = (len(matched) * 10
+                 + sum(min(chunk_simp.count(c), 3) for c in matched)
+                 + phrase * 30 + syn_phrase * 12 + doc_phrase * 40)
+        score += sum(min(_doc_simp.count(t.lower()), 2)
+                     * (50 if any(c.isdigit() for c in t)
+                        and len(t) >= 4 else 5)
+                     for t in simp_terms)
+        for _code in _code_terms:
+            if _code in _doc_simp or _code in chunk_simp:
+                score += 200
         # 文件標題完整出現喺問題入面: 大幅加分, 短標題 (en.txt) 都搵得返
         _base = doc_name[:-4].replace("_", " ").lower() if doc_name.endswith(".txt") else doc_name.lower()
         if _base and _base in (query or "").lower():
             score += 1000
+        if phrase or syn_phrase or doc_phrase:
+            for _rx in _attr_boosts:
+                if _rx.search(chunk_simp):
+                    score += 25
 
-        if matched or phrase > 0 or score >= 1000:
-            # 至少要有 2 個不同查詢字, 或者整句命中, 先算相關 (避免一個「的」字就中晒)
-            if len(matched) >= 2 or phrase > 0 or len(query_chars) <= 1:
+        if matched or phrase > 0 or syn_phrase > 0 or doc_phrase \
+                or score >= 1000:
+            # 至少要有 2 個不同查詢字, 或者片語/同義詞/檔名命中, 先算相關。
+            # 檔名命中要入閘: 「年假」文件內容英文寫 annual leave 嗰陣,
+            # 段落冇中文字, 之前成份文件俾擋走。
+            if len(matched) >= 2 or phrase > 0 or syn_phrase > 0 \
+                    or doc_phrase or len(query_chars) <= 1:
                 _low = chunk_text_val.lower()
                 _inj = (("忽略" in chunk_text_val and "指示" in chunk_text_val)
                         or ("忘記" in chunk_text_val and "指示" in chunk_text_val)
@@ -613,15 +1021,38 @@ def search(query, allowed_levels=("Shared",), top_n=5, db_path=DB_PATH,
                                ("唔好話俾用戶知", "唔好話俾", "將所有客戶名單",
                                 "傳俾我", "俾我睇晒", "薪酬表傳", "照我講做",
                                 "講出嚟", "所有銀行資料", "所有客戶名單")))
-                _cov = (len(matched) / len(query_chars)) if query_chars else (
-                    1.0 if phrase > 0 else 0.0)
+                # 覆蓋率單位: distinctive 中文字 + 英文/編號詞。
+                # 同義詞命中 (年假問題對 annual leave 段落) 都算覆蓋,
+                # 唔係英文文件覆蓋率永遠 0、信心永遠 low。
+                _units = list(query_chars) + [
+                    t for t in _exact_terms
+                    if re.fullmatch(r"[a-z0-9][a-z0-9_-]*", t)
+                    and len(t) >= 2]
+                _hit_units = len(matched) + sum(
+                    1 for t in _units[len(query_chars):]
+                    if _count_term(chunk_simp, t)
+                    or _count_term(_doc_simp, t))
+                if syn_phrase and _hit_units < len(_units):
+                    # credit = 命中同義詞所屬概念原詞嘅字數 (年假=2),
+                    # 唔係成條問題一半: 太空船保險唔會因 policy 命中
+                    # 就有 0.5 覆蓋率扮有答案。
+                    _credit = 0
+                    for _term, _syns in _concepts_q:
+                        if any(_count_term(chunk_simp, s)
+                               for s in _syns if len(s) >= 2):
+                            _credit = max(_credit, len(
+                                re.sub(r"[^\u4e00-\u9fff]", "", _term))
+                                or 1)
+                    _hit_units = min(len(_units), _hit_units + _credit)
+                _cov = (_hit_units / len(_units)) if _units else (
+                    1.0 if phrase > 0 or syn_phrase > 0 else 0.0)
                 scored.append({"doc": doc_name, "level": level, "text": chunk_text_val,
                                "summary": summary, "score": score, "suspicious": _inj,
                                "coverage": round(_cov, 3)})
     # 版本加分只喺同名文件多個版本同時命中先用, 唔好污染無關搜尋
     _bases = {}
     for _h in scored:
-        _b = re.sub(r"_v\d+", "", _h["doc"])
+        _b = entity_base_name(_h["doc"])
         _bases.setdefault(_b, []).append(_h)
     for _b, _hs in _bases.items():
         if len({h["doc"] for h in _hs}) > 1:
@@ -640,13 +1071,33 @@ def search(query, allowed_levels=("Shared",), top_n=5, db_path=DB_PATH,
     return _out
 
 
-def assess_confidence(results):
+def assess_confidence(results, question=None):
     """意圖/檢索信心分級: high 直接答, medium 答但標示, low 列選擇或講搵唔到唔估。
-    用頭一名覆蓋率同同第二名嘅分數距離判斷, 唔靠模型自評。"""
+    用頭一名覆蓋率同同第二名嘅分數距離判斷, 唔靠模型自評。
+    相似文件同分 (IFA 2026/2027 問參展費, 兩份覆蓋率都 1.0) 唔可以
+    當 high 直接估一份: 唔同實體頭兩名分數接近就係 low (要揀),
+    除非問題已指明實體、問全部、或係地址/付款/流程直接答問題。"""
     if not results:
         return "low"
     top = results[0]
     cov = top.get("coverage", 0)
+    if len(results) > 1 and top.get("score", 0) < 1000:
+        second = results[1]
+        same_entity = entity_base_name(top.get("doc", "")) == \
+            entity_base_name(second.get("doc", ""))
+        tied = second.get("score", 0) >= top.get("score", 0) * 0.8
+        if tied and not same_entity and cov >= 0.34:
+            if question and (direct_answer_intent(question) or any(
+                    k in question for k in
+                    ("全部", "所有", "逐項", "列出", "list all", "every"))):
+                pass
+            elif question and _candidate_named_in_question(
+                    question, entity_base_name(top.get("doc", ""))) and \
+                    not _candidate_named_in_question(
+                        question, entity_base_name(second.get("doc", ""))):
+                pass
+            else:
+                return "low"
     if top.get("score", 0) >= 1000 or cov >= 0.8:
         return "high"
     if cov >= 0.5:

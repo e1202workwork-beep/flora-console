@@ -20,7 +20,7 @@ import streamlit as st
 import importlib as _importlib
 
 # 版本標記: 每次推送必須更新 (Admin 頁顯示, 對照部署係咪新版)。
-VERSION = "2027.01.01-r6"
+VERSION = "2027.01.02-r7"
 DEPLOY_MARKER = "2027-01-01 r6: cookie bridge 改內置 html，移除 component 黃色警告"
 
 _IMP_DEGRADED = []  # ["mod.name", ...] 混版缺模組/函式清單, Admin banner 顯示
@@ -245,7 +245,9 @@ _EXPECTED_FUNCS = {
     "knowledge": ("search", "scope_options", "permission_refusal",
                   "sensitive_refusal", "entity_candidates", "needs_two_stage",
                   "is_exhibition_question", "doc_visible_to",
-                  "agg_permission_ok", "scope_agg_tables"),
+                  "agg_permission_ok", "scope_agg_tables",
+                  "list_knowledge_entries", "entity_index", "list_answer",
+                  "is_list_question", "knowledge_gate"),
     "llm_qa": ("ask_llm", "ask_llm_stream", "build_retrieval_fallback",
                "is_retrieval_fallback", "parse_clarification",
                "resolve_choice_input"),
@@ -459,6 +461,11 @@ is_exhibition_question = _imp("knowledge", "is_exhibition_question",
                                             ("展覽", "展會", "exhibition", "expo")))
 doc_visible_to = _imp("knowledge", "doc_visible_to", _stub_false)
 entity_candidates = _imp("knowledge", "entity_candidates", _stub_empty_list)
+list_knowledge_entries = _imp("knowledge", "list_knowledge_entries", _stub_empty_list)
+entity_index = _imp("knowledge", "entity_index", lambda *a, **k: {})
+list_answer = _imp("knowledge", "list_answer", lambda *a, **k: "資料入面搵唔到相關內容。")
+is_list_question = _imp("knowledge", "is_list_question", _stub_false)
+knowledge_gate = _imp("knowledge", "knowledge_gate", lambda *a, **k: {"action": "direct"})
 needs_two_stage = _imp("knowledge", "needs_two_stage",
                        lambda scope, q, c, confidence="medium": confidence == "low" and len(c or []) >= 2)
 ask_llm = _imp("llm_qa", "ask_llm", _fb_ask_llm)
@@ -817,6 +824,8 @@ if "session_token" not in st.session_state:
     # 舊 ?s= link 一律唔再接受 (分享 link 唔等於分享登入), 並清走參數。
     if "s" in st.query_params:
         del st.query_params["s"]
+    # Refresh 還原: 新 session 由握手 cookie 讀返 token, 驗證
+    # (簽名/撤銷/60 分鐘到期) 合格先當已登入。
     _saved = cookie_from_request()
     if _saved:
         _chk = check_session(_saved)
@@ -824,19 +833,36 @@ if "session_token" not in st.session_state:
             st.session_state.session_token = _saved
             st.session_state.email = _chk["email"]
 
-# Cookie bridge: 登入後寫 cookie / 登出清 cookie / 未登入時補讀還原。
-# component 載入唔到都唔影響 app, 只係 refresh 要重新登入。
-_cookie_action = st.session_state.pop("pending_cookie_action", None)
-if _cookie_action:
-    render_cookie_bridge(_cookie_action[0], _cookie_action[1])
+# Cookie bridge (2027-01-02 refresh 登出修復):
+# 登入期間每一次 rerun 都重寫 cookie (max-age = token 剩餘秒數,
+# 唔延長 60 分鐘)。舊版只喺登入後寫一次: iframe 未載入就
+# refresh/rerun 換走元素, JS 永遠唔執行, cookie 冇寫過。
+# 登出後每一次 rerun 都重清, 直到再登入; 就算清唔走, token
+# 已撤銷, refresh 讀返舊 cookie 都入唔到。
+# st.context.cookies 係握手快照, 同一 session 內唔會更新,
+# 所以登出後要用 blocked_cookie_token 擋住舊快照自動登入返。
+st.session_state.pop("pending_cookie_action", None)
+_sess_chk = (check_session(st.session_state.session_token)
+             if st.session_state.get("session_token") else {"ok": False})
+if _sess_chk.get("ok"):
+    st.session_state.email = _sess_chk["email"]
+    render_cookie_bridge("set", st.session_state.session_token,
+                         max_age=max(1, _sess_chk.get("seconds_left", 0)))
+elif st.session_state.get("blocked_cookie_token"):
+    render_cookie_bridge("clear")
 elif not st.session_state.get("session_token"):
-    _cookie_val = render_cookie_bridge("read")
-    if _cookie_val and _cookie_val != st.session_state.get("blocked_cookie_token"):
+    _cookie_val = cookie_from_request()
+    if _cookie_val:
         _chk = check_session(_cookie_val)
         if _chk.get("ok"):
             st.session_state.session_token = _cookie_val
             st.session_state.email = _chk["email"]
             st.rerun()
+        elif not st.session_state.get("_cleared_bad_cookie"):
+            # 過期/已撤銷/舊簽名嘅 cookie: 清走一次, 唔好每 refresh
+            # 都試。只清一次, 免得清走另一 tab 啱啱登入嘅新 cookie。
+            st.session_state["_cleared_bad_cookie"] = True
+            render_cookie_bridge("clear")
 
 
 ACTION_LOG_PATH = os.path.join(BASE, "action.log.jsonl")
@@ -861,6 +887,46 @@ def _log_action(action, detail="", email=None):
                              make_record(email or _current_email(), action, detail))
     except Exception:
         return None
+
+
+def _do_logout():
+    """登出: 撤銷 token (即刻失效) + 擋握手舊 cookie + 清 cookie。
+    Sidebar 同登入頁共用, 唔好兩份邏輯。"""
+    _log_action("登出")
+    for _dk in ("_desired_page", "_desired_dept", "_desired_fin",
+                "_was_expired"):
+        st.session_state.pop(_dk, None)
+    if st.session_state.get("session_token"):
+        st.session_state["blocked_cookie_token"] = st.session_state.session_token
+        logout(st.session_state.session_token)
+    st.session_state.session_token = None
+    st.session_state.email = None
+    st.rerun()
+
+
+# 登入狀態全頁顯示: sidebar (email + 剩餘分鐘 + 登出掣) 同
+# 頁頂一行 (sidebar 收埋嗰陣都見到)。呢度喺所有頁面 render
+# 之前行, 所以邊一頁都見到; 剩餘分鐘向上取整, 登入嗰刻顯示 60。
+if _sess_chk.get("ok"):
+    _remain_min = max(1, (_sess_chk.get("seconds_left", 0) + 59) // 60)
+    _sess_line = (f"{_tr('已登入')}: {_sess_chk['email']} · "
+                  f"{_tr('剩')} {_remain_min} {_tr('分鐘')}")
+    st.caption("🔐 " + _sess_line)
+    with st.sidebar:
+        st.success(_sess_line)
+        if st.button(T("logout"), key="sidebar_logout",
+                     use_container_width=True):
+            _do_logout()
+        st.divider()
+elif st.session_state.get("session_token"):
+    st.caption("🔐 " + _tr("已登入") + ": " +
+               (st.session_state.get("email") or "") + " · 已過期，請重新登入")
+    with st.sidebar:
+        st.warning("登入已過期，請去登入頁重新驗證。")
+        if st.button(T("logout"), key="sidebar_logout_expired",
+                     use_container_width=True):
+            _do_logout()
+        st.divider()
 
 def ensure_seed_knowledge():
     """開 app 自動入庫: 逐份檢查 knowledge_docs/ 嘅文件, 未入庫先入庫。
@@ -2284,7 +2350,7 @@ if _show(1):
             pass
         _log_action("查詢計時",
                     f"檢索 {int((_time.perf_counter()-_t_q0)*1000)}ms"
-                    f" 信心{assess_confidence(results)}"
+                    f" 信心{assess_confidence(results, search_q)}"
                     f" 範圍{'收窄' if _scope_docs else '全庫'}")
         order_matches = search_orders_for_query(search_q) if _show(3) else pd.DataFrame()
         if not order_matches.empty:
@@ -2341,7 +2407,7 @@ if _show(1):
         # 候選只嚟自用戶有權限嘅 results (allowed_levels 已過濾) 同 Shared 索引,
         # 唔會洩露冇權限嘅文件名。
         _scope_gate = False
-        _conf_level = assess_confidence(results)
+        _conf_level = assess_confidence(results, search_q)
         if q == q_input:
             # 展覽會資料範圍有兩個或以上候選展會而問題冇指明邊個,
             # 一律先俾選擇 (唔靠信心分級, 之前信心唔低就跳過揀選,
@@ -2377,8 +2443,8 @@ if _show(1):
                     _cands = _cands_all
             _enum_q = any(k in search_q for k in
                           ("全部", "所有", "逐項", "列出", "list all", "every"))
-            if needs_two_stage(_q_scope, search_q, _cands, _conf_level) or \
-                    (_exh_scope and len(_cands) >= 2 and not _enum_q):
+            _gate = knowledge_gate(search_q, results, _cands, _q_scope, _conf_level)
+            if _gate.get("action") == "choose" and not _enum_q:
                 _scope_gate = True
                 st.markdown("**你問緊邊一個？揀咗我先針對嗰個範圍查，答得快啲準啲。**")
                 _qid2 = hashlib.md5(q.encode("utf-8")).hexdigest()[:8]
@@ -2413,6 +2479,12 @@ if _show(1):
         st.markdown(T("ai_answer"))
         if _scope_gate:
             st.caption("揀咗範圍先作答，唔會估。")
+        elif is_list_question(search_q):
+            _entries = list_knowledge_entries(
+                DB_PATH, tuple(allowed_levels()),
+                None if _q_scope == "以上全部" else _q_scope,
+                _real_depts, privileged=_privileged)
+            st.markdown(list_answer(_entries, search_q))
         else:
             # 後台摘要 memory 排最前: AI 先睇每份大文件嘅重點摘要,
             # 之後先係關鍵字段落、全部索引條目同對中條目全文 (完整性唔減)。
@@ -2518,7 +2590,11 @@ if _show(1):
             else:
                 # 快取鍵綁每張表版本 (唔用 sum, 避免唔同組合撞鍵);
                 # 開新單/改表 bump 版本後舊 AI 答案即刻失效。
-                _ai_key = (q + "|" + _lang + "|" + _q_scope + "|"
+                try:
+                    _kb_sig = str(os.path.getmtime(DB_PATH))
+                except OSError:
+                    _kb_sig = "0"
+                _ai_key = (q + "|" + _lang + "|" + _q_scope + "|" + _kb_sig + "|"
                            + repr(tuple(sorted(_WS_VERSION.items()))))
                 cache = st.session_state.setdefault("ai_answer_cache", {})
                 _fb_cache = st.session_state.setdefault("_ai_fallback_cache", {})
@@ -2620,7 +2696,7 @@ if _show(1):
                 if err:
                     st.warning(err)
                 else:
-                    _choices = parse_clarification(answer)
+                    _choices = parse_clarification(answer, search_q)
                     _resolved_now = st.session_state.get("qa_resolved") or {}
                     if _choices and q == q_input:
                         # 記低原問題同選擇, 等用戶撳掣或者打編號/名稱都接到落去;
@@ -3063,16 +3139,7 @@ if _show(4):
             st.error(res.get("error"))
     if st.session_state.session_token:
         if st.button(T("logout")):
-            _log_action("登出")
-            for _dk in ("_desired_page", "_desired_dept", "_desired_fin",
-                        "_was_expired"):
-                st.session_state.pop(_dk, None)
-            st.session_state["blocked_cookie_token"] = st.session_state.session_token
-            logout(st.session_state.session_token)
-            st.session_state["pending_cookie_action"] = ("clear", None)
-            st.session_state.session_token = None
-            st.session_state.email = None
-            st.rerun()
+            _do_logout()
     if st.session_state.get("otp_pending"):
         code = st.text_input(T("enter_code"), max_chars=6)
         if st.button(T("unlock")):
@@ -3081,8 +3148,9 @@ if _show(4):
                 _log_action("登入成功", "解鎖 60 分鐘", email=res["email"])
                 st.session_state.session_token = res["session_token"]
                 st.session_state.email = res["email"]
-                st.session_state["pending_cookie_action"] = ("set", res["session_token"])
+                # cookie 由頁頂 bridge 每 rerun 重寫, 唔使排 pending 動作
                 st.session_state.pop("blocked_cookie_token", None)
+                st.session_state.pop("_cleared_bad_cookie", None)
                 st.session_state.otp_pending = False
                 st.success(f"{_tr('已解鎖 60 分鐘')}: {res['folders']}")
                 st.rerun()
@@ -3093,7 +3161,7 @@ if _show(4):
     if st.session_state.session_token:
         chk = check_session(st.session_state.session_token)
         if chk.get("ok"):
-            st.success(f"{_tr('已登入')}: {chk['email']} | {_tr('剩')} {chk['seconds_left'] // 60} {_tr('分鐘')}")
+            st.success(f"{_tr('已登入')}: {chk['email']} | {_tr('剩')} {max(1, (chk['seconds_left'] + 59) // 60)} {_tr('分鐘')}")
 
 if _show(7):
     with t7:

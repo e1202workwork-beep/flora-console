@@ -4,8 +4,33 @@
 基本批核所有版本; 流程圖+模擬 Growth; 自訂門檻/委派 Pro。"""
 
 # 防混版標記: 必須同 app_full.VERSION 一致, Admin 頁逐模組檢查。
-MODULE_VERSION = "2027.01.01-r6"
+MODULE_VERSION = "2027.01.02-r7"
 import copy
+
+
+def _num(v, default=0.0):
+    try:
+        return float(str(v).replace(",", "").replace("HK$", "").strip())
+    except (TypeError, ValueError, AttributeError):
+        return default
+
+
+def _dict(v):
+    return v if isinstance(v, dict) else {}
+
+
+def _email(v):
+    return str(v or "").strip().lower()
+
+
+def _store(store):
+    import copy as _c
+    out = _c.deepcopy(store) if isinstance(store, dict) else {}
+    for k in ("requests", "audit", "notifications"):
+        if not isinstance(out.get(k), list):
+            out[k] = []
+    out["requests"] = [r for r in out["requests"] if isinstance(r, dict)]
+    return out
 
 REQUEST_TYPES = ["採購", "付款", "假期", "報銷", "其他"]
 DEFAULT_RULES = {
@@ -20,7 +45,7 @@ DEFAULT_RULES["假期"] = {"manager_up_to": 0, "head_up_to": 0,
 
 def rules_for(org, req_type):
     rules = copy.deepcopy(DEFAULT_RULES.get(req_type, DEFAULT_RULES["其他"]))
-    custom = ((org or {}).get("approval_rules") or {}).get(req_type) or {}
+    custom = _dict(_dict(_dict(org).get("approval_rules")).get(req_type))
     for k in ("manager_up_to", "head_up_to", "chase_days"):
         if custom.get(k) is not None:
             try:
@@ -34,17 +59,17 @@ def rules_for(org, req_type):
 
 def set_rule(org, req_type, manager_up_to=None, head_up_to=None,
              chase_days=None, delegates=None):
-    org = copy.deepcopy(org or {})
+    org = copy.deepcopy(_dict(org))
     org.setdefault("approval_rules", {})
     cur = rules_for(org, req_type)
     if manager_up_to is not None:
-        cur["manager_up_to"] = float(manager_up_to)
+        cur["manager_up_to"] = _num(manager_up_to)
     if head_up_to is not None:
-        cur["head_up_to"] = float(head_up_to)
+        cur["head_up_to"] = _num(head_up_to)
     if chase_days is not None:
-        cur["chase_days"] = int(chase_days)
+        cur["chase_days"] = int(_num(chase_days, cur["chase_days"]))
     if delegates is not None:
-        cur["delegates"] = dict(delegates)
+        cur["delegates"] = dict(delegates) if isinstance(delegates, dict) else {}
     if cur["head_up_to"] < cur["manager_up_to"]:
         return org, "Head 門檻唔可以低過經理門檻"
     org["approval_rules"][req_type] = cur
@@ -52,13 +77,15 @@ def set_rule(org, req_type, manager_up_to=None, head_up_to=None,
 
 
 def _positions(org):
-    return {p["id"]: p for p in (org or {}).get("positions", [])}
+    return {p["id"]: p for p in _dict(org).get("positions", [])
+            if isinstance(p, dict) and p.get("id")}
 
 
 def _holders(settings):
     """position_id -> [email] (在職)"""
     out = {}
-    for em, r in (settings or {}).items():
+    for em, r in _dict(settings).items():
+        r = _dict(r)
         if r.get("status") == "離職":
             continue
         pid = r.get("org_position")
@@ -68,14 +95,19 @@ def _holders(settings):
 
 
 def _is_absent(settings, email, absent):
-    r = (settings or {}).get(email) or {}
-    return email in (absent or set()) or r.get("status") == "離職"
+    r = _dict(_dict(settings).get(email))
+    try:
+        _absent = email in (absent or set())
+    except TypeError:
+        _absent = False
+    return _absent or r.get("status") == "離職"
 
 
 def default_simulation_applicant(settings):
     """模擬申請人預設揀非管理員員工: 預設用管理員自己會即刻撞
     「唔可以批自己」, 用戶以為批核壞咗。冇非管理員先回管理員。"""
-    emails = sorted((settings or {}).keys())
+    settings = _dict(settings)
+    emails = sorted(settings.keys(), key=str)
     non_admin = [em for em in emails
                  if not (settings[em] or {}).get("admin")
                  and (settings[em] or {}).get("status") != "離職"]
@@ -86,7 +118,7 @@ def default_simulation_applicant(settings):
 
 def simulation_notice(settings, applicant):
     """唯一管理員/申請人係管理員嗰陣講明點解冇批核人 (自批政策不變)。"""
-    settings = settings or {}
+    settings = _dict(settings)
     admins = [em for em, r in settings.items() if (r or {}).get("admin")]
     non_admin = [em for em, r in settings.items()
                  if not (r or {}).get("admin")]
@@ -94,7 +126,7 @@ def simulation_notice(settings, applicant):
         return ("而家係唯一管理員、未有其他員工：管理員唔可以批自己嘅"
                 "申請，所以未有批核人。新增員工（或多一位管理員）之後，"
                 "員工申請就會自動去管理員批核。自批政策不變。")
-    if (settings.get(applicant) or {}).get("admin") and non_admin:
+    if _dict(settings.get(applicant)).get("admin") and non_admin:
         return ("模擬申請人而家係管理員本人：管理員申請要由另一位"
                 "管理員批，唔可以自批。想睇員工申請流程，揀一位"
                 "非管理員員工做模擬申請人。")
@@ -105,15 +137,16 @@ def approval_chain(settings, org, applicant, req_type="採購", amount=0,
                    absent=None):
     """回 (chain, error)。chain 每站: {email,title,level,role,threshold,chase_days,note}
     role: 直屬經理/部門Head/老闆。金額決定去到邊層; 缺席/離職升級; 唔批自己。"""
-    applicant = (applicant or "").strip().lower()
-    settings = settings or {}
+    applicant = _email(applicant)
+    settings = {str(k).lower(): _dict(v)
+                for k, v in _dict(settings).items()}
     if applicant not in settings:
         return [], "申請人唔存在"
     rules = rules_for(org, req_type)
-    amount = float(amount or 0)
+    amount = _num(amount)
     pos_map = _positions(org)
     holders = _holders(settings)
-    my_pos = pos_map.get((settings[applicant] or {}).get("org_position"))
+    my_pos = pos_map.get(_dict(settings[applicant]).get("org_position"))
     if not my_pos:
         # 冇 Org Chart 職位: 基本批核去老闆/管理員
         bosses = [em for em, r in settings.items()
@@ -123,7 +156,7 @@ def approval_chain(settings, org, applicant, req_type="採購", amount=0,
             return [], ("你係唯一管理員、未有其他員工，唔可以批自己嘅申請，"
              "所以未有批核人；新增員工或多一位管理員後再試"
              "（自批政策不變）"
-             if (settings.get(applicant) or {}).get("admin")
+             if _dict(settings.get(applicant)).get("admin")
              else "冇可批核嘅管理員（唔可以批自己）")
         return [{"email": bosses[0], "title": "老闆/管理員", "level": "老闆",
                  "role": "老闆", "threshold": None,
@@ -201,13 +234,13 @@ def approval_chain(settings, org, applicant, req_type="採購", amount=0,
 def can_approve(settings, org, applicant, approver, req_type="採購",
                 amount=0, absent=None):
     """實際批核檢查: 批核人必須喺鏈入面, 自己批自己擋住。"""
-    if (approver or "").strip().lower() == (applicant or "").strip().lower():
+    if _email(approver) == _email(applicant):
         return False, "唔可以批自己嘅申請"
     chain, err = approval_chain(settings, org, applicant, req_type, amount,
                                 absent=absent)
     if err:
         return False, err
-    if approver.strip().lower() in [s["email"] for s in chain]:
+    if _email(approver) in [s["email"] for s in chain]:
         return True, ""
     return False, "你唔喺呢條批核鏈入面"
 
@@ -246,11 +279,13 @@ def flow_html(settings, org, applicant, req_type="採購", amount=0, absent=None
 # ---- 申請生命週期: default approver, 提交後可改, 放假自動轉 ----
 def eligible_approvers(settings, org, applicant):
     """合資格 approver: 同部門經理/Head/老闆/管理員, 唔包自己同離職者。"""
-    applicant = (applicant or "").strip().lower()
-    my_dept = ((settings or {}).get(applicant) or {}).get("org_dept") or \
-        ((settings or {}).get(applicant) or {}).get("main_dept")
+    applicant = _email(applicant)
+    settings = {str(k).lower(): _dict(v)
+                for k, v in _dict(settings).items()}
+    my_dept = _dict(settings.get(applicant)).get("org_dept") or \
+        _dict(settings.get(applicant)).get("main_dept")
     out = []
-    for em, r in (settings or {}).items():
+    for em, r in settings.items():
         if em == applicant or r.get("status") == "離職":
             continue
         if r.get("admin") or r.get("org_level") in ("經理", "老闆") or \
@@ -263,9 +298,12 @@ def eligible_approvers(settings, org, applicant):
 
 def vacation_map(settings, on_leave=None):
     """放假中員工: settings 標記 on_leave 或傳入集合。"""
-    out = set(on_leave or set())
-    for em, r in (settings or {}).items():
-        if r.get("on_leave"):
+    try:
+        out = set(on_leave or set())
+    except TypeError:
+        out = set()
+    for em, r in _dict(settings).items():
+        if _dict(r).get("on_leave"):
             out.add(em)
     return out
 
@@ -289,12 +327,12 @@ def create_request(store, settings, org, applicant, req_type, amount=0,
     """提交申請: approver 留空用 default; 揀咗要合資格兼唔係自己。"""
     import copy as _c
     from datetime import date as _d
-    store = _c.deepcopy(store or {"requests": [], "audit": [], "notifications": []})
-    applicant = (applicant or "").strip().lower()
+    store = _store(store)
+    applicant = _email(applicant)
     default, note, _ = suggest_approver(settings, org, applicant, req_type,
                                         amount, on_leave=on_leave)
     if approver:
-        approver = approver.strip().lower()
+        approver = _email(approver)
         if approver == applicant:
             return store, None, "唔可以揀自己做 approver"
         if approver not in eligible_approvers(settings, org, applicant):
@@ -305,7 +343,7 @@ def create_request(store, settings, org, applicant, req_type, amount=0,
         approver = default
     rid = f"APR-{len(store['requests'])+1:04d}"
     req = {"id": rid, "applicant": applicant, "type": req_type,
-           "amount": float(amount or 0), "approver": approver,
+           "amount": _num(amount), "approver": approver,
            "default_approver": default, "status": "待批核",
            "created": _d.today().isoformat(),
            "chase_from": _d.today().isoformat(), "history": []}
@@ -324,14 +362,14 @@ def change_approver(store, settings, org, rid, new_approver, reason, actor):
     已批核唔俾改, 要撤回重交。"""
     import copy as _c
     from datetime import date as _d
-    store = _c.deepcopy(store or {"requests": [], "audit": [], "notifications": []})
+    store = _store(store)
     if not str(reason or "").strip():
         return store, "更改 approver 要填原因"
     for r in store["requests"]:
-        if r["id"] == rid:
-            if r["status"] != "待批核":
-                return store, f"狀態係「{r['status']}」，已批核唔可以改 approver，要撤回重交"
-            new_approver = (new_approver or "").strip().lower()
+        if r.get("id") == rid:
+            if r.get("status") != "待批核":
+                return store, f"狀態係「{r.get('status')}」，已批核唔可以改 approver，要撤回重交"
+            new_approver = _email(new_approver)
             if new_approver == r["applicant"]:
                 return store, "唔可以揀自己做 approver"
             if new_approver not in eligible_approvers(settings, org, r["applicant"]):
@@ -354,14 +392,14 @@ def change_approver(store, settings, org, rid, new_approver, reason, actor):
 
 def decide_request(store, rid, approver, approve=True):
     import copy as _c
-    store = _c.deepcopy(store or {"requests": [], "audit": [], "notifications": []})
+    store = _store(store)
     for r in store["requests"]:
-        if r["id"] == rid:
-            if r["status"] != "待批核":
-                return store, f"狀態係「{r['status']}」"
-            if (approver or "").strip().lower() != r["approver"]:
+        if r.get("id") == rid:
+            if r.get("status") != "待批核":
+                return store, f"狀態係「{r.get('status')}」"
+            if _email(approver) != _email(r.get("approver")):
                 return store, "你唔係呢張申請嘅 approver"
-            if approver.strip().lower() == r["applicant"]:
+            if _email(approver) == _email(r.get("applicant")):
                 return store, "唔可以批自己嘅申請"
             r["status"] = "已批核" if approve else "不批核"
             store.setdefault("notifications", []).append(
@@ -374,10 +412,10 @@ def decide_request(store, rid, approver, approve=True):
 
 def withdraw_request(store, rid, applicant):
     import copy as _c
-    store = _c.deepcopy(store or {"requests": [], "audit": [], "notifications": []})
+    store = _store(store)
     for r in store["requests"]:
-        if r["id"] == rid and r["applicant"] == (applicant or "").strip().lower():
-            if r["status"] == "已批核":
+        if r.get("id") == rid and _email(r.get("applicant")) == _email(applicant):
+            if r.get("status") == "已批核":
                 r["status"] = "已撤回"
                 store.setdefault("audit", []).append(
                     {"action": "撤回已批申請重交", "id": rid, "actor": applicant, "detail": ""})

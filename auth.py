@@ -9,7 +9,7 @@ Confidential 閘口: Email + 6位數 OTP
 """
 
 # 防混版標記: 必須同 app_full.VERSION 一致, Admin 頁逐模組檢查。
-MODULE_VERSION = "2027.01.01-r6"
+MODULE_VERSION = "2027.01.02-r7"
 import hashlib
 import hmac
 import json
@@ -153,10 +153,12 @@ def verify_otp(email, code, folder="confidential"):
 
     del _otp_store[email]
     folders = _whitelist().get(email, [])
-    token = _make_token(email, now + SESSION_TTL_SECONDS)
-    _sessions[token] = {"email": email, "folders": folders, "expires_at": now + SESSION_TTL_SECONDS}
+    expires_at = now + SESSION_TTL_SECONDS
+    token = _make_token(email, expires_at)
+    _sessions[token] = {"email": email, "folders": folders, "expires_at": expires_at}
     _audit("otp_verified_session_issued", email, folder, "Session 60 分鐘有效")
-    return {"ok": True, "session_token": token, "email": email, "folders": folders, "expires_in_seconds": SESSION_TTL_SECONDS}
+    return {"ok": True, "session_token": token, "email": email, "folders": folders,
+            "expires_in_seconds": SESSION_TTL_SECONDS, "expires_at": expires_at}
 
 
 # 安全修復 2026-12-31: 無 Secrets 時唔可以用寫死喺公開 repo 嘅字串做簽名 key,
@@ -190,27 +192,48 @@ def _make_token(email, expires_at):
     return base64.urlsafe_b64encode(payload.encode()).decode().rstrip("=") + "." + sig
 
 
-def _parse_token(token):
+def _token_parts(token):
+    """驗簽名後拆 token: (email, expires_at, jti), 唔合格回 None。
+    舊格式 (無 jti) 一律拒絕。"""
     import base64
     try:
-        b, sig = token.split(".", 1)
+        b, sig = str(token).split(".", 1)
         payload = base64.urlsafe_b64decode(b + "=" * (-len(b) % 4)).decode()
         expect = hmac.new(_signing_key(), payload.encode(), hashlib.sha256).hexdigest()[:32]
         if not hmac.compare_digest(sig, expect):
             return None
         email, exp, jti = payload.rsplit("|", 2)
-        if _is_revoked(jti):
-            return None
-        return {"email": email, "folders": _whitelist().get(email, []),
-                "expires_at": float(exp), "jti": jti}
+        return email, float(exp), jti
     except Exception:
         return None
+
+
+def _parse_token(token):
+    parts = _token_parts(token)
+    if not parts:
+        return None
+    email, exp, jti = parts
+    if _is_revoked(jti):
+        return None
+    return {"email": email, "folders": _whitelist().get(email, []),
+            "expires_at": exp, "jti": jti}
 
 
 def check_session(token, folder=None):
     if not token:
         return {"ok": False, "error": "未登入 Confidential 區"}
-    sess = _sessions.get(token) or _parse_token(token)
+    # 撤銷檢查唔可以俾 _sessions 快取繞過: 登出撤銷咗嘅 token
+    # 就算仲喺記憶體 dict 都即刻失效 (登出保證)。
+    parts = _token_parts(token)
+    if not parts or _is_revoked(parts[2]):
+        _sessions.pop(token, None)
+        return {"ok": False, "error": "未登入 Confidential 區"}
+    sess = _sessions.get(token)
+    if not sess:
+        # refresh 還原嘅 token 入返快取, 唔好每次 check 都重讀白名單
+        sess = _parse_token(token)
+        if sess:
+            _sessions[token] = sess
     if not sess:
         return {"ok": False, "error": "未登入 Confidential 區"}
     if _now() > sess["expires_at"]:
@@ -227,15 +250,28 @@ def check_session(token, folder=None):
 # 登出後 60 分鐘內又撞正重新部署, 之後 token 本身到期。
 _REVOKED_FILE = os.path.join(BASE_DIR, "revoked_sessions.json")
 _revoked = {}
+_revoked_file_mtime = None
 
 
 def _load_revoked():
-    global _revoked
+    """合併檔案入記憶體, 唔准覆寫: 檔案寫入失敗 (唯讀 fs) 時
+    記憶體嗰份係唯一撤銷紀錄, 覆寫會令已登出 token 復活。
+    mtime 未變唔重讀, check_session 每次 rerun 叫好多次。"""
+    global _revoked, _revoked_file_mtime
+    try:
+        mtime = os.path.getmtime(_REVOKED_FILE)
+    except Exception:
+        return _revoked
+    if mtime == _revoked_file_mtime:
+        return _revoked
+    _revoked_file_mtime = mtime
     try:
         with open(_REVOKED_FILE, encoding="utf-8") as f:
             data = json.load(f)
         now = _now()
-        _revoked = {k: v for k, v in data.items() if v > now}
+        merged = {k: v for k, v in data.items() if v > now}
+        merged.update({k: v for k, v in _revoked.items() if v > now})
+        _revoked = merged
     except Exception:
         pass
     return _revoked
@@ -248,24 +284,24 @@ def _is_revoked(jti):
 
 
 def logout(token):
+    global _revoked_file_mtime
     _sessions.pop(token, None)
     # 之前 logout 只清記憶體 dict, stateless 簽名 token 仍然有效,
-    # 舊 URL 仲入到。而家撤銷 jti, 登出即刻失效。
+    # 舊 URL 仲入到。而家撤銷 jti, 登出即刻失效; cookie 清唔清得走
+    # 都唔影響: refresh 讀返舊 cookie 都會俾撤銷擋住。
+    parts = _token_parts(token)
+    if not parts:
+        return
+    _email, exp, jti = parts
+    _load_revoked()
+    _revoked[jti] = exp
     try:
-        import base64
-        b, sig = token.split(".", 1)
-        payload = base64.urlsafe_b64decode(b + "=" * (-len(b) % 4)).decode()
-        expect = hmac.new(_signing_key(), payload.encode(), hashlib.sha256).hexdigest()[:32]
-        if not hmac.compare_digest(sig, expect):
-            return
-        _email, exp, jti = payload.rsplit("|", 2)
-        _load_revoked()
-        _revoked[jti] = float(exp)
-        try:
-            with open(_REVOKED_FILE, "w", encoding="utf-8") as f:
-                json.dump(_revoked, f)
-        except Exception:
-            pass
-        _audit("logout_session_revoked", _email, None, "登出, session 已撤銷")
+        # 原子寫入: 寫一半冧機唔好整爛成個撤銷檔
+        tmp = _REVOKED_FILE + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(_revoked, f)
+        os.replace(tmp, _REVOKED_FILE)
+        _revoked_file_mtime = os.path.getmtime(_REVOKED_FILE)
     except Exception:
         pass
+    _audit("logout_session_revoked", _email, None, "登出, session 已撤銷")
